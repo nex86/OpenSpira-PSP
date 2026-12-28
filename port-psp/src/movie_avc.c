@@ -54,6 +54,7 @@ static Ring s_ring;
 static void *s_mpeg, *s_stream;
 static int s_open, s_nal, s_first, s_errors, s_sound; /* s_sound: the sound module had the Media Engine */
 static Mp4 s_file;
+static uint8_t *s_memory;
 
 static int emulator(void)
 {
@@ -239,9 +240,55 @@ static int packed_picture(AvcNext next, uint8_t *out)
 
 /* ---------------------------------------------------------------- */
 
+static int create(void) /* < 0 = an error */
+{
+    const int mode = s_nal ? MODE : 0, bytes = sceMpegQueryMemSize(mode);
+    int r = 0;
+
+    memset(&s_ring, 0, sizeof s_ring);
+    if (!s_nal) {
+        int size = sceMpegRingbufferQueryMemSize(PACKETS);
+
+        memset(&s_pack, 0, sizeof s_pack);
+        r = size > AVC_MEMORY - TOP - WORK ? -1 : sceMpegRingbufferConstruct(&s_ring, PACKETS, s_memory + TOP + WORK, size, fill_ring, 0);
+    }
+    r = r < 0 ? r : bytes < 0 || bytes > WORK ? -1 : sceMpegCreate(&s_mpeg, s_memory + TOP, bytes, &s_ring, AVC_WIDTH, mode, s_nal ? (uint32_t)s_memory : 0);
+    if (r < 0) {
+        host_log("movie: sceMpegCreate with %d bytes: %08x\n", bytes, r);
+        return r;
+    }
+    s_open = 2;
+    memset(s_au, 0xFF, sizeof s_au);
+    if (s_nal) {
+        r = sceMpegInitAu(&s_mpeg, s_memory + STREAM, s_au);
+    } else {
+        s_stream = sceMpegRegistStream(&s_mpeg, 0, 0);
+        r = sceMpegInitAu(&s_mpeg, sceMpegMallocAvcEsBuf(&s_mpeg), s_au);
+    }
+    if (r < 0) {
+        host_log("movie: sceMpegInitAu: %08x\n", r);
+    }
+    return r;
+}
+
+int avc_jumps(void) { return s_nal; }
+
+int avc_again(int anew)
+{
+    s_first = 1;
+    if (!anew) {
+        return 0;
+    }
+    if (s_open > 1) {
+        sceMpegDelete(&s_mpeg);
+        s_open = 1;
+    }
+    return create() < 0;
+}
+
 const char *avc_open(const Mp4 *m, uint8_t *memory)
 {
-    int bytes, mode, r;
+    int r;
 
     avc_close();
     if (firmware()) { /* first: the libraries may ask it when they start */
@@ -262,30 +309,8 @@ const char *avc_open(const Mp4 *m, uint8_t *memory)
         return "the movie decoder does not start";
     }
     s_open = 1;
-    mode = s_nal ? MODE : 0;
-    bytes = sceMpegQueryMemSize(mode);
-    memset(&s_ring, 0, sizeof s_ring);
-    if (!s_nal) {
-        int size = sceMpegRingbufferQueryMemSize(PACKETS);
-
-        memset(&s_pack, 0, sizeof s_pack);
-        r = size > AVC_MEMORY - TOP - WORK ? -1 : sceMpegRingbufferConstruct(&s_ring, PACKETS, memory + TOP + WORK, size, fill_ring, 0);
-    }
-    r = r < 0 ? r : bytes < 0 || bytes > WORK ? -1 : sceMpegCreate(&s_mpeg, memory + TOP, bytes, &s_ring, AVC_WIDTH, mode, s_nal ? (uint32_t)memory : 0);
-    if (r < 0) {
-        host_log("movie: sceMpegCreate with %d bytes: %08x\n", bytes, r);
-        return "the movie decoder does not start";
-    }
-    s_open = 2;
-    memset(s_au, 0xFF, sizeof s_au);
-    if (s_nal) {
-        r = sceMpegInitAu(&s_mpeg, memory + STREAM, s_au);
-    } else {
-        s_stream = sceMpegRegistStream(&s_mpeg, 0, 0);
-        r = sceMpegInitAu(&s_mpeg, sceMpegMallocAvcEsBuf(&s_mpeg), s_au);
-    }
-    if (r < 0) {
-        host_log("movie: sceMpegInitAu: %08x\n", r);
+    s_memory = memory;
+    if (create() < 0) {
         return "the movie decoder does not start";
     }
     return 0;

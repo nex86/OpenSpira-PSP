@@ -14,5 +14,8 @@ void avc_close(void);
 typedef uint8_t *(*AvcNext)(uint32_t *bytes, int *key); /* the next picture's data as in the file, which stay until the next call; 0 = no more */
 int avc_picture(AvcNext next, uint8_t *out);            /* 1 = the next picture is in out (0: it is not wanted), 0 = none came, < 0 = an error */
 
+int avc_jumps(void);                                    /* 1 = the next picture may be any that needs none before it (not as a program stream: some wait in it) */
+int avc_again(int anew);                                /* after an error: the next picture comes with its parameters; anew: to a new decoder. 0 = ready */
+
 int aac_open(int rate);                                 /* 0 = ready */
 int aac_frame(const uint8_t *in, uint32_t bytes, int16_t *out); /* 1024 samples left and right into 4096 bytes on a multiple of 64; 0 = none came */

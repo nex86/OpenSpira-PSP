@@ -90,6 +90,7 @@ starten das Spiel mit anderen Testzeilen neu (Kopf von `src/debug.c`), ohne dass
 9. GRAPHICS > Movies: PS2 IPU ISO, PS2 MP4, HD Remaster MP4. Je einmal den Eröffnungsfilm ganz ansehen: flüssig, Ton synchron, danach normal weiter?
    Gleich danach über das Menü beenden: `openspira.log` nennt je Film die Bilder, die verspäteten und die Rechenzeit je Bild (Vergleichswert im Emulator bei 333 MHz
    für Original PS2: 15 bis 23 ms im Schnitt, höchstens 45 ms, bei 40 ms je Bild).
+   Blieb das Bild stehen, während der Ton weiterlief (bis 0.1.2)? Die Zeile nennt „not shown because they were late“, „bad“ und „new beginnings“: bitte notieren.
    Ruckelt ein umgewandelter Film (1500 kbit/s, Spitzen bis 3000), in `ffxprep.exe` unter „Advanced settings...“ 1000 einstellen (der übliche Wert der
    PSP-Spiele) und vergleichen; nur den Eröffnungsfilm: `ffxprep.exe --iso <ISO> --to <Memory Stick> --ps2 --only 0 --kbit 1000`. Läuft er gut, ebenso 2000.
 10. Ton über Lautsprecher und Kopfhörer: Knacken, Aussetzer, falsche Tonhöhe? Im Mitschnitt steht, ob die Media Engine rechnet.

@@ -150,6 +150,11 @@ Quelle `ffxprep/`, Bau `dotnet publish ffxprep -c Release`, Fremdteile `ffxprep/
 - Geprüft in PPSSPP: Film 2 aus beiden Sätzen ganz (280 und 336 Bilder, keins ausgelassen), Film 0, 46 und 72, Ton gegen FFmpeg: 0 Abtastwerte
   Versatz, 52–57 dB. Film 0 ganz aus beiden Sätzen (3958 und 4750 Bilder, keins zu spät), Film 46 mit Figuren davor aus allen drei Quellen, das Menü mitten im
   Film, viele nachgestellte Standbys. **Offen auf der PSP: der ganze Decoder-Weg, die Übergabe der Media Engine, Standby im Film.**
+- **Behoben (28.12.), auf der PSP noch zu bestätigen:** Das Bild blieb nach einer Weile stehen, der Ton lief weiter (gemeldet für PS2 MP4 und HD MP4, nicht für IPU). Zwei
+  Ursachen im Player, nachgestellt mit `make test-movie-file MP4=…` (der echte Player auf dem PC, mit eigener Uhr): 1. War ein Bild einmal zu spät, warfen Ton und Bild einander das
+  Lesefenster weg; der Film wurde dreimal gelesen und holte nie mehr auf. 2. Gab der Decoder nach einem Bild nichts mehr, blieb es dabei bis zum Ende des Films. Jetzt bleibt im
+  Fenster, was das Bild noch braucht, ein zu später Film springt zum nächsten Schlüsselbild, und ein stummer Decoder beginnt dort neu (höchstens etwa eine Sekunde). Welche
+  der beiden Ursachen es auf der PSP war, sagt das Log („new beginnings“, „the decoder begins anew“); der Neubeginn selbst läuft nur auf der PSP, PPSSPP hat diesen Weg nicht.
 - Beschädigte umgewandelte Filme (Daten in der Mitte, Kopf, halbe Länge): Der Port nennt den Grund im Log und zeigt den Film von der Disc.
   Höchste und niedrigste Bitrate (4000/320, 300/64) laufen im Emulator ohne ausgelassene Bilder.
 - Deutsche Disc: Hauptmenü, Items, Kampfmenüs, Hilfetexte und Titelbild mit Umlauten angesehen, in Ordnung.

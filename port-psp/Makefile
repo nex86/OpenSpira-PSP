@@ -16,7 +16,7 @@ STAGE := $(BUILD)/stage
 OBJ   := $(BUILD)/obj
 SDK   := $(PSPDEV)/psp/sdk
 CC    := psp-gcc
-VERSION := 0.1.2
+VERSION := 0.1.3
 # shown by the launcher; a + behind it: with changes that are not committed
 COMMIT ?= $(or $(shell git rev-parse --short=8 HEAD 2>/dev/null),unknown)
 
@@ -393,6 +393,15 @@ test-movies: tests/movies_test.py src/movie_ipu.c src/movie.h
 	gcc -std=gnu11 -O2 -shared -fPIC -Wall -Wextra src/movie_ipu.c -o $(BUILD)/host/movie_ipu.so -lm
 	python3 -B tests/movies_test.py $(BUILD)/host/movie_ipu.so "$(ISO)"
 
+# the player of the converted movies on the PC: slow decoder, slow memory stick, and a decoder that gives nothing any more
+test-movie-file: tests/movie_file_test.c src/movie_file.c src/movie_mp4.c
+	@mkdir -p $(BUILD)/host
+	gcc -std=gnu11 -O2 -w -D_FILE_OFFSET_BITS=64 -Isrc -idirafter $(SDK)/include $< src/movie_mp4.c -o $(BUILD)/host/movie_file_test -lm
+	$(BUILD)/host/movie_file_test "$(MP4)" 12000 4000 -1
+	$(BUILD)/host/movie_file_test "$(MP4)" 34000 4000 -1
+	$(BUILD)/host/movie_file_test "$(MP4)" 12000 700 -1
+	$(BUILD)/host/movie_file_test "$(MP4)" 12000 4000 100
+
 # usblink/usblink.c on this computer, with a pretended bus driver and a pretended PC
 test-usb: tests/usblink_test.c usblink/usblink.c usblink/usblink.h
 	@mkdir -p $(BUILD)/host
@@ -424,5 +433,5 @@ crash-test:
 # a file whose rule fails goes away: OpenSpira.prx is there before tools/prx_rules.py looks at it, and the next make would take it as good
 .DELETE_ON_ERROR:
 
-.PHONY: all check bench gen clean vfpu-test vu0-test crash-test test-disc test-movies test-usb test-room test-small test-normals
+.PHONY: all check bench gen clean vfpu-test vu0-test crash-test test-disc test-movies test-movie-file test-usb test-room test-small test-normals
 -include $(GAME_O:.o=.d) $(OVL_O:.o=.d) $(PORT_O:.o=.d) $(IOPS_O:.o=.d)

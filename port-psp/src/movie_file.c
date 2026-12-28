@@ -60,7 +60,7 @@ static volatile int s_sleep;            /* 1 = closed for a standby, 2 = the sta
 static int s_work, s_done;              /* semaphores: something to do, something is done */
 static int s_own;                       /* a semaphore: who opens, closes or starts the file; the standby comes from another thread at any time */
 static SceUID s_thread;
-static struct { int decoded, late, bad; uint32_t time, longest, read, reads, readTime; } s_stats;
+static struct { int decoded, late, bad, anew; uint32_t time, longest, read, reads, readTime; } s_stats;
 
 /* ---------------------------------------------------------------- the part of the file that is in the memory */
 
@@ -75,14 +75,15 @@ static uint32_t next_place(const Mp4Track *t) /* the lowest place that is still 
     return copy.count && mp4_next(&copy, &at, &bytes) ? (uint32_t)at : s.bytes;
 }
 
-static int read_on(void) /* 0 = the end of the file, or an error */
+static int read_on(uint32_t need) /* need: from here on the data stays, too. 0 = the end of the file, no more room, or an error */
 {
     uint8_t *window = s.lent + WINDOW_AT;
     uint32_t at, n, start;
 
     if (s_window.bytes + STEP > WINDOW) {
-        uint32_t video = next_place(&s.mp4.video), sound = next_place(&s.mp4.sound), keep = (video < sound ? video : sound) & ~63;
+        uint32_t video = next_place(&s.mp4.video), sound = next_place(&s.mp4.sound), keep = video < sound ? video : sound;
 
+        keep = (keep < need ? keep : need) & ~63;
         if (keep <= s_window.at) {
             return 0;
         }
@@ -113,18 +114,28 @@ static int read_on(void) /* 0 = the end of the file, or an error */
     return 1;
 }
 
+/* The sound is decoded further ahead than the pictures: what lies between them is read and stays, the pictures need it next. To begin the window anew
+ * for each of them in turn would read the file three times, and a movie that is late once would stay late. */
 static uint8_t *file_bytes(uint32_t at, uint32_t n) /* 0 = they are not there */
 {
-    if (at < s_window.at || at > s_window.at + s_window.bytes) { /* after a jump */
-        s_window.at = at & ~63;
-        s_window.bytes = 0;
+    int anew = at < s_window.at || at > s_window.at + WINDOW; /* after a jump */
+
+    if (at + n > s.bytes) {
+        return 0;
     }
-    while (at + n > s_window.at + s_window.bytes) {
-        if (at + n > s.bytes || !read_on()) {
+    for (;; anew = 1) {
+        if (anew) {
+            s_window.at = at & ~63;
+            s_window.bytes = 0;
+        }
+        while (at + n > s_window.at + s_window.bytes && read_on(at)) {}
+        if (at + n <= s_window.at + s_window.bytes) {
+            return s.lent + WINDOW_AT + (at - s_window.at);
+        }
+        if (anew) {
             return 0;
         }
     }
-    return s.lent + WINDOW_AT + (at - s_window.at);
 }
 
 /* ---------------------------------------------------------------- sound */
@@ -217,17 +228,51 @@ static void sound_block(int16_t *out)
 static uint8_t *next_picture(uint32_t *bytes, int *key)
 {
     uint32_t number = s.mp4.video.next;
+    uint8_t *data;
     uint64_t at;
+    int tries;
 
     if (!mp4_next(&s.mp4.video, &at, bytes)) {
         return 0;
     }
     *key = mp4_key(&s.mp4.video, number) == number;
-    return file_bytes(at, *bytes);
+    for (tries = 0; !(data = file_bytes(at, *bytes)) && tries < 3; tries++) {
+        host_delay(20000);
+    }
+    return data;
 }
 
 /* next: the number of the picture that comes next out of the decoder; again: up to this one they were shown already, before standby */
-static struct { int next, again, skipped, errors; } s_video;
+static struct { int next, again, skipped, errors, none, begun; } s_video;
+
+/* on from another picture that needs none before it */
+static void go_to(int key)
+{
+    s_stats.late += key - s_video.next;
+    s_video.next = key;
+    mp4_seek(&s.mp4.video, key);
+}
+
+/* The decoder gave an error, or nothing any more: without a new beginning it may stay so to the movie's end, while the sound goes on. It begins at
+ * the next picture that needs none before it, from the second time on as a new one. */
+static void begin_anew(int r)
+{
+    int key = s.mp4.video.next, wanted = mp4_key(&s.mp4.video, s_wanted < (int)s.mp4.video.count ? s_wanted : (int)s.mp4.video.count - 1);
+
+    if (s_video.begun < 8) {
+        host_log("movie: no picture %d (%d), the decoder begins anew\n", s_video.next, r);
+    }
+    key = key > wanted ? key : wanted;
+    while (key < (int)s.mp4.video.count && (int)mp4_key(&s.mp4.video, key) != key) {
+        key++;
+    }
+    go_to(key);
+    s_video.none = 0;
+    s_stats.anew++;
+    if (++s_video.begun > 6 || avc_again(s_video.begun > 1)) {
+        s_bad = 1; /* another set, or the disc's */
+    }
+}
 
 static int picture(void) /* 0 = nothing to do now */
 {
@@ -237,6 +282,13 @@ static int picture(void) /* 0 = nothing to do now */
 
     if (s_video.next >= (int)s.mp4.video.count) {
         return 0;
+    }
+    if (avc_jumps() && s_video.next >= s_video.again && s_video.next + s.rate / s.scale / 2 < s_wanted) { /* far too late: leave out what nobody will see */
+        const int key = mp4_key(&s.mp4.video, s_wanted < (int)s.mp4.video.count ? s_wanted : (int)s.mp4.video.count - 1);
+
+        if (key > (int)s.mp4.video.next) {
+            go_to(key);
+        }
     }
     if (s_video.next < s_video.again) {
     } else if (s_video.next < s_wanted && s_video.skipped < 3) { /* a later one has its time already */
@@ -261,11 +313,16 @@ static int picture(void) /* 0 = nothing to do now */
             to->ready = 1;
         }
         s_video.next++;
-        s_video.errors = 0;
+        s_video.errors = s_video.none = s_video.begun = 0;
         s_stats.decoded++;
         start = host_time_us() - start;
         s_stats.time += start;
         s_stats.longest = start > s_stats.longest ? start : s_stats.longest;
+    } else if (avc_jumps() && s.mp4.video.next < s.mp4.video.count) {
+        s_stats.bad += r < 0;
+        if (r < 0 || ++s_video.none > 4) {
+            begin_anew(r);
+        }
     } else if (r == -2) {
         s_bad |= !s_stats.decoded;
         s_video.next = s.mp4.video.count;
@@ -289,7 +346,7 @@ static int step(void) /* 0 = nothing to do now */
     if (picture()) {
         return 1;
     }
-    return s_window.at + s_window.bytes < next_place(&s.mp4.video) + AHEAD && read_on();
+    return s_window.at + s_window.bytes < next_place(&s.mp4.video) + AHEAD && read_on(s.bytes);
 }
 
 static void wake(void);
@@ -890,8 +947,8 @@ void movie_file_end(void)
     s_shown = 0;
     host_sema_signal(s_own);
     if (s_stats.decoded) {
-        host_log("movie: %d pictures, %d not converted because they were late, %d bad, %u us each, %u at most; %u KB in %u reads, %u us each\n", s_stats.decoded, s_stats.late,
-                 s_stats.bad, (unsigned)(s_stats.time / s_stats.decoded), (unsigned)s_stats.longest, (unsigned)s_stats.read / 1024, (unsigned)s_stats.reads,
+        host_log("movie: %d pictures, %d not shown because they were late, %d bad, %d new beginnings, %u us each, %u at most; %u KB in %u reads, %u us each\n", s_stats.decoded, s_stats.late,
+                 s_stats.bad, s_stats.anew, (unsigned)(s_stats.time / s_stats.decoded), (unsigned)s_stats.longest, (unsigned)s_stats.read / 1024, (unsigned)s_stats.reads,
                  (unsigned)(s_stats.reads ? s_stats.readTime / s_stats.reads : 0));
     }
 }
