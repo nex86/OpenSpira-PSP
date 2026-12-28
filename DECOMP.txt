@@ -1,0 +1,6 @@
+The game's code is not in this file. It is the Final Fantasy X decompilation (MIT licence), and this port is built from exactly this revision:
+
+  git clone https://github.com/khasinski/final-fantasy-x-decomp
+  git -C final-fantasy-x-decomp checkout 5a762c0d02ead97bd05c7a6aa708b044aaafce59
+
+Then build port-psp with DECOMP=<that folder>, see DOKUMENTATION.md.

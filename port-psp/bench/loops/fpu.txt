@@ -1,0 +1,27 @@
+# the FPU
+f_add2       | | add.s $f0,$f2,$f3;add.s $f1,$f2,$f3
+f_add6       | | add.s $f0,$f8,$f9;add.s $f1,$f8,$f9;add.s $f2,$f8,$f9;add.s $f3,$f8,$f9;add.s $f4,$f8,$f9;add.s $f5,$f8,$f9
+f_mul_mul    | | mul.s $f0,$f8,$f9;mul.s $f1,$f8,$f9;nop;nop;nop
+f_div_add    | li $8,0x40400000;mtc1 $8,$f8;mtc1 $8,$f9 | div.s $f0,$f8,$f9;add.s $f1,$f8,$f9
+f_div_use    | li $8,0x40400000;mtc1 $8,$f8;mtc1 $8,$f9 | div.s $f0,$f8,$f9;add.s $f1,$f0,$f9
+f_div_lwc1   | li $8,0x40400000;mtc1 $8,$f8;mtc1 $8,$f9 | div.s $f0,$f8,$f9;lwc1 $f1,0($5);.rept 28;nop;.endr
+f_div_mfc1   | li $8,0x40400000;mtc1 $8,$f8;mtc1 $8,$f9 | div.s $f0,$f8,$f9;mfc1 $8,$f0
+f_div_one    | li $8,0x3f800000;mtc1 $8,$f8;mtc1 $8,$f9 | div.s $f0,$f8,$f9
+f_div_zero   | li $8,0x3f800000;mtc1 $0,$f8;mtc1 $8,$f9 | div.s $f0,$f8,$f9
+f_sqrt_use   | li $8,0x40400000;mtc1 $8,$f8 | sqrt.s $f0,$f8;add.s $f1,$f0,$f8
+f_add_cmp    | | add.s $f0,$f8,$f9;c.lt.s $f0,$f8;bc1t 2f;nop;2:
+f_cmp_nop    | | c.lt.s $f8,$f9;nop;bc1t 2f;nop;2:
+f_cmp_taken  | | c.eq.s $f8,$f8;bc1t 2f;nop;2:
+f_cmp2       | | c.eq.s $f8,$f8;c.lt.s $f8,$f8
+f_add_mfc    | | add.s $f0,$f8,$f9;mfc1 $8,$f0
+f_mfc_mfc    | | mfc1 $8,$f8;mfc1 $9,$f9
+f_mtc_mtc    | | mtc1 $8,$f8;mtc1 $9,$f9
+f_mtc_same   | | mtc1 $8,$f8
+f_lwc_swc    | | lwc1 $f0,0($5);swc1 $f0,0($6)
+f_mul_swc    | | mul.s $f0,$f8,$f9;swc1 $f0,0($6);nop;nop;nop;nop
+f_add_swc3   | | add.s $f0,$f8,$f9;add.s $f1,$f8,$f9;swc1 $f0,0($6);swc1 $f1,4($6)
+f_cvt_mfc    | | trunc.w.s $f0,$f8;mfc1 $8,$f0;addu $9,$8,$8
+f_mtc_cvt    | | mtc1 $8,$f8;cvt.s.w $f0,$f8;add.s $f1,$f0,$f9
+f_abs_neg    | | abs.s $f0,$f8;neg.s $f1,$f0;mov.s $f2,$f1
+f_madd4      | | lwc1 $f0,0($5);lwc1 $f1,4($5);mul.s $f2,$f0,$f1;add.s $f3,$f2,$f8;swc1 $f3,0($6)
+f_int        | | add.s $f0,$f8,$f9;addu $8,$9,$10;addu $11,$9,$10;addu $12,$9,$10;addu $13,$9,$10

@@ -1,0 +1,104 @@
+# the VFPU: when is each part of a result there
+tfm_x        | vmidt.q M100;vzero.q C000 | vtfm4.q C010,E100,C000;vadd.s S000,S010,S010
+tfm_y        | vmidt.q M100;vzero.q C000 | vtfm4.q C010,E100,C000;vadd.s S000,S011,S010
+tfm_z        | vmidt.q M100;vzero.q C000 | vtfm4.q C010,E100,C000;vadd.s S000,S012,S010
+tfm_w        | vmidt.q M100;vzero.q C000 | vtfm4.q C010,E100,C000;vadd.s S000,S013,S010
+tfm_only_w   | vmidt.q M100;vzero.q C000 | vtfm4.q C010,E100,C000;vadd.s S000,S013,S013
+tfm_only_x   | vmidt.q M100;vzero.q C000 | vtfm4.q C010,E100,C000;vadd.s S000,S010,S010;nop;nop;nop;nop
+tfm_m_x      | vmidt.q M100;vzero.q C000 | vtfm4.q C010,M100,C000;vadd.s S000,S010,S010
+tfm_m_w      | vmidt.q M100;vzero.q C000 | vtfm4.q C010,M100,C000;vadd.s S000,S013,S013
+tfm3_z       | vmidt.q M100;vzero.q C000 | vtfm3.t C010,E100,C000;vadd.s S000,S012,S012
+tfm3_chain   | vmidt.q M100;vzero.q C000 | vtfm3.t C010,E100,C000;vtfm3.t C000,E100,C010
+htfm4        | vmidt.q M100;vzero.q C000 | vhtfm4.q C010,E100,C000;vhtfm4.q C000,E100,C010
+tfm_add      | vmidt.q M100;vzero.q C000 | vtfm4.q C010,E100,C000;vadd.q C020,C010,C010
+tfm_vec_x    | vmidt.q M100;vzero.q C000 | vadd.s S000,S020,S020;vtfm4.q C010,E100,C000
+tfm_vec_w    | vmidt.q M100;vzero.q C000 | vadd.s S003,S020,S020;vtfm4.q C010,E100,C000
+tfm_mat_0    | vmidt.q M100;vzero.q C000 | vadd.q C100,C000,C000;vtfm4.q C010,E100,C000
+tfm_mat_3    | vmidt.q M100;vzero.q C000 | vadd.q C130,C000,C000;vtfm4.q C010,E100,C000
+mmul_s       | vmidt.q M100;vmidt.q M200;vmidt.q M300 | vmmul.q M400,M300,M100;vmmul.q M300,M400,M200
+mmul_t       | vmidt.q M100;vmidt.q M200;vmidt.q M300 | vmmul.q M400,M100,M300;vmmul.q M300,M200,M400
+mmul_first   | vmidt.q M100;vmidt.q M200 | vmmul.q M300,M100,M200;vadd.s S000,S300,S300;vmov.s S100,S000
+mmul_last    | vmidt.q M100;vmidt.q M200 | vmmul.q M300,M100,M200;vadd.s S000,S333,S333;vmov.s S100,S000
+mmul_c3      | vmidt.q M100;vmidt.q M200 | vmmul.q M300,M100,M200;vadd.s S000,S303,S303;vmov.s S100,S000
+mmul_r3      | vmidt.q M100;vmidt.q M200 | vmmul.q M300,M100,M200;vadd.s S000,S330,S330;vmov.s S100,S000
+mmov_use     | vmidt.q M100 | vmmov.q M300,M100;vmmov.q M100,M300
+mscl_use     | vmidt.q M100 | vmscl.q M300,M100,S200;vmscl.q M100,M300,S200
+midt         | | vmidt.q M100
+midt_use     | | vmidt.q M100;vadd.q C000,C130,C130
+mzero_t      | | vmzero.t M100
+zero         | | vzero.q C000
+zero_use     | | vzero.q C000;vadd.q C010,C000,C000
+one_use      | | vone.q C000;vadd.q C010,C000,C000
+idt          | | vidt.q C000
+idt_use      | | vidt.q C000;vadd.q C010,C000,C000
+zero_one     | | vzero.q C000;vone.q C010
+zero_idt     | | vzero.q C000;vidt.q C010
+mov_add      | | vmov.q C000,C010;vadd.q C020,C000,C000;vmov.q C010,C020
+abs_neg      | | vabs.q C000,C010;vneg.q C010,C000
+sat0         | | vsat0.q C000,C010;vsat0.q C010,C000
+sgn          | | vsgn.q C000,C010;vsgn.q C010,C000
+ocp          | | vocp.q C000,C010;vocp.q C010,C000
+cst          | | vcst.s S000,VFPU_PI
+cst_use      | | vcst.s S000,VFPU_PI;vadd.s S010,S000,S000
+fim_use      | | vfim.s S000,1.5;vadd.s S010,S000,S000
+iim          | | viim.s S000,1
+min_use      | | vmin.q C000,C010,C020;vmax.q C010,C000,C020
+slt_use      | | vslt.q C000,C010,C020;vsge.q C010,C000,C020
+cmp_only     | | vcmp.q LT,C000,C010
+cmp_cmov     | | vcmp.q LT,C000,C010;vcmovt.q C020,C030,6
+cmov_only    | | vcmovt.q C020,C030,6
+cmov_chain   | | vcmovt.q C020,C030,6;vadd.q C030,C020,C020
+cmp_bvt      | vzero.q C000 | vcmp.q LT,C000,C000;bvt 4,2f;nop;2:
+cmp_n3_bvt   | vzero.q C000 | vcmp.q LT,C000,C000;nop;nop;nop;bvt 4,2f;nop;2:
+bvf_only     | vzero.q C000 | bvt 4,2f;nop;2:
+cmp_mfvc     | vzero.q C000 | vcmp.q LT,C000,C000;mfvc $8,$131
+fad_use      | | vfad.q S000,C010;vadd.q C010,C000,C000
+avg_use      | | vavg.q S000,C010;vadd.q C010,C000,C000
+hdp_use      | | vhdp.q S000,C010,C020;vadd.q C010,C000,C000
+dot_use      | | vdot.q S000,C010,C020;vadd.q C010,C000,C000
+dot_t_use    | | vdot.t S000,C010,C020;vadd.q C010,C000,C000
+det_use      | | vdet.p S000,C010,C020;vadd.q C010,C000,C000
+crs_use      | | vcrs.t C000,C010,C020;vadd.t C010,C000,C000
+crsp_x       | | vcrsp.t C000,C010,C020;vadd.s S010,S000,S000
+crsp_z       | | vcrsp.t C000,C010,C020;vadd.s S010,S002,S002
+qmul_x       | | vqmul.q C000,C010,C020;vadd.s S010,S000,S000
+qmul_w       | | vqmul.q C000,C010,C020;vadd.s S010,S003,S003
+rcp_q_x      | vone.q C010 | vrcp.q C000,C010;vadd.s S010,S000,S000
+rcp_q_w      | vone.q C010 | vrcp.q C000,C010;vadd.s S010,S003,S003
+rsq_use      | vone.q C010 | vrsq.s S000,S010;vadd.s S010,S000,S000
+sqrt_use     | vone.q C010 | vsqrt.s S000,S010;vadd.s S010,S000,S000
+sin_use      | vone.q C010 | vsin.s S000,S010;vadd.s S010,S000,S000
+cos_use      | vone.q C010 | vcos.s S000,S010;vadd.s S010,S000,S000
+asin_use     | vzero.q C010 | vasin.s S000,S010;vadd.s S010,S000,S000
+exp2_use     | vzero.q C010 | vexp2.s S000,S010;vsub.s S010,S000,S000
+log2_use     | vone.q C010 | vlog2.s S000,S010;vadd.s S010,S000,S000
+rot_use      | | vrot.p C000,S010,[c,s];vadd.s S010,S000,S000
+rot_q        | | vrot.q C000,S010,[c,s,0,0]
+rot_t_use    | | vrot.t C000,S010,[0,c,s];vadd.s S010,S000,S000
+rot_t_use2   | | vrot.t C000,S010,[0,c,s];vadd.s S010,S002,S002
+div_mul      | vone.q C010;vone.q C020 | vdiv.s S000,S010,S020;vmul.q C100,C010,C020
+div_rcp      | vone.q C010;vone.q C020 | vdiv.s S000,S010,S020;vrcp.s S100,S010
+div_nops     | vone.q C010;vone.q C020 | vdiv.s S000,S010,S020;nop;nop;nop;nop;nop;nop;nop;nop;nop;nop
+div_t        | vone.q C010;vone.q C020 | vdiv.t C000,C010,C020
+i2f_use      | | vi2f.q C000,C010,0;vadd.q C010,C000,C000
+f2in_use     | | vf2in.q C000,C010,0;vadd.q C010,C000,C000
+i2uc_use     | | vi2uc.q S000,C010;vadd.q C010,C000,C000
+uc2i_use     | | vuc2ifs.s C000,S010;vadd.q C010,C000,C000
+i2s_use      | | vi2s.q C000,C010;vadd.q C010,C000,C000
+s2i_use      | | vs2i.p C000,C010;vadd.q C010,C000,C000
+us2i_use     | | vus2i.p C000,C010;vadd.q C010,C000,C000
+t5650_use    | | vt5650.q C000,C010;vadd.q C010,C000,C000
+f2h_use      | | vf2h.q C000,C010;vadd.q C010,C000,C000
+srt1_use     | | vsrt1.q C000,C010;vadd.q C010,C000,C000
+bfy1_use     | | vbfy1.q C000,C010;vadd.q C010,C000,C000
+sbz_use      | | vsbz.s S000,S010;vadd.s S010,S000,S000
+wbn_use      | | vwbn.s S000,S010,4;vadd.s S010,S000,S000
+rndi         | | vrndi.s S000
+rndi_use     | | vrndi.s S000;vadd.s S010,S000,S000
+rndf1_use    | | vrndf1.q C000;vadd.q C010,C000,C000
+pfx_mov      | | vmov.q C000,C010[0,1,2,3];vmov.q C010,C000
+pfx_d        | | vadd.q C000[0:1,0:1,0:1,0:1],C010,C020;vadd.q C010,C000,C000
+nop_vnop     | | vnop
+vsync_       | | vsync
+vflush_      | | vflush
+vadd_vsync   | | vadd.q C000,C010,C020;vsync

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- dotnet publish -c Release : one file, bin/Release/net10.0-windows/win-x64/publish/ffxprep.exe, runs without an installed .NET -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>annotations</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AssemblyName>ffxprep</AssemblyName>
+    <RootNamespace>FfxPrep</RootNamespace>
+    <Product>OpenSpira PSP Gamedata Prepare Tool</Product>
+    <AssemblyTitle>OpenSpira PSP Gamedata Prepare Tool</AssemblyTitle>
+    <Description>OpenSpira PSP Gamedata Prepare Tool</Description>
+    <Company>OpenSpira</Company>
+    <Version>1.0.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <!-- the readers of the C# port, unchanged: disc image, file table, movies and their decoder, the remaster's archive -->
+  <ItemGroup>
+    <Compile Include="..\..\src\OpenSpira.PS2\GameSource.cs;..\..\src\OpenSpira.PS2\Ps2FfxMovie.cs;..\..\src\OpenSpira.PS2\Ps2FfxMovieDecoder.cs" LinkBase="Shared" />
+    <Compile Include="..\..\src\OpenSpira.PS2\Legacy\Iso9660.cs;..\..\src\OpenSpira.PS2\Legacy\Ps2Disc.cs;..\..\src\OpenSpira.PS2\Legacy\Ps2Lz.cs;..\..\src\OpenSpira.PS2\Legacy\Ps2Names.cs;..\..\src\OpenSpira.PS2\Legacy\Ps2Table.cs" LinkBase="Shared" />
+    <Compile Include="..\..\src\OpenSpira.Core\Legacy\Vbf.cs" LinkBase="Shared" />
+  </ItemGroup>
+  <!-- this project's own drawing of the PSP (tools/gen_controls.py) -->
+  <ItemGroup><EmbeddedResource Include="..\assets\controls.png" LogicalName="controls.png" /></ItemGroup>
+</Project>

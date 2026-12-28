@@ -1,0 +1,43 @@
+/* The game's graphics packets -> the PSP's graphics engine. The game builds DMA chains with VIF1 and GIF packets for the PS2;
+ * gfx.c walks them once, keeps the GS registers and draws. Nothing here runs PS2 code. */
+#pragma once
+#include <stdint.h>
+
+void gfx_init(void);
+void gfx_chain(int channel, const void *tag, int tte);       /* source chain; tte: the tag's upper half goes to the VIF */
+void gfx_data(int channel, const void *data, int quadwords); /* 1 = VIF1, 2 = GIF */
+extern int gfx_upload_now;                                   /* not 0: the game uses the memory of what it uploads for something else right after */
+void gfx_mfifo(uintptr_t packet, int quadwords);             /* a piece of the character chain (sg_10DE98.c) */
+void gfx_mfifo_reset(void);
+int gfx_figure_hidden(const void *figure, const void *screen); /* ChrEnt and its matrix: 1 = it lies beside the picture by far, going by where its vertices were a few frames ago */
+void gfx_new_models(const void *from, const void *to);       /* the game has loaded models of figures (ChrSlotData) to this place */
+void gfx_display(uint64_t pmode, uint64_t dispfb, uint64_t display, uint64_t bgcolor); /* shows what was drawn, starts a frame */
+void gfx_keep_screen(void);                                  /* the shown picture stays as the background of a menu */
+void gfx_draw_kept(int alpha, int gray);                     /* 0x80 = 1 */
+void gfx_picture(const uint8_t *colors);  /* 480 x 272 pixels of 32 bits in lines of 512, over the whole screen */
+void gfx_planes(const uint8_t *planes, int width, int height, const uint32_t (*colors)[256], int wide); /* a movie's picture into the game's, 4:3 with black sides; wide: over the whole width */
+void gfx_fill(int block, uint32_t value, int depth);         /* the picture at this block with a color, or the depth buffer with a depth (24 bits) */
+void gfx_camera(const float *view);                          /* 4 x 4, the world -> the view, before anything is drawn with it */
+void gfx_ready(void);                                        /* the main loop's picture is complete, before it waits for its time */
+void mem_frame(void);                                        /* the pictures that were sent may change in main memory from now on */
+extern int gfx_drawn;                                        /* 0 = the step that ends was not drawn, see pace.h */
+void gfx_over_begin(void);                                   /* for ui.c: a part of the game's picture */
+void gfx_over_end(void);
+void gfx_blank(void);                                        /* at each vertical blank */
+extern int gfx_stopped;
+enum { LOD_MESH, LOD_VEGETATION, LOD_FIGURES, LOD_KINDS };
+void gfx_lod_drop(void);                                     /* the memory of the map's distant forms is needed; they are made again */
+extern int gfx_sight[2];                                     /* vegetation, figures: how far one sees them, SIGHTS - 1 = always */
+#define SIGHTS 11
+extern const short gfx_sights[SIGHTS];                       /* what the numbers mean, in meters: a unit of the map is one, ten units of the figures */
+extern int gfx_lod[LOD_KINDS];                               /* what is far away has fewer details: 0 = never, 1 to 3: from ever nearer on */
+extern int gfx_lod_grid;                                     /* the same for the sphere grid, by its size on the screen */
+void gfx_menu_begin(int kind);                               /* for launcher.c: 0 = a new picture, 1 = over the game's, 2 = goes on in 1 */
+void gfx_menu_leave(void);
+void gfx_menu_show(int kind);
+void gfx_menu_end(void);
+void gfx_over(void (*draw)(void));                           /* the system draws something over the picture that is not shown yet */
+void gfx_store(const uint64_t *registers, void *destination); /* GS memory -> main memory */
+
+const char *mem_usage(void); /* for the log: the textures' memory since the last call */
+extern struct GfxStats { uint32_t frames, tags, vif, gifPackets, prims, vertices, uploads, uploadBytes, textures, textureBytes, uploadTime, textureTime, waitTime, idleTime /* microseconds */, unknown; } gfx_stats;

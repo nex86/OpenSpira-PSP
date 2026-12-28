@@ -1,0 +1,414 @@
+# OpenSpira für die PSP – Stand 27.12.2026
+
+Kleinster nativer Port: Der Spielcode des Decomps (Revision in `decomp.rev`) wird direkt für die PSP übersetzt, `tools/prepare_decomp.py`
+und `game/` passen ihn an, `src/` ersetzt PS2-Hardware und Systembibliotheken. Kein Emulator, die Spieldaten bleiben unverändert.
+Überblick, Aufbau, Bauen und offene Arbeiten: `DOKUMENTATION.md`; hier stehen die Einzelheiten.
+Auf einer PSP-3000 liefen am 26./27.12.2026 Launcher, Vorspann, rund 30 Räume, Kämpfe und Beschwörungen (Werte: `DOKUMENTATION.md`, Abschnitt 7). Alles nach Commit 7a97de69 ist nur in
+PPSSPP geprüft, 333 MHz, Software-Renderer.
+
+Reihenfolge der Arbeit: Grafikfehler, Tempo, Spielbarkeit; vom Nutzer zurückgestellt sind „übrige große Grafikfehler“ und „starke Tempoeinbrüche“ (Listen unten).
+
+## Echte Hardware: erster Start (26.12.2026)
+
+- Gerät: PSP-3000, 6.61, ARK. Mit „Use Extra Memory: MAX“ hat ein kleines Programm 51,1 MB frei; im Emulator entspricht das `memory:4096`.
+- **Behoben, bestätigt:** Das XMB meldete „Das Spiel kann nicht gestartet werden. Die Daten sind defekt.“ Grund war die `PARAM.SFO` mit eigener `DISC_ID` `OPSP00001`.
+  Jetzt wie bei `mksfoex` üblich (`UCJS10041`), die EBOOT startet. Die Namen der PSP-Savedata (`OPSP00001…`) bleiben.
+- **Behoben, bestätigt (der Launcher läuft):** `OpenSpira.prx` wurde mit `80020148` abgelehnt. Die Firmware lädt kein Modul, in dem ein Abschnitt über 32 MB reicht (Platz in der
+  Datei + Größe, uofw `loadelf.c`, `CheckElfSectionPRX`); `.bss` endete bei 34,2 MB. `tools/prx_rules.py` setzt den Platz auf 0 (`.bss` hat keinen Inhalt in
+  der Datei) und prüft bei jedem Bau alle Module gegen diese Regeln; PPSSPP prüft sie nicht. Die sechs anderen Module lädt die PSP (`REPORT.TXT`).
+- ARK teilt die 56 MB auf (`high_mem.c`): 4 MB (Bereich 11) und 1 MB (Bereich 8) bleiben zurück, für Programme also 51 MB statt 55. `check/memory.c` (MEMORY.PRX)
+  listet Bereiche und Module; auf der PSP: Bereich 11 ganz frei, Bereich 8 zu 681 KB.
+  `crash.prx` holt die 4 MB aus Bereich 11 für das GS-Abbild (`crash_extra`), nach einem Probezugriff; geht das nicht, bleibt es wie vorher. **Auf der PSP noch zu bestätigen.**
+- **Behoben, auf der PSP noch zu bestätigen:** „MOVIE_00.BIN: missing“, obwohl sie da ist. Es war die elfte offene Datei; mehr als 10 vom Memory Stick lässt die PSP offenbar nicht zu
+  (PPSSPP: 64). `psp_main.c` hält nur die 6 zuletzt benutzten wirklich offen (`KEEP`) und öffnet die anderen bei Bedarf wieder. „OpenSpira Check“ misst die Grenze.
+- Takt 383/403/423/443 MHz (`clock/clock.c`, clock.prx; Verfahren von m-c/d, MIT): auf Wunsch des Nutzers wählbar, nie von selbst; Leistungsziel bleibt 333 MHz. ARKs
+  `sctrlHENSetSpeed` taugt dafür nicht: Es senkt den Takt nie wieder und schaltet die Taktfunktionen der Firmware ab (auch ARKs Einstellung `cpuclock`). Bleibt die PSP in den
+  ersten 30 Sekunden stehen, geht der nächste Start auf 333 MHz zurück (`config/clock.txt`). **Nie auf einer PSP gelaufen**, der Emulator hat die Register nicht.
+- `make check` baut „OpenSpira Check“ (`check/check.c`, im Release `debug/OSCHECK`): prüft Dateien und Module, startet OpenSpira am XMB vorbei und schreibt alles in
+  eine `REPORT.TXT`. Es legt dafür `logs/startup.log` an; nur wenn die Datei da ist, schreiben `boot.c` und `psp_main.c` ihre ersten Schritte dorthin.
+- **Bestätigt:** Der Launcher läuft, findet die Daten (höchstens zehn offene Dateien) und verbindet sich mit dem WLAN (2–3 ms).
+- **Behoben, auf der PSP noch zu bestätigen:** schwarzes Bild nach „Start“. `op_vram_clear` schrieb über eine Adresse mit gesetztem Bit 31 (Zeichen der PS2 für ihr
+  Scratchpad); eine PSP bricht dort ab, PPSSPP nicht. Beide Stellen in `op_2B1E08.c` sind berichtigt (`game/patches.py`); die übrigen gehen nur als Zeiger an den
+  Renderer, der das Bit weglässt. Durchsucht: Quelltext, Maschinencode des Programms und der 3132 Effektdateien (`lui 0x8000` bis zum Zugriff).
+- Der Absturzmelder schwieg, weil er den Thread auf einem fremden Stapel weiterlaufen ließ: dann beendet die Firmware ihn. Jetzt bleibt es der eigene Stapel, und der
+  Wächter meldet einen Absturz auch ohne den Thread, ebenso einen von der Firmware beendeten. `hang.log` kommt auch, wenn noch kein Bild da war.
+- Auffangnetz in `crash/step.c`: Zugriffe mit Bit 31 oder an ungeraden Adressen werden an der richtigen Stelle ausgeführt und im Log genannt
+  („crash: corrected at …“). Jede solche Zeile ist ein Fehler, der im Code zu beheben ist; das Netz ist langsam. `make crash-test`: 63 Prüfungen, 0 falsch.
+- **Bestätigt (26.12., Paket …0108):** Das Spiel läuft auf der PSP-3000: Vorspann mit 30 Bildern/s, Lagerfeuer (Raum 349) mit Figuren, Effekten und Ton. Die 4 MB aus Bereich 11
+  sind nutzbar (3004 KB frei vor dem Spiel), der Ton kommt von der Media Engine, WLAN und Profil funktionieren im Spiel.
+- `tools/psp_debug.py … "put OpenSpira.prx" restart` schickt eine neue Programmdatei über WLAN oder USB (geprüft per CRC, die alte wird `.old`); nur Dateien neben dem Programm und in
+  `config/`. Über USB 4 MB in 5–8 s, seit der Monitor 48 Stücke zugleich unterwegs hat (vorher eines je 20 ms: 23 KB/s). Solange die PSP schreibt, knackt der Ton.
+- **Bestätigt:** Debugging über USB (Windows richtet COM9 ohne Treiber ein, Verbindung kommt nach einem Neustart des Spiels von selbst wieder); 2 MB mehr Grafikspeicher
+  (`sceGeEdramSetSize`, crash.prx): 1,6 MB für Texturen, der Rest für ein drittes Bild.
+- **Behoben:** Nach etwa 90 s am Lagerfeuer 0,8 Bilder/s („no memory for a figure's model“): Der C-Heap hatte 512 KB, die Modelle brauchen dort 600. Jetzt 2 MB (dafür ein kleinerer
+  Texturring), und ein Modell ohne Platz wird erst nach 30 Bildern wieder versucht. Auf der PSP bestätigt: über 2,5 Minuten am Lagerfeuer ohne Einbruch.
+- **Behoben:** „OVERLAYS.BIN (jetzt `data/overlays.bin`) … does not belong to this EBOOT.PBP“ mitten im Spiel. Programm und Effektdatei gehören zu einem Bau; das wird jetzt beim Start geprüft, nicht erst beim
+  ersten Effekt. Über USB dauert das Prüfen der 25 MB nach dem Senden länger als zehn Sekunden, der Monitor hielt die Verbindung für abgebrochen (die Datei kam trotzdem an);
+  jetzt meldet sich die PSP dabei. **Beides neu und auf der PSP noch nicht gelaufen.**
+- Tabellen in `gfx_mem.c` haben auf der PSP andere Kollisionen als im Emulator, weil die Adressen andere sind: eine Suche mit einem Platz je Eintrag war dort langsam, mit vier nicht.
+
+### Messungen auf der PSP-3000, 333/166 MHz, 30 Bilder/s verlangt
+
+| Stand | Raum 243, ms je Bild | Bilder/s |
+|---|---|---|
+| Paket …0115, WLAN | 68,4 | 14,6 |
+| Texturen in den 2 MB mehr Grafikspeicher, USB | 59,8 | 16,7 |
+| Texturdaten nur zu einem Achtel geprüft, Scratchpad der PSP, CPU und GE überlappt | 62,9 | 15,9 |
+| dazu Spielcode mit `-Os` (20 % kleiner) | 59,8 | 16,7 |
+| dazu Ton der Media Engine durch den Zwischenspeicher gelesen | 58,7 | 17,0 |
+| dazu Übertragungen nur vorgemerkt, Blocknummern und Pixel erst bei Bedarf | 51,8 | 19,3 |
+| dazu Prüftabelle der Texturen mit vier Plätzen je Eintrag | 50,1 | 19,9 |
+
+| Stand | Lagerfeuer (349), ms je Bild | Bilder/s |
+|---|---|---|
+| Texturumbau, verdeckte Figuren ausgelassen (b033e2b4) | 70,8 | 14,1 |
+| `-mno-memcpy`, kleine Vektorfunktionen ohne Schleifen (37175115) | 63,4 | 15,8 |
+
+Vektorfunktionen des Spiels auf der VFPU (`game/vfpu/`, `DOKUMENTATION.md`, Abschnitt 3): begonnen, übersetzt, drei Bilder im Emulator richtig; **weder verglichen noch auf der PSP gemessen.**
+
+Raum 243 beim Stand mit 58,7 ms: Die CPU allein braucht 45 ms, die GE allein 24; laufen beide zugleich, bremsen sie sich am gemeinsamen Speicher, und es werden 59 (zuletzt 37,8 und 22,7, zusammen 50,1). Die Überlappung bringt deshalb fast nichts,
+solange die CPU so viel aus dem Speicher holt (60 % ihrer Zeit; je Bild 50.000 Befehls- und 56.000 Daten-Fehlzugriffe).
+
+## Was läuft
+
+| Teil | Stand |
+|---|---|
+| Launcher | Erster Start: Einrichtung in 5 Schritten, danach direkt ins Spiel (L gedrückt halten: Launcher); dieselben Seiten im Spiel mit L + Start |
+| Räume | 16–401 besucht, 307 gemessen: 260 unter 33 ms, 285 unter 40 ms Arbeit je Bild |
+| Kämpfe | alle Kampfszenen 0–449, Gegner- und Party-Befehle, 8 Aeons, Overdrives aller 7 Figuren laufen (nur Emulator). Zeit je Bild zuletzt: 239 42,5 ms, 416 34,7 (vorher 65,7), 409 30,3 (63–72), 415 27,7 (62,9), 379 24,6 (55,5), 343 19,0 (55,4), 4 7,0 (57). Offen: Niederlage der übrigen Aeons, Yojimbo/Zanmato, Lulus Fury mit Nub, deutsche Disc. Szenen 684, 686–689 (Gegner 201, 203–206) halten mit der Meldung „CH Data Read Sync“ des Spiels an: Die Disc hat für diese Gegner nur leere Modelldateien, und kein Raum nennt die Szenen |
+| Filme | Original (IPU) mit Ton, Zeit und Untertiteln; Film 0 ganz: 3950 Bilder, 8 zu spät. `make test-movies ISO=…`: alle 52 Filme der Disc, 68.354 Bilder, kein falscher Code |
+| Ton | iopsound.prx: Musik, Effekte, Stimmen; Rechenteil auf der Media Engine, Rückfall Haupt-CPU |
+| Spielstände | Speicherkarte (99 Plätze), Raw (500), PSP-Savedata (999); Debug-Option für Saves aller Regionen |
+| Auto Frameskip (experimental) | Standard aus; 60-s-Test bestanden, nach dem letzten Umbau der Taktung noch nicht wiederholt |
+| Debugging (Memory Stick, WLAN, USB) | eingebaut, standardmäßig aus; schneidet alles mit, auch Absturz und Hänger. USB auf einer PSP bestätigt |
+
+## Spieldaten: OpenSpira PSP Gamedata Prepare Tool (`ffxprep.exe`)
+
+Quelle `ffxprep/`, Bau `dotnet publish ffxprep -c Release`, Fremdteile `ffxprep/THIRD_PARTY.md`. Das ISO und `FFX_Data.vbf` werden nur gelesen.
+
+`gamedata/SCES-50490/` (je Disc ein Ordner):
+
+| Datei | Inhalt |
+|---|---|
+| `INDEX.TXT` | welche Sektoren der Disc in welcher Datei liegen, Größen, Prüfsummen |
+| `DATA_00.BIN`, `DATA_01.BIN` | 1,8 GB: am Anfang der ersten das Verzeichnis der Disc, ihr Programm und ihre Kennung, danach alle Spieldateien |
+| `CDROM.MDG`, `CDROM.FID`, `SIZETBL.BIN`, `MODULESIZE.BIN` | die vier Dateitabellen des Spiels (128 KB, 130 Byte, 48 KB, 256 Byte): Startsektor jeder Datei, Dateigruppen, Größen. Namen aus dem Programm des Spiels |
+| `MOVIE_00.BIN` … `MOVIE_02.BIN` | nur die Bilder der 52 Originalfilme (IPU), 2,5 GB |
+
+- Höchstens 1 GB je Datei (Nutzer), Schnitt immer zwischen zwei Spieldateien; mit `PSP.BIN` und `INDEX.TXT` elf Dateien.
+- Die vier Tabellen liegen neben `DATA_00.BIN` (Nutzer, 27.12.2026). Das Spiel liest jede beim Start einmal in den RAM; danach ist die Datei zu und wird nicht mehr gebraucht
+  (UK und DE im Emulator im Log gesehen). Der RAM-Bedarf ist derselbe wie vorher. Über Spieldaten einer älteren Aufteilung schreibt `ffxprep.exe` `DATA_xx.BIN` neu und behält die
+  Filme. Der Port liest jede Aufteilung, die eine `INDEX.TXT` hat; die älteste Form (`FFX.iso.000` …) liest er nicht mehr.
+- „OpenSpira Check“ misst auf der PSP, wie lange ein Sprung in den großen Dateien dauert.
+- Von den elf IRX-Modulen der PS2 sind nur `IOPSOUND.IRX` und `LIBSD.IRX` dabei (zusammen 165 KB), aus denen der Port zwei Tabellen des Tons liest; ausgeführt wird
+  keines. Sie liegen in `DATA_00.BIN`.
+- **`PSP.BIN`** (27.12.2026): Titelbild, Logos und Endbilder in 16:9 ohne Verzerrung. Die PS2 zeigt sie mit 4:3; gestreckt sahen sie auf der PSP zu breit aus. `ffxprep.exe` rechnet sie aus der
+  ISO um (Häkchen „Adapt graphics for the PSP's wide screen“, `--no-psp-graphics`, Voreinstellung an): Logos mit weißen bzw. schwarzen Seiten, Titel ohne den PlayOnline-Hinweis und mit
+  verlängertem Hintergrund wie in der PC-Fassung. Dazu die Seiten der Menüs, die ganze Bilder sind (Weltkarte, Hilfe, Monster-Arena), und die drei Tastenseiten der Hilfe
+  mit einer PSP statt des PS2-Controllers: Texte aus der ISO in ihrer Sprache, Zeichnung vom Nutzer (`assets/controls.png`), Linien neu; L2/R2 heißen dort SELECT + L/R
+  (`ffxprep/ControlPages.cs`, UK und DE). Eine Datei je Disc, 24 Einträge, 3,2 MB; sie ist nur offen, während ein Bild gelesen wird. Das Bild kommt an die Stelle des alten im Speicher:
+  auf dem Titel gleich lange Bildzeit, kein zusätzlicher Speicher. Schalter im Launcher: GRAPHICS, „Use PSP optimized assets“ (`psp_assets`). Fehlt die Datei, sagt das Programm es beim Start und zeigt
+  die Bilder wie bisher; einmal `ffxprep.exe` mit der ISO genügt. Quellen: `ffxprep/PspBin.cs`, `src/psp_bin.c`, `game/src/game/port_pictures.c`, `port_pages.c`. Im Emulator geprüft (UK und DE), auf der PSP nicht.
+- „Include the original PS2 movies“ aus: Die Originale bleiben weg, aber nur bei Filmen, deren umgewandelte Datei da ist. Ohne sie belegt die
+  Disc 1,8 GB, dazu 0,5 GB umgewandelte Filme. **Die umgewandelten Filme spielen bisher nur in PPSSPP geprüft; bis zum Test auf der PSP die Originale behalten.**
+- Warum große Dateien: Von 7338 Spieldateien sind 4300 höchstens 32 KB groß. Ein Raumwechsel und ein Kampf lesen 213-mal, davon 147-mal höchstens
+  8 KB. Einzeln wäre jedes Mal eine Datei zu suchen und zu öffnen. Der Port öffnet die großen einmal beim Start (Prüfung dabei 0,2 s im
+  Emulator) und liest jede Spieldatei in einem Zug in ihren Zielspeicher.
+- **Größen**: Vor dem Start zeigt das Fenster (Befehlszeile: `--plan`) je Teil die Endgröße und das noch zu Schreibende, dazu den freien Platz jetzt
+  und danach; noch nicht umgewandelte Filme sind geschätzt („~“). Jede Datei nennt beim Schreiben ihre Größe und den Rest. Zu wenig Platz: Abbruch
+  vor dem ersten Byte.
+- **`preptool.json`** neben `ffxprep.exe` merkt sich Pfade, Häkchen, Kategorie und Bitraten des Fensters (`ffxprep/Settings.cs`), eine Kopie liegt in
+  `%APPDATA%\OpenSpira PSP`: Eine neue Version in ihrem eigenen Ordner beginnt damit; es zählt die zuletzt geschriebene. Unlesbare Dateien bleiben als
+  `preptool.unreadable.json` erhalten. Die Befehlszeile nutzt sie nicht.
+- Am Ende meldet ein eigenes Fenster, dass alles kopiert ist (auch bei „Install latest OpenSpira only“) oder woran es lag; nach „Cancel“ kommt keines.
+- **„Install latest OpenSpira only“** kopiert nur das Programm, ohne ISO: das neueste aus dem eigenen Ordner oder aus daneben entpackten
+  `OpenSpira-PSP-…`. Befehlszeile: `--to` allein. Test des Fensters: `tests/ffxprep_window_test.ps1`.
+- **Kategorie-Ordner** (Plugin [Game Categories Lite](https://github.com/wad11656/game-categories-lite)): Kategorie ist jeder Ordner in `PSP/GAME` mit
+  Unterordnern und ohne eigenes `EBOOT.PBP`/`PARAM.PBP`/`PBOOT.PBP`; Namen bis 51 Byte. freiwillig, ohne Häkchen (`--category`) geht
+  alles nach `PSP/GAME/OPENSPIRA`; ein vorhandenes OPENSPIRA in einer Kategorie findet ffxprep selbst. Der Port nimmt alles aus dem Ordner seines `EBOOT.PBP`; fehlt der Pfad beim Start, sucht `boot/boot.c` in
+  `PSP/GAME` und den Kategorien. Geprüft in PPSSPP: Start, Spieldaten, PSP-Spielstand laden, Return to Launcher, Ordner mit Leerzeichen und Umlaut
+  (`CATEGORY=… tools/ppsspp.py`). Offen: mit dem Plugin auf echter Hardware.
+- `MOVIES/<Disc>.CAM`: Kameradaten der Filme 32, 46, 50, 70, 72 für Figuren über dem Film (fehlen in den MP4-Dateien).
+- Prüfungen: `make test-disc ISO=… DATA=…`, `tests/gamedata_check.py` (jede Spieldatei gegen das ISO), `tests/ffxprep_test.py`.
+
+## Umgewandelte Filme
+
+- `src/movie_file.c` liest `MOVIES/PS2` und `MOVIES/HD` (GRAPHICS > Movies, `movies_SCES-50490=iso|ps2|hd`: „PS2 IPU ISO“, „PS2 MP4“, „HD Remaster MP4“;
+  ohne Einstellung PS2 MP4, wenn welche da sind, sonst ISO). Reihenfolge je Film: ISO: Disc, PS2, HD; PS2 MP4: PS2, Disc, HD; HD: HD, PS2, Disc. Ist nichts davon da,
+  fragt der Port nach. Fehlt eine Datei, ist sie beschädigt oder liefert der Decoder zwölfmal nichts, kommt der nächste; das Log nennt den Grund.
+- Das Spiel behält seine Filmschleife, bekommt aber Stücke ohne Bild und Ton (`game/src/game/movie/movie_port.c`): Bildnummern, Texte, Skripte und
+  Kameras laufen wie beim Original. Ein eigener Thread liest voraus, der gehörte Ton gibt die Zeit, auch für die Wahl des Bildes bei 30 Bildern/s.
+- `src/movie_avc.c`: Auf der PSP bekommt der Decoder der Firmware (`sceMpeg` aus `mpeg_vsh.prx`) jedes Bild so, wie es in der MP4-Datei steht. In PPSSPP
+  fehlt dieser Weg, dort packt der Port die Bilder in einen Programmstrom. AAC über `sceAudiocodec`, dann 44,1 auf 48 kHz.
+- Gehört die Media Engine gerade dem Klangmodul, startet `mefirm.prx` vorher die Firmware auf ihr neu; danach bekommt sie der Ton zurück (siehe „Media Engine“).
+- Speicher: die 4 MB, die das System Programmen leiht (Decoder, Lesefenster, Index), dazu sechs Bilder im Filmbereich des Spiels.
+- Bitrate 1500 kbit/s mit Spitzen bis 3000, Ton 192 (Vorgabe des Nutzers; Filme in PSP-Spielen haben meist um 1000 mit Spitzen bis 2000). In `ffxprep.exe`
+  unter „Advanced settings...“ aus einer Liste oder frei einstellbar (Video 300–4000, Ton 64–320; `--kbit`, `--audio-kbit`); sind schon Filme da, gelten ohne eigene Wahl deren
+  Werte. Verglichen mit nahezu verlustfreien Kopien in 480×272 (Filme 0, 2, 24, 72 aus beiden Quellen, Helligkeit): 1500 = 36–43 dB
+  und SSIM 0,975–0,985, 2000 = 38–44 dB und 0,982–0,988, 2500 = 39–46 dB und 0,986–0,990. Von 1500 auf 2000 sind es 1,3–1,7 dB, die schlechtesten Bilder
+  gewinnen am meisten; von 2000 auf 2500 nur noch 1,1–1,5 dB für ein Viertel mehr Platz und mehr Arbeit für den Decoder.
+- Geprüft in PPSSPP: Film 2 aus beiden Sätzen ganz (280 und 336 Bilder, keins ausgelassen), Film 0, 46 und 72, Ton gegen FFmpeg: 0 Abtastwerte
+  Versatz, 52–57 dB. Film 0 ganz aus beiden Sätzen (3958 und 4750 Bilder, keins zu spät), Film 46 mit Figuren davor aus allen drei Quellen, das Menü mitten im
+  Film, viele nachgestellte Standbys. **Offen auf der PSP: der ganze Decoder-Weg, die Übergabe der Media Engine, Standby im Film.**
+- Beschädigte umgewandelte Filme (Daten in der Mitte, Kopf, halbe Länge): Der Port nennt den Grund im Log und zeigt den Film von der Disc.
+  Höchste und niedrigste Bitrate (4000/320, 300/64) laufen im Emulator ohne ausgelassene Bilder.
+- Deutsche Disc: Hauptmenü, Items, Kampfmenüs, Hilfetexte und Titelbild mit Umlauten angesehen, in Ordnung.
+- Originalfilme rechnet die Haupt-CPU allein: bei 333 MHz im Emulator 15–23 ms je Bild (Filme 72 und 2), höchstens 45, bei 40 ms je Bild, kein Bild zu
+  spät. Der Emulator zählt keine Wartezeiten auf den Speicher. Erst wenn die echte PSP damit zu langsam ist (`HARDWARE_TEST.md`, Punkt 8), lohnt es
+  sich, IDCT und Farben auf die Media Engine zu legen; im Emulator läuft die Media Engine nicht, der Weg wäre dort nicht prüfbar.
+- Originalfilme mit Figuren davor (46, 72, Anfang von 32 und 70) brachen mit „no memory for a movie“ ab; die Lesepuffer sind jetzt kleiner.
+
+## Menüs in 16:9, Schrift
+
+Das Spiel zeichnet seine Oberfläche mit 512 × 416 Punkten für ein Bild von 4:3; auf 480 × 272 gestreckt wäre alles ein Drittel zu breit. Seit 27.12.2026 behalten Buchstaben, Symbole,
+Porträts, Hände und Zahlen ihre Proportion (34/45 der Breite um einen festen Punkt), Rahmen, Balken und Linien reichen weiter über das ganze Bild (`game/src/game/port_wide.c`,
+`game/patches_wide.py`). Ein Rand kommt immer auf denselben gerundeten Pixel, damit nichts reißt und kein Symbol die Spalte neben sich liest.
+- **Schrift** (`src/text.c`): Jeder Buchstabe der Disc wird einmal in PSP-Pixeln angelegt, mit so viel Farbe je Pixel, wie er bedeckt (5 Stufen, 24 × 3 Punkte auf 17 × 2). Vorher wurden ganze
+  Spalten zusammengelegt; das zerhackte S und C und machte aus f fast ein F. Gleich viel Speicher.
+- Angesehen (UK): Launcher, alle elf Zeilen des Hauptmenüs, Laden, Name, Speichern, Kampf mit Zielwahl, Zahlen, Tausch, die Overdrive-Fenster aller sieben Figuren, Siegposen, Sphärobrett,
+  Weltkarte, Hilfe, Arena, Tutorials, Luftschiffkarte, Reisekarte 139, Blitzball (Menü und Spiel), Vorspanntext. Deutsch: Hauptmenü, Optionen, Umbau, Umlaute. Nicht angesehen: Sensor,
+  Yojimbos Bezahlfenster, Game over, Pause, Al-Bhed-Seite, Luftschiff und Blitzball auf Deutsch.
+- **Bildschirme ohne Kamera** (Luftschiffkarte, 15 Reisekarten, Blitzball-Menü, Grafiken aus Raumskripten, Abspanntext) skaliert der Port beim Zeichnen; umgewandelte Dateien brauchen sie nicht.
+- **Texte**: Lulus Overdrive und die Hilfe nennen den Stick der PSP oder X statt des rechten Analog-Sticks.
+- **Behoben**: fehlendes Stück Himmel nach einem Film (das Bild der Untertitel lag über Texturen des Raums); Yunas gezackte Ärmel und Haare (vereinfachte Figuren bei zu geringer Entfernung).
+- **Debug-Texte**: eigene Zeichen aus DejaVu Sans Mono statt der zwei Schriften der Disc.
+
+## Große Texturen (gemessen 27.12.2026)
+
+Frage: Muss `ffxprep.exe` große 3D-Texturen verkleinern (`PSPTEXTURES.BIN`)? Nein:
+- Alle 295 Raum- und Kampfkarten der UK-Disc haben zusammen 14.243 Texturen; **keine ist größer als 256 × 256**, 4149 haben genau diese Größe. Die größte Karte braucht 4,5 MB, wenn alles gesehen
+  wird, die mittlere 1,3 MB; der Texturring hat 7–16 MB. Sie sind kein Absturzrisiko.
+- Größere (bis 512 × 448, in Raum 49 einmal 512 × 512) kamen beim Mitschreiben in 14 von 28 Räumen vor, nach ihrem Platz im GS-Speicher (ab 0x3C00) wohl 2D-Bilder und Effektbögen.
+  Sie kosten meist einmal 3,5–5,9 ms; in Raum 243 entstanden zwei Größen je 15-mal in etwa zwei Sekunden. Die übrigen Räume sind so nicht erfasst, die PSP auch nicht.
+- **Entschieden (Nutzer, 27.12.2026):** keine `PSPTEXTURES.BIN`, solange große Texturen auf der PSP nicht zum Problem werden.
+- Halb so große Texturen bringen nichts: Warten auf die GE in sieben Räumen (83, 225, 159, 104, 255, 54, 243) mit und ohne Halbierung auf 0,7 ms gleich. In der Ferne nimmt der Port schon die
+  kleineren Stufen, die er selbst anlegt.
+- Teuer war das Auspacken der Texturen, die das Spiel in den oberen Bits anderer versteckt (T8H, T4HL, T4HH). Es geht jetzt wortweise: Raum 191 20,1 → 4,1 ms je Bild.
+
+## Einstellungen, Tasten, Booster
+
+`src/options.c` ist die gemeinsame Liste aller Einstellungen (Name, Zeile in `config/settings.ini`, Wirkung), `src/launcher.c` ordnet sie in Seiten:
+GAME, GRAPHICS, SOUND, BOOST, DEBUG, umgeschaltet mit L und R, im Launcher und im Spiel gleich; nur im Spiel dazu CHEATS. Die Einrichtung beim ersten Start nutzt dieselben Zeilen.
+
+| Hotkeys (nur wenn eingeschaltet) | |
+|---|---|
+| L halten, Start | dieses Menü: geht als einziges Tastenkürzel auch mit „Off“ (Nutzer, 27.12.) |
+| L halten, Select | Film oder Szene überspringen: schwarz, stumm, sechsfach, bis zur Steuerung, einer Auswahl, einem Kampf oder erneut L + Select |
+| R halten, Select | Spielstand laden, aus dem Feld |
+| R halten, Start | Speicherkugel: heilt, dann ihre Auswahl (Texte aus Raum 67, Regeln wie OpenSpira F4) |
+| L halten, Oben + Dreieck | freie Kamera an und aus |
+
+Select zuerst gehalten bleibt L2/R2. Soft Reset (Menü, GAME) führt zum Squaresoft-Bild: das Zurücksetzen des Originals mit geleerten Skriptvariablen;
+geht es zehn Sekunden lang nicht (Blitzball), startet das Programm neu. Booster nach dem HD Remaster: Tempo 2x/4x (der Zeitraffer der Entwickler,
+nicht in Filmen), Supercharge, Zufallskämpfe aus/doppelt, Auto-Battle (Berserk-Befehl), Karte aus. Lautstärken
+rechnet das Klangmodul (100 % ist bitgleich mit vorher). DEBUG: Bildrate, Einzelheiten oder dazu „Perfmon“ im Bild, Zeitmessung, nur Originalfilme, Debugging im
+laufenden Spiel (belegt 0,6 MB, wird beim Ausschalten frei). Spielt ein Film weder umgewandelt noch von der Disc, fragt das Menü: Retry oder Launcher.
+
+Geprüft in PPSSPP: jede Seite, jede Taste, Laden mit Sprung in den Raum des Spielstands, Speichern über die Kugel, Reset, beide Arten des
+Überspringens, Auto-Battle und Supercharge in bsil05/0, WLAN mit Verbindung, L beim Start, fehlender Film. Nicht geprüft: Reset im Kampf und beim
+Blitzball, Luftschiff und Blitzball der Kugel, Zufallskämpfe aus/doppelt, 4x.
+
+**Cheats** (Seite CHEATS im Menü beim Spielen, `game/src/game/port_cheats.c`): die der Windows-Fassung, alle aus, solange man sie nicht einschaltet. 14 Schalter
+(`cheat_…` in `config/settings.ini`): Gruppe unverwundbar, immer 9999, keine MP-Kosten, Ekstase voll, Erstschlag, dreifache AP, AP für alle, doppelte Gil, seltene Beute beim Stehlen, Items
+und Ausrüstung fallen immer, Fang zählt zehnfach, Items unbegrenzt, Umbau für ein Viertel. Zwölf Zeilen wirken einmal: Kampf gewinnen (mit der nächsten Aktion), alles heilen, höchste
+HP/MP, höchste Werte, 99 Sphäroid-Level, alle Fähigkeiten, alle Ekstase-Arten, alle Bestias, alle Items, alle Ausrüstung (20 Plätze bleiben frei), alle Al-Bhed-Lexika, Gil. Nicht
+übernommen: „zwei Sphären tragen“. Geprüft (UK): jede einmalige Zeile außer Gil; im Kampf bsil05:1 unverwundbar, 9999, Kampf gewinnen, AP für alle, dreifache AP, doppelte Gil, Erstschlag, Items unbegrenzt (Kampf), Items und
+Ausrüstung. Nicht geprüft: Stehlen, Fang, Umbau für ein Viertel, Items unbegrenzt beim Sphärobrett.
+
+**Hauptmenü, Seite Config** (`game/src/game/port_config.c`): „Vibration“ ist weg, die PSP hat keine. Dazu Lautstärke von Musik, Effekten, Stimmen und Filmen, Autospeichern, Tastenkürzel,
+Spieltempo, Volle Kraft, Zufallskämpfe, Auto-Kampf, englisch und deutsch, mit Bildlauf. Es sind dieselben Einstellungen wie im Menü des Ports; beim Verlassen werden sie gespeichert.
+Erste Zeile „Fensterfarbe“, siehe unten.
+Letzte Zeile „Standardwerte“ (zweimal X): setzt nur die Einstellungen dieser Seite zurück. Eine eigene Zeile „Default settings“ im Menü beim Spielen (GAME) setzt alles auf den Seiten dieses
+Menüs zurück, also auch Grafik, Cheats und Debugging; Speicherart und Spielstände bleiben. Tastenkürzel sind danach aus, L + Start geht immer. Geprüft: UK und DE.
+
+**Fensterfarbe** (`game/src/game/port_colors.c`), nachgebaut nach der Windows-Fassung (dort `docs/WINDOW_COLOR.md`): vier Farben, eine je Ecke, für den Hintergrund der Menüs, die Meldungs-
+und Auswahlfenster, das Fenster der Namenseingabe und die Befehlslisten im Kampf. Links/Rechts schaltet sie in der Zeile ein und aus, X öffnet den Editor mit Ecken, Rot/Grün/Blau und
+Übernehmen, Abbrechen, FFX, FF7, XMAS. Aus (Voreinstellung) zeichnet das Spiel wie immer. Hilfe, Zeilenplatten und Statusfenster im Kampf behalten ihre Farben. Gespeichert in
+`config/settings.ini` (`window_colors`), nicht im Spielstand; „Standardwerte“ setzt sie zurück. Kosten: 7 KB, keine Textur, kein weiterer Zeichenaufruf: Die Farben kommen in die Ecken der Fenster, die
+das Spiel ohnehin zeichnet. Eine Abweichung: Auch die Bestätigungsfenster der Läden sind gefärbt (die Windows-Fassung lässt das des Itemladens aus, ihre Beschreibung nennt es).
+Im Emulator gesehen: Config und Editor (UK und DE), alle drei Vorgaben, Neustart mit gespeicherten Farben, Hauptmenü, Items, Status, Speichern, Namenseingabe, Auswahlfenster im
+Gespräch (auch ausgeschaltet), Befehlslisten im Kampf. Nicht gesehen: Läden, Waffenumbau, Gil-Eingabe im Kampf.
+
+Das Menü beim Spielen (L + Start) füllt immer den ganzen Bildschirm.
+
+**Freie Kamera** (`src/freecam.c`, `freecam/`), wie in der Windows-Fassung: Sie beginnt an der gezeigten Kamera, das Spiel läuft weiter, bekommt aber keine Tasten; danach ist seine eigene Kamera
+wieder da. Nub = fliegen, Dreieck/X = hoch/runter schauen, Viereck/O = links/rechts schauen, R/L = steigen/sinken, Steuerkreuz hoch/runter = Tempo in Stufen von 1,5. Im Feld, in Szenen und
+Kämpfen, nicht in Menüs und Filmen. `modules/freecam.prx` (2,3 KB) ist nur im Speicher, solange sie an ist. Geprüft im Emulator: Räume 69 und 42, Kampf bsil05:1, UK und DE. Laden und
+Entladen auf der PSP noch nicht.
+
+## Dialoge der Firmware
+
+- **Text Prompts** (`text_prompts=game|psp`): Bei „PSP VSH OSK“ öffnet jedes Namensfenster (Tidus, Bestia, Umbenennen im Itemmenü, Passwort des
+  Luftschiffs) die Bildschirmtastatur der PSP, mit dem bisherigen Namen vorbelegt. Höchstlänge und erlaubte Zeichen kommen aus dem Fenster des
+  Spiels (8, Passwort 10); mit anderen Zeichen oder leer kommt die Tastatur mit dem bereinigten Text wieder. Abbrechen = das Spiel fragt, ob der
+  Name so bleiben soll.
+- **Autosave** (`autosave=on|off`, nur bei `save_mode=psp`, Voreinstellung an; Launcher und Menü, Seite GAME): alle 5 Minuten, sobald der Spieler
+  eine Sekunde lang steuert und das Hauptmenü öffnen darf (nicht in Ereignis, Film, Kampf, Fenster, Minispiel), und nach jedem Kampf mit einem
+  Boss. Boss = das Spiel zeigt ihn in der Zugliste als „BOSS“ (Monsterwert `iconType` 0x15 oder 0x16). Eigener Ordner `OPSP00001SCES504xx000`,
+  der nur in den Listen zum Laden steht (ganz vorn). Er wird neben dem Spiel geschrieben; reißt der Strom ab, bleibt der alte oder der neue
+  (`tests/test_mc.py --part lists`, 144 Schnitte). `DATA.BIN` für die Liste der PSP selbst entsteht erst, wenn das nächste Mal eine Liste im Spiel
+  aufgeht. Geprüft im Emulator: Räume 243 und 69, Laden mit R + Select, Kampf klyt01:0 (Boss) und bsil05:3 (keiner). Auf der PSP noch nicht.
+- **Texte zur Memory Card**: Speicher- und Lademenü, Startbildschirm und Al-Bhed-Sammelsphären nennen PSP und Memory Stick statt PlayStation 2
+  und Memory Card (`game/src/game/port_words.c`, beim Holen des Textes ersetzt; die Disc und die Spielstände bleiben, wie sie sind). Beide Discs,
+  Deutsch und Englisch: `tests/words_test.py <ISO>` gibt alle 35 (UK) und 53 (DE) Texte vorher und nachher aus. Im Emulator angesehen: Auswahl des
+  Steckplatzes, Liste, Warnung beim Speichern, Startbildschirm, deutsche Liste. "Memory card" im Launcher meint weiter die Kartendatei.
+- **Save mode PSP saves** (`save_mode=psp`): Laden und Speichern mit den Listen der PSP (`src/savedata.c`). Jeder Ordner hat die Datei des
+  Spiels, byte-gleich mit der auf der Memory Card, und `DATA.BIN`, die verschlüsselte Kopie des Systems. Es zählt die Datei des Spiels; wer eine
+  von Hand hineinlegt, bekommt `DATA.BIN` und `PARAM.SFO` beim nächsten Öffnen der Liste. Ein Schnitt zwischen beiden wird erkannt.
+  `PARAM.SFO` nennt, was das Spiel selbst zu einem Spielstand notiert (`port_save_text`): Platz, Ort und Spielzeit im Titel, Ort, Zeit, Gil und
+  Gruppe darunter. `ICON0.PNG` (144×80, `src/picture.c`) zeigt die Szene beim Speichern: Karte, Figuren und Effekte, aufgenommen im Schritt vor
+  dem Speichermenü, bevor das Spiel Blenden, Minikarte und Fenster darüberzeichnet (`gfx_scene` vor `Sg_DrawFilter`). Die Spieldatei bleibt
+  byte-gleich. Hineinkopierte Spielstände behalten ihr Bild, ohne Bild bekommen sie das Programmsymbol.
+- Das Spiel läuft dahinter weiter, mit Musik (`src/dialog.c`). In PPSSPP geprüft; auf der PSP offen: Speicher der Dialoge (4 MB des Systems,
+  vom Port nicht benutzt), Reihenfolge der Threads, ihr Bild über dem des Spiels.
+
+## Memory Cards
+
+Nur im Modus „Memory card“ zeigt der Launcher (Seite GAME, auch in der Einrichtung) „Memory card 1“, „Memory card 2“ und „New memory card“:
+- **New memory card** legt in `memorycards/` eine formatierte Karte mit 8 MB an, unter der ersten freien Nummer (`Mcd001.ps2` …). Sie kommt in Slot 1, wenn dort
+  keine Karte ist, sonst in Slot 2. Vorhandene Dateien werden nie überschrieben.
+- Fehlt die Karte in Slot 1, legt das Spiel sie beim ersten Zugriff an, gleich formatiert, ohne zu fragen. Eine vorhandene unformatierte Karte formatiert weiterhin
+  nur das Spiel selbst, nach seiner Frage.
+- Links/Rechts wechselt unter den Karten in `memorycards/`; Slot 2 kann leer sein (`card2=none`). Dieselbe Karte in beiden Slots gibt es nicht.
+- Geprüft (`tests/test_mc.py --part new`): Abbruch an jeder Schreibstelle, die andere Karte bleibt Byte für Byte gleich; gleicher Inhalt wie eine vom Spiel formatierte.
+
+## Spielstände aller Regionen
+
+Alle Ausgaben des Spiels schreiben denselben Aufbau (25.848 Byte, gleiche Prüfsummen); verglichen an 108 International-Saves und je einem aus USA,
+Asien, Korea und den PAL-Ländern. Mit „Saves of all regions“ (Seite DEBUG, `all_regions=on`, Standard aus) stehen sie in den Listen zum **Laden**:
+
+- **Raw:** `saves/<Kennung>/`, z. B. `saves/SLPS-25088/BISLPS-25088FF090600`, als Datei oder in einem gleichnamigen Ordner, auch `ffx_NNN`. Die
+  Struktur ist die der C#-Version. Für die eigene Disc gelten beide Namen auch ohne die Option.
+- **Memory Card:** Saves der anderen Kennungen auf der Karte bekommen die Zeilen, die die eigenen frei lassen. **PSP:** die der anderen PAL-Disc.
+- Eigene Saves behalten ihren Platz. Die Listen zum Speichern zeigen nur sie, die Spieldatei einer anderen Region wird nie geändert oder gelöscht.
+- `port_save_adapt` löscht beim Laden die Bits für das Englisch der International-Version und für Hiragana (die PAL-Discs haben dafür keine Texte)
+  und ersetzt japanische und koreanische Namen durch die der Disc. FFX-2-Saves werden ausgelassen.
+- Eine Liste liest je Save nur die ersten 64 Byte. Etwa 100 Byte je Zeile sind belegt, solange sie offen ist, danach nichts.
+
+Geprüft: `tests/test_mc.py` (alle fünf Teile, mit `--regions` eine Karte mit 19 Saves aller Regionen); in PPSSPP 22 International-Saves bis Story 360
+in ihren Raum geladen, danach gespeichert. **Offen:** die übrigen Saves, Kampf, Menü und Sphärobrett damit (der Nutzer prüft das selbst). Werkzeug:
+`tools/psp_tour.py <PPSSPP> <Ausgabe> saves 0 107`.
+- **Behoben (27.12.2026):** Bei einem Spielstand mit fremden Schriftzeichen hieß die ganze Gruppe „Tidus“. Die Namen kommen jetzt aus der Datei für ein neues Spiel (`port_save_adapt`).
+
+## Release
+
+`py -3 tools/package.py "<Ordner>" --ffmpeg <ffmpeg-9.1-essentials_build.zip>` baut das PSP-Programm (WSL, eigener Bauordner `~/osp/release`) und
+`ffxprep.exe` aus dem ausgecheckten Commit und legt `OpenSpira-PSP-<Version>-<Bau>/` samt ZIP und SHA-256 an: `ffxprep.exe`, `OPENSPIRA/` (Programm mit
+`VERSION.TXT`), `README.txt` (Vorlage `release/README.txt`), FFmpeg, `licenses/`, `debug/symbols.txt`. Uncommittete Änderungen lehnt es ab.
+Das Werkzeug gehört zu jedem Release: Es kopiert das Programm aus `OPENSPIRA/` bei jedem Lauf mit auf den Memory Stick (auch ohne ISO, als
+Update), prüft jede Datei per SHA-256, entfernt Dateien der Vorversion und lässt eine neuere Version, Einstellungen und Spielstände stehen.
+
+**Tabellen des Tons:** Bis 27.12.2026 lagen in `iopsound/player/core/tables.h` Tabellen aus zwei Modulen einer FFX-2-Disc. Die Datei gibt es nicht mehr, und keiner ihrer
+Werte ohne Formel liegt noch im Quellcode oder in `iopsound.prx`:
+- Sinus, Tonhöhen, Tonleitern und Panorama berechnet `tools/sound_tables.py` beim Bauen, Byte für Byte gleich mit denen der Disc (geprüft per CRC-32, sonst bricht der Bau ab).
+- Die Hallarten (`LIBSD.IRX`, 9 × 64 Byte) und die Zufallszahlen des Klangtreibers (`IOPSOUND.IRX`, 256 Byte) haben keine Formel. `snd.c` liest sie beim Start von der Disc
+  des Spielers, `iopsound/irx.h` findet sie an ihrer Form. Beide Module sind auf SCES-50490, SCES-50492 und SLPS-25088 gleich; auch in den anderen geprüften Fassungen (NTSC
+  Alpha, FFX-2) findet sie die Suche.
+- Fehlt ein Modul oder ist es unbekannt, stehen Grund und Abhilfe 15 Sekunden lang über dem Bild und im Log. Der Ton läuft weiter: ohne `LIBSD.IRX` ohne Hall, ohne
+  `IOPSOUND.IRX` mit anderem Zufall in einem Teil der Effekte.
+- Geprüft auf dem PC gegen den Stand davor: 103 Musikstücke zu 60 s, Effekte 0–1100 zu 3 s, Stimmen und Filmton, für beide PAL-Discs ohne einen abweichenden Abtastwert
+  (`iopsound/test/build.sh`). Im Emulator kostet das Lesen beim Start 16 ms, bei nachgetragenen Dateien 36 ms. Vor dem Spiel sind 58 KB mehr frei als vorher, weil der Ring des
+  Halls nur noch so groß ist, wie die Hallarten ihn brauchen. Auf der PSP nicht gemessen.
+
+Wie ein Paket geprüft wird: `HARDWARE_TEST.md` und die Prüfungen in `DOKUMENTATION.md`. Bisher ist kein Paket vom 27.12.2026 auf einer echten PSP gelaufen.
+
+## Vollständigkeit gegen den Decomp (Stand `decomp.rev` 5a762c0d, 26.12.2026)
+
+Abgleich vom 27.12.2026 mit `origin/main`: Gegenüber 077cede1 haben sich nur README, Code-Tour und Codemap geändert; die 4702 vorbereiteten Quelldateien
+sind Byte für Byte gleich. Zwischen der ersten Revision des Ports (64e72ee5) und 077cede1 änderten sich im Spielcode (`src/game`) nur Namen, Typen und Kommentare.
+`Ch_MotionApply`, `Ch_MotionCalcHokan`, `Ch_AnimCopy2`, `SG_StepChannels`, `SG_RewindChannels` und `Ch_MotionRemappingFcurve` meldet `check_complete.sh`
+als fehlend, weil `game/src/game/chr/port_motion.c` sie in einem Durchgang zusammenfasst. Offene Pull Requests des Decomps sind nicht berücksichtigt.
+
+- `tools/check_complete.sh`: alle 10.961 Funktionen des Spiels sind übersetzt oder durch den Port ersetzt, dazu alle 584 Programme der Kampfeffekte.
+  Eine Funktion hat der Decomp selbst nicht als C: der erste Schritt des Flammenwerfers (Datei 9357, 0x01B00558); sie steht in `game/patches.py`.
+- Blitzball, Minispiele, Prüfungen und Luftschiff sind Raumskripte von der Disc; dafür gibt es im Decomp keinen eigenen C-Code.
+- Nur teilweise: im Klangmodul die Hallarten 7/8 (Delay) und AC-3; die Entwicklerfunktionen 2, 3, 6, 7 und 11 des Klangtreibers sind leer.
+
+## Abstürze auf der PSP
+
+`crash.prx` (`crash/`, Kernelmodul, 4 KB) fängt Fehler ab, bei denen die PSP sonst nur stehen bliebe; `src/crash.c` schreibt `logs/crash.log` (Grund,
+Register, Rücksprungadressen auf dem Stapel, Raum, letztes Log), nach 20 Sekunden ohne Bild `logs/hang.log`. `tools/psp_debug.py crash <Datei>` nennt die
+Funktionen. Zugriffe nahe Adresse 0 laufen weiter wie auf der PS2, wo dort der lesbare Speicher ihres Kernels liegt (Lesen ergibt 0, Schreiben nichts),
+und stehen im Bericht. Geprüft in PPSSPP: der Bericht, die Meldung, der Hänger, der Decoder (`make crash-test`, 63 Prüfungen). **Der Kernelteil läuft nur
+auf einer echten PSP** und ist dort ungetestet. Testplan: `HARDWARE_TEST.md`.
+
+## Debugging
+
+Eine Einstellung (Launcher und Spielmenü, Seite DEBUG): Off, Memory stick, WLAN, USB. `src/record.c` schreibt jede Sekunde eine Zeile `state` (Bilder, Tempo,
+Arbeit, längster Schritt, Speicher, Takt, Ort, größte Posten), dazu jeden Wechsel von Raum, Kampf und Tasten; alles landet in `logs/record_1.log` (fünf Starts).
+Vertrag mit dem PC: `src/debug_link.h`, Befehle: Kopf von `src/debug_link.c`. Wege: `src/debug_net.c` (TCP 7190, Befehle nur mit Code) und `src/debug_usb.c` mit
+`usblink.prx` (`usblink/`, serieller USB-Anschluss). Am PC: Debug-Monitor in `ffxprep.exe` und `tools/psp_debug.py` für die KI, das über den laufenden Monitor
+geht. Nach einem Absturz antwortet die PSP weiter (Speicher, Threads, letztes Spielbild). WLAN braucht etwa 580 KB, solange es an ist.
+Geprüft in PPSSPP: WLAN mit allen Befehlen, Absturz und Hänger bei offener Verbindung, Neustart aus der Ferne, Umschalten im Launcher, Menü 25 s offen ohne
+falschen Bericht; der Debug-Monitor am laufenden Port samt Absturzbericht, Neustart (neues Log) und `psp_debug.py` durch ihn hindurch. Tests:
+`tests/debug_monitor_test.py` (nachgebaute PSP), `make test-usb` (nachgebauter USB-Treiber). USB ist an einer PSP-3000 mit
+Windows 11 bestätigt.
+
+## Media Engine, Standby, Takt
+
+Die Firmware schickt ihrem Programm auf der Media Engine bei jedem Standby und jedem Wechsel des PLL-Takts einen Befehl und wartet ohne Grenze auf Antwort
+(uofw, `src/kd/me_wrapper`, Firmware 6.60). Solange dort das Klangprogramm läuft, hinge die PSP: im Standby, beim Wechsel des Takts und beim Beenden, weil
+dann der alte Takt zurückkommt. Früher sperrte das Klangmodul den Standby ganz; der Druck auf den Schalter hätte das Spiel dann für immer angehalten.
+Jetzt nimmt `mefirm.prx` der Firmware die Media Engine ordentlich weg (ihre Merkvariable „läuft“ wird 0, sie fragt dann nicht mehr), hält sie vor Standby
+und Taktwechsel selbst an und startet für Filme und Systemdialoge das Programm der Firmware wieder. Sieht deren Treiber anders aus als erwartet, bleibt der Ton
+auf der Haupt-CPU, und der Mitschnitt nennt die ersten Befehle des Treibers. **Auf keiner PSP ausprobiert; ein Emulator hat keine Media Engine.**
+Kommt nach dem Druck auf den Schalter kein Standby, geht das Spiel nach sechs Sekunden weiter.
+
+Zweite Prüfung (nur gelesen, 25.12. abends), behoben: Der Druck auf den Schalter in dem Moment, in dem ein umgewandelter Film geöffnet wird, ließ die 4 MB des
+Systems gesperrt; die PSP wäre weder eingeschlafen noch weitergelaufen. Jetzt wartet der Rückruf, bis der Film offen ist (`s_own` in `src/movie_file.c`).
+Außerdem: `me_test.tmp` blieb beim Ausschalten liegen (danach Ton für immer auf der Haupt-CPU), ein Film nach dem Standby wartet auf den Memory Stick und
+nimmt sonst die nächste Quelle, Kameras und Tabellen werden nie aus zurückgegebenem Speicher gelesen, die Media Engine wird bei jedem Ereignis und
+schon bei der Übergabe angehalten, und das AVC-Bauteil hat Strom, wenn die Firmware ihr Programm wieder startet.
+
+Im Emulator nachstellen: `standby:<alle ms>:<Dauer ms>` (0 = immer, wenn ein Film die 4 MB nimmt), mit anderem Inhalt der 4 MB danach; `memory:4096` nimmt die
+4 MB weg, die PPSSPP zu viel gibt. Film 2 mit 24 Standbys und Raum 193 mit Film 46 und 31 Standbys laufen durch.
+
+## Offen: Spielbarkeit
+
+- „sound: bank N needs … bytes“ und „music N is not loaded“ in vielen Räumen: vielleicht fehlender Ton.
+- Raum 275: falsche Speicherzugriffe beim Zeichnen der Figuren. Raum 202 und Kampf bsil05/1 neu prüfen. Einige Räume (81–83, 333–338 u. a.)
+  nehmen den Sprung der Raumprüfung erst beim zweiten Mal an.
+- Lulus Fury und Select + L/R nach dem Zusammenführen nicht im Spiel geprüft.
+
+## Tempo
+
+Zahlen der PSP stehen in `DOKUMENTATION.md`, Abschnitt 7. Der Emulator zählt nicht alle Wartezeiten auf den Speicher: Auf der PSP dauert es länger. Zum Vergleichen zweier Stände:
+`tools/psp_tour.py`, immer mit 333 MHz. Vom Nutzer zurückgestellt: schwere Räume und Kämpfe (Liste unten).
+
+## Offen: echte Hardware
+
+Liste zum Abarbeiten: `HARDWARE_TEST.md`. Media Engine, `make vfpu-test`, Standby, Exit, WLAN (Takt?), `sceMpeg`, Lesen von der Karte (Raumwechsel), Bildraten je Szene
+mit profiler.prx.
+
+## Gesammelte Grafikfehler (zum Schluss)
+
+Prüfungen vom 27.12.2026 (Emulator, 333 MHz, Software-Renderer):
+- **Behoben:** Der Boden flimmerte etwa eine Sekunde lang nach jedem Menü und nach jedem Raumwechsel: Die kleineren Texturstufen kamen erst nach und nach. Im ersten Bild, für das
+  fast alle Texturen neu entstehen, kommen sie jetzt mit (`gfx_mem.c`, `all_new`). Die Bildzeit danach ist gleich.
+- `GE_CHECK` und `EDGE_CHECK` an 13 Orten (Titel, Kampf, Hauptmenü, Räume 48, 62, 77, 104, 139, 159, 191, 243, 349, 382): keine falschen Befehle, keine fehlenden Dreiecke am Rand.
+  Übrig bleibt eine Meldung in Raum 48 (Ecken weit draußen), das Bild ist richtig.
+- Sphärobrett gekippt in allen drei Stufen und das Einsetzen einer Sphäre gesehen; ebenso Pause, Speicherlisten (Karte, Raw), Ja/Nein-Fenster, Lulus Zeile „Rotate the analog stick or
+  tap the X button!“ (UK und DE). Im Kampf gibt es auch im Original keine Pause (`Atel_CheckPause`).
+- Titel mit und ohne `PSP.BIN`: gleicher Speicher (2829 KB frei), gleiche Arbeit je Bild (3,7 ms).
+- Nicht im Bild gesehen: Game over, Yojimbos Bezahlfenster, Sensor/Scan, Chocobo-Uhr, Blitzzähler, Al-Bhed-Seite.
+
+- **Behoben (27.12.):** Mit PPSSPPs Hardware-Renderer lagen Augen über dem Gesicht, naher Boden fehlte. Der Port streckt die Tiefe danach, was er aus dem Tiefenpuffer zurückliest; dieser
+  Renderer schreibt ihn nicht in den Speicher der PSP. In Emulatoren prüft jetzt ein Kontrollwert, ob das Lesen geht; sonst bleibt die Streckung aus (`look_mark` in `src/gfx_ge.c`).
+  Auf der PSP läuft das nicht mit. Test: `HARDWARE=1 tools/ppsspp.py` mit dem unveränderten PPSSPP; die Kopien mit PSP-Timing geben sich nicht als Emulator zu erkennen.
+- **Behoben (27.12.):** Yunas Haarband stand im Vorspann starr ab. Der Stoff wurde gerechnet, aber nicht gezeichnet: Der Port fragte die Schalter der Figur ein Bit zu tief ab (20 und 21
+  statt 21 = hat Stoff, 22 = bewegt sich). Traf jede Figur, bei der Bit 20 aus ist (`moves_cloth()` in `game/src/game/chr/port_figure.c`). Verglichen mit der C#-Fassung in Raum 349.
+- **Behoben (27.12.):** Im Titel lag der Zeiger auf dem ersten Buchstaben, mit und ohne PSP-Bilder (`port_picture_x()`).
+- **Vom Nutzer zurückgestellt:** Beschwörungen in Bildern durchgehen (Valefor, Ifrit, Shiva, Bahamut, Yojimbo, Magus), Overdrive-Fenster von Auron und Lulu; Tempo: Kämpfe 239, 416, 103,
+  Räume über 33 ms, Cockpit-Tür, 368, 376, Luka, Ixions Ekstase.
+- **Behoben (27.12.):** Yunas Ärmel und Haare standen als große Flächen im Bild. Die einfachere Form ferner Figuren nummeriert die Knochen neu; Punkte, an denen Stoff hängt, behielten die alte
+  Nummer und lasen fremden Speicher, und der Stoff kam danach nicht mehr zurück. Traf jede Figur mit Stoff, die einmal weit weg war (`simpler()` in `src/gfx_skin.c`).
+- **Behoben (27.12.):** Valefors Bodenkreise waren grüne Platten, aufgerissener Boden hatte Rauschen statt Textur, Untertitel in Filmen fehlten (Effekte zeichnen eigene kleine Texturen, `src/gfx_ge.c`).
+- Luka, mittlere Brücke: Der Nutzer sah das Bild ganz blau, nur die Minikarte blieb. Im Emulator nicht nachgestellt; `HARDWARE_TEST.md`, Abschnitt 2.
+- Animas harte Kante am Boden ist richtig: Dort steht die Kamera im Hang.
+- Ixions Auftritt: Die gebrochene Bildkopie wird wie im Original auf das Bild begrenzt (CLAMP_1); noch nicht angesehen.
+- Meldungen: „fog on a textured 2D primitive“, „blending with a constant above 1“, „alpha test that keeps the depth“, „texture data for block … changed
+  before it was read“, im Film „drawing to another place, FRAME 10a0082/10a0000“.
+- 4:3-Filme als Hintergrund (Film 46 in Raum 193, Film 68 in Raum 309) lassen links und rechts schwarze Ränder wie das Original; bleibt so.
+- Raum 132 (Lagerfeuer am Anfang): Bei der Überblendung zu Yunas gesenktem Kopf ist der obere Rand des überblendeten Bilds kurz ein Rauschen.
+
+Bauen: `make` in Linux oder WSL mit PSPDEV, Testlauf: `tools/ppsspp.py`, Debug-Zeilen: Kopf von `src/debug.c`.

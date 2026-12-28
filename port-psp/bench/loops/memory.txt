@@ -1,0 +1,86 @@
+two_64 | lui $9,0x4000;or $9,$9,$7;li $10,64;addu $10,$10,$9 | lw $8,0($9);lw $8,0($10)
+two_1024 | lui $9,0x4000;or $9,$9,$7;li $10,1024;addu $10,$10,$9 | lw $8,0($9);lw $8,0($10)
+two_2048 | lui $9,0x4000;or $9,$9,$7;li $10,2048;addu $10,$10,$9 | lw $8,0($9);lw $8,0($10)
+two_4096 | lui $9,0x4000;or $9,$9,$7;li $10,4096;addu $10,$10,$9 | lw $8,0($9);lw $8,0($10)
+two_8192 | lui $9,0x4000;or $9,$9,$7;li $10,8192;addu $10,$10,$9 | lw $8,0($9);lw $8,0($10)
+two_16384 | lui $9,0x4000;or $9,$9,$7;li $10,16384;addu $10,$10,$9 | lw $8,0($9);lw $8,0($10)
+two_32768 | lui $9,0x4000;or $9,$9,$7;li $10,32768;addu $10,$10,$9 | lw $8,0($9);lw $8,0($10)
+two_65536 | lui $9,0x4000;or $9,$9,$7;li $10,65536;addu $10,$10,$9 | lw $8,0($9);lw $8,0($10)
+two_131072 | lui $9,0x4000;or $9,$9,$7;li $10,131072;addu $10,$10,$9 | lw $8,0($9);lw $8,0($10)
+two_262144 | lui $9,0x4000;or $9,$9,$7;li $10,262144;addu $10,$10,$9 | lw $8,0($9);lw $8,0($10)
+two_524288 | lui $9,0x4000;or $9,$9,$7;li $10,524288;addu $10,$10,$9 | lw $8,0($9);lw $8,0($10)
+two_1048576 | lui $9,0x4000;or $9,$9,$7;li $10,1048576;addu $10,$10,$9 | lw $8,0($9);lw $8,0($10)
+four_2048 | lui $9,0x4000;or $9,$9,$7;li $12,2048;addu $10,$9,$12;addu $11,$10,$12;addu $12,$11,$12 | lw $8,0($9);lw $8,0($10);lw $8,0($11);lw $8,0($12)
+four_4096 | lui $9,0x4000;or $9,$9,$7;li $12,4096;addu $10,$9,$12;addu $11,$10,$12;addu $12,$11,$12 | lw $8,0($9);lw $8,0($10);lw $8,0($11);lw $8,0($12)
+four_8192 | lui $9,0x4000;or $9,$9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12;addu $12,$11,$12 | lw $8,0($9);lw $8,0($10);lw $8,0($11);lw $8,0($12)
+four_16384 | lui $9,0x4000;or $9,$9,$7;li $12,16384;addu $10,$9,$12;addu $11,$10,$12;addu $12,$11,$12 | lw $8,0($9);lw $8,0($10);lw $8,0($11);lw $8,0($12)
+four_65536 | lui $9,0x4000;or $9,$9,$7;li $12,65536;addu $10,$9,$12;addu $11,$10,$12;addu $12,$11,$12 | lw $8,0($9);lw $8,0($10);lw $8,0($11);lw $8,0($12)
+row_in | lui $9,0x4000;or $9,$9,$7; | lw $8,0($9);lw $8,2044($9)
+row_out | lui $9,0x4000;or $9,$9,$7; | lw $8,2044($9);lw $8,2048($9)
+vram_two_64 | lui $9,0x4410 | lw $8,0($9);lw $8,64($9)
+vram_two_4k | lui $9,0x4410 | lw $8,0($9);lw $8,4096($9)
+vram_two_8k | lui $9,0x4410 | lw $8,0($9);lw $8,8192($9)
+vram_two_64k | lui $9,0x4410;lui $10,0x4411 | lw $8,0($9);lw $8,0($10)
+vram_ram | lui $9,0x4000;or $9,$9,$7;lui $10,0x4410 | lw $8,0($9);lw $8,0($10)
+pad_ram | lui $9,0x4000;or $9,$9,$7;lui $10,0x4001 | lw $8,0($9);lw $8,0($10)
+miss3 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,0($9);lw $8,0($10);lw $8,0($11)
+miss3_nop20 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,0($9);.rept 20;nop;.endr;lw $8,0($10);.rept 20;nop;.endr;lw $8,0($11);.rept 20;nop;.endr
+miss3_nop60 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,0($9);.rept 60;nop;.endr;lw $8,0($10);.rept 60;nop;.endr;lw $8,0($11);.rept 60;nop;.endr
+miss3_end | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,60($9);lw $8,60($10);lw $8,60($11)
+miss3_end_nop60 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,60($9);.rept 60;nop;.endr;lw $8,60($10);.rept 60;nop;.endr;lw $8,60($11);.rept 60;nop;.endr
+miss3_use | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,0($9);addu $12,$8,$8;lw $8,0($10);addu $12,$8,$8;lw $8,0($11);addu $12,$8,$8
+miss_hit_0 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,0($9);.rept 0;nop;.endr;lw $13,0($5);lw $8,0($10);.rept 0;nop;.endr;lw $13,0($5);lw $8,0($11);.rept 0;nop;.endr;lw $13,0($5)
+miss_hit_5 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,0($9);.rept 5;nop;.endr;lw $13,0($5);lw $8,0($10);.rept 5;nop;.endr;lw $13,0($5);lw $8,0($11);.rept 5;nop;.endr;lw $13,0($5)
+miss_hit_10 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,0($9);.rept 10;nop;.endr;lw $13,0($5);lw $8,0($10);.rept 10;nop;.endr;lw $13,0($5);lw $8,0($11);.rept 10;nop;.endr;lw $13,0($5)
+miss_hit_20 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,0($9);.rept 20;nop;.endr;lw $13,0($5);lw $8,0($10);.rept 20;nop;.endr;lw $13,0($5);lw $8,0($11);.rept 20;nop;.endr;lw $13,0($5)
+miss_hit_40 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,0($9);.rept 40;nop;.endr;lw $13,0($5);lw $8,0($10);.rept 40;nop;.endr;lw $13,0($5);lw $8,0($11);.rept 40;nop;.endr;lw $13,0($5)
+miss_hits4 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,0($9);lw $13,0($5);lw $13,4($5);lw $13,8($5);lw $13,12($5);lw $8,0($10);lw $13,0($5);lw $13,4($5);lw $13,8($5);lw $13,12($5);lw $8,0($11);lw $13,0($5);lw $13,4($5);lw $13,8($5);lw $13,12($5)
+miss_same_line | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lw $8,0($9);lw $13,32($9);lw $8,0($10);lw $13,32($10);lw $8,0($11);lw $13,32($11)
+smiss3 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);sw $8,0($10);sw $8,0($11)
+smiss3_nop60 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);.rept 60;nop;.endr;sw $8,0($10);.rept 60;nop;.endr;sw $8,0($11);.rept 60;nop;.endr
+smiss3_nop120 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);.rept 120;nop;.endr;sw $8,0($10);.rept 120;nop;.endr;sw $8,0($11);.rept 120;nop;.endr
+smiss3_hit | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);sw $8,4($9);sw $8,0($10);sw $8,4($10);sw $8,0($11);sw $8,4($11)
+smiss3_hit4 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);sw $8,4($9);sw $8,8($9);sw $8,12($9);sw $8,0($10);sw $8,4($10);sw $8,8($10);sw $8,12($10);sw $8,0($11);sw $8,4($11);sw $8,8($11);sw $8,12($11)
+smiss3_nop120_lw | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);lw $13,0($5);.rept 120;nop;.endr;sw $8,0($10);lw $13,0($5);.rept 120;nop;.endr;sw $8,0($11);lw $13,0($5);.rept 120;nop;.endr
+miss_dirty1 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);lw $8,0($10);lw $8,0($11)
+miss_dirty1_nop60 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);.rept 60;nop;.endr;lw $8,0($10);.rept 60;nop;.endr;lw $8,0($11);.rept 60;nop;.endr
+dirty_uread | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12;lui $14,0x4000;or $14,$14,$7; | sw $8,0($9);lw $13,512($14);sw $8,0($10);lw $13,512($14);sw $8,0($11);lw $13,512($14)
+lvmiss3 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lv.q C000,0($9);lv.q C010,0($10);lv.q C020,0($11)
+lvmiss3_nop60 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lv.q C000,0($9);.rept 60;nop;.endr;lv.q C010,0($10);.rept 60;nop;.endr;lv.q C020,0($11);.rept 60;nop;.endr
+lvmiss3_vadd60 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lv.q C000,0($9);.rept 60;vadd.q C100,C110,C120;.endr;lv.q C010,0($10);.rept 60;vadd.q C100,C110,C120;.endr;lv.q C020,0($11);.rept 60;vadd.q C100,C110,C120;.endr
+lvmiss3_use | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lv.q C000,0($9);vadd.q C100,C000,C000;lv.q C010,0($10);vadd.q C100,C010,C010;lv.q C020,0($11);vadd.q C100,C020,C020
+svmiss3 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sv.q C000,0($9);sv.q C010,0($10);sv.q C020,0($11)
+svmiss3_nop120 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sv.q C000,0($9);.rept 120;nop;.endr;sv.q C010,0($10);.rept 120;nop;.endr;sv.q C020,0($11);.rept 120;nop;.endr
+svmiss3_4 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sv.q C000,0($9);sv.q C000,16($9);sv.q C000,32($9);sv.q C000,48($9);sv.q C010,0($10);sv.q C010,16($10);sv.q C010,32($10);sv.q C010,48($10);sv.q C020,0($11);sv.q C020,16($11);sv.q C020,32($11);sv.q C020,48($11)
+lwc1miss3 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | lwc1 $f0,0($9);lwc1 $f1,0($10);lwc1 $f2,0($11)
+new3 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | cache 0x18,0($9);cache 0x18,0($10);cache 0x18,0($11)
+new3_nop60 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | cache 0x18,0($9);.rept 60;nop;.endr;cache 0x18,0($10);.rept 60;nop;.endr;cache 0x18,0($11);.rept 60;nop;.endr
+new3_lw | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | cache 0x18,0($9);lw $13,0($5);cache 0x18,0($10);lw $13,0($5);cache 0x18,0($11);lw $13,0($5)
+flush_dirty | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);cache 0x1b,0($9)
+flush_dirty_nop60 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);.rept 60;nop;.endr;cache 0x1b,0($9);.rept 60;nop;.endr
+back_dirty | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);cache 0x1a,0($9)
+back_dirty_nop60 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);cache 0x1a,0($9);.rept 60;nop;.endr
+back_dirty_sync | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sw $8,0($9);cache 0x1a,0($9);sync
+fetch_nop60 | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | cache 0x1b,0($9);cache 0x1e,0($9);.rept 60;nop;.endr
+sync_ | move $9,$7;li $12,8192;addu $10,$9,$12;addu $11,$10,$12; | sync
+usw | lui $9,0x4000;or $9,$9,$7; | sw $8,0($9)
+usw5_nop40 | lui $9,0x4000;or $9,$9,$7; | sw $8,0($9);sw $8,4($9);sw $8,8($9);sw $8,12($9);sw $8,16($9);.rept 40;nop;.endr
+usw8_nop60 | lui $9,0x4000;or $9,$9,$7; | sw $8,0($9);sw $8,4($9);sw $8,8($9);sw $8,12($9);sw $8,16($9);sw $8,20($9);sw $8,24($9);sw $8,28($9);.rept 60;nop;.endr
+usw_lwhit | lui $9,0x4000;or $9,$9,$7; | sw $8,0($9);lw $13,0($5);.rept 20;nop;.endr
+usw4_lwhit | lui $9,0x4000;or $9,$9,$7; | sw $8,0($9);sw $8,4($9);sw $8,8($9);sw $8,12($9);lw $13,0($5);.rept 40;nop;.endr
+usw_ulw | lui $9,0x4000;or $9,$9,$7; | sw $8,0($9);lw $13,64($9)
+usw4_ulw | lui $9,0x4000;or $9,$9,$7; | sw $8,0($9);sw $8,4($9);sw $8,8($9);sw $8,12($9);lw $13,64($9)
+usw4_sync | lui $9,0x4000;or $9,$9,$7; | sw $8,0($9);sw $8,4($9);sw $8,8($9);sw $8,12($9);sync
+usw_far | lui $9,0x4000;or $9,$9,$7;li $10,4096;addu $10,$10,$9 | sw $8,0($9);sw $8,0($10)
+usw_vram | lui $9,0x4410 | sw $8,0($9)
+usw_vram4_nop40 | lui $9,0x4410 | sw $8,0($9);sw $8,4($9);sw $8,8($9);sw $8,12($9);.rept 40;nop;.endr
+usvq | lui $9,0x4000;or $9,$9,$7; | sv.q C000,0($9)
+usvq_nop40 | lui $9,0x4000;or $9,$9,$7; | sv.q C000,0($9);.rept 40;nop;.endr
+usvq_wb | lui $9,0x4000;or $9,$9,$7; | sv.q C000,0($9),wb
+usvq_wb_nop40 | lui $9,0x4000;or $9,$9,$7; | sv.q C000,0($9),wb;.rept 40;nop;.endr
+usvq_wb4_nop60 | lui $9,0x4000;or $9,$9,$7; | sv.q C000,0($9),wb;sv.q C000,16($9),wb;sv.q C000,32($9),wb;sv.q C000,48($9),wb;.rept 60;nop;.endr
+svq_wb |  | sv.q C000,0($5),wb
+ulvq_nop40 | lui $9,0x4000;or $9,$9,$7; | lv.q C000,0($9);.rept 40;nop;.endr
+ulw_nop60 | lui $9,0x4000;or $9,$9,$7; | lw $8,0($9);.rept 60;nop;.endr
+ulw_use_late | lui $9,0x4000;or $9,$9,$7; | lw $8,0($9);nop;nop;nop;nop;addu $10,$8,$8
+pad_lw | lui $9,0x1 | lw $8,0($9)

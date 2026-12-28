@@ -1,0 +1,47 @@
+# what does div cost
+div_1        | li $8,1;li $9,7 | div $0,$8,$9;mflo $10
+div_ff       | li $8,0xff;li $9,7 | div $0,$8,$9;mflo $10
+div_7fff     | li $8,0x7fff;li $9,7 | div $0,$8,$9;mflo $10
+div_ffff     | li $8,0xffff;li $9,7 | div $0,$8,$9;mflo $10
+div_10000    | li $8,0x10000;li $9,7 | div $0,$8,$9;mflo $10
+div_ffffff   | li $8,0xffffff;li $9,7 | div $0,$8,$9;mflo $10
+div_1000000  | li $8,0x1000000;li $9,7 | div $0,$8,$9;mflo $10
+div_minus    | li $8,-5;li $9,7 | div $0,$8,$9;mflo $10
+div_minus2   | li $8,-500000;li $9,7 | div $0,$8,$9;mflo $10
+div_big_by   | li $8,0xffff;li $9,0x12345678 | div $0,$8,$9;mflo $10
+divu_ffff    | li $8,0xffff;li $9,7 | divu $0,$8,$9;mflo $10
+divu_f0000000 | li $8,0xf0000000;li $9,7 | divu $0,$8,$9;mflo $10
+divu_7       | li $8,7;li $9,7 | divu $0,$8,$9;mfhi $10
+div_only     | li $8,0x7fffffff;li $9,7 | div $0,$8,$9
+div_mult     | li $8,100;li $9,7 | div $0,$8,$9;mult $8,$9
+mult_only    | li $8,100;li $9,7 | mult $8,$9
+multu_big    | li $8,0xf0001234;li $9,0x12345678 | multu $8,$9;mflo $10
+mult_mfhi    | li $8,100;li $9,7 | mult $8,$9;mfhi $10
+mult_lo_hi   | li $8,100;li $9,7 | mult $8,$9;mflo $10;mfhi $11
+mult_use     | li $8,100;li $9,7 | mult $8,$9;mflo $10;addu $11,$10,$10
+mult_chain   | li $8,1;li $9,1 | mult $8,$9;mflo $8
+mult_madd    | li $8,1;li $9,1 | mult $8,$9;madd $8,$9;mflo $10
+madd_nop     | li $8,1;li $9,1 | madd $8,$9;nop;nop
+madd_mflo    | li $8,1;li $9,1 | madd $8,$9;mflo $10
+mult_mult    | li $8,1;li $9,1 | mult $8,$9;nop;mult $8,$9;nop
+mtlo_mflo    | li $8,1 | mtlo $8;mflo $9
+mult_gap1    | li $8,1;li $9,1 | mult $8,$9;nop;mflo $10
+mflo_mult    | li $8,1;li $9,1 | mult $8,$9;nop;nop;mflo $10
+# jumps
+bal_         | | bal 2f;nop;2:
+j_           | | j 2f;nop;2:
+j_over       | | j 2f;nop;nop;nop;2:
+jal_ret      | | jal 2f;nop;b 3f;nop;2: jr $31;nop;3:
+bne_taken    | li $8,1 | bne $8,$0,2f;nop;2:
+bnel_taken   | li $8,1 | bnel $8,$0,2f;nop;2:
+bgez_taken   | li $8,1 | bgez $8,2f;nop;2:
+beq_dep      | li $8,1 | addiu $8,$8,1;beq $8,$0,2f;nop;2:
+jr_ready     | | bal 2f;nop;2: addiu $31,$31,16;nop;jr $31;nop
+b_slot_lw    | | b 2f;lw $8,0($5);2:
+b_back       | | b 2f;nop;3: b 4f;nop;2: b 3b;nop;4:
+lw_bne       | | lw $8,0($5);nop;nop;bne $8,$0,2f;nop;2:
+lw_bne0      | | lw $8,0($5);bne $8,$0,2f;nop;2:
+lw_addr      | sw $0,0($5) | lw $8,0($5);addu $9,$8,$5;lw $10,0($9)
+movz_        | | movz $8,$9,$10;movn $8,$9,$10
+wsbh_        | | wsbh $8,$9;bitrev $10,$8;rotr $11,$10,3
+# the FPU

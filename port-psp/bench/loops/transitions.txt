@@ -1,0 +1,107 @@
+# between CPU, memory and VFPU
+lv_n1_use    | | lv.q C000,0($5);nop;vadd.q C010,C000,C000
+lv_n3_use    | | lv.q C000,0($5);nop;nop;nop;vadd.q C010,C000,C000
+lv_n4_use    | | lv.q C000,0($5);nop;nop;nop;nop;vadd.q C010,C000,C000
+lv_tfm       | vmidt.q M100 | lv.q C000,0($5);vtfm4.q C010,E100,C000
+lv_mul       | | lv.q C000,0($5);vmul.q C010,C000,C000
+lv_dot       | | lv.q C000,0($5);vdot.q S010,C000,C000
+lv_rcp       | vone.q C010;sv.q C010,0($5) | lv.s S000,0($5);vrcp.s S010,S000
+lv_mov       | | lv.q C000,0($5);vmov.q C010,C000
+lv_4         | | lv.q C000,0($5);lv.q C010,16($5);lv.q C020,32($5);lv.q C030,48($5)
+lv_same      | | lv.q C000,0($5);lv.q C000,16($5)
+lv_mfv       | | lv.q C000,0($5);mfv $8,S000
+sv_lv        | | sv.q C000,0($5);lv.q C010,0($6)
+sv_lv_same   | | sv.q C000,0($5);lv.q C000,0($6)
+sv_n1_lv     | | sv.q C000,0($5);nop;lv.q C010,0($6)
+sv_n2_lv     | | sv.q C000,0($5);nop;nop;lv.q C010,0($6)
+sv_n3_lv     | | sv.q C000,0($5);nop;nop;nop;lv.q C010,0($6)
+sv_n1_lw     | | sv.q C000,0($5);nop;lw $8,0($6)
+sv_n2_lw     | | sv.q C000,0($5);nop;nop;lw $8,0($6)
+sv_n3_lw     | | sv.q C000,0($5);nop;nop;nop;lw $8,0($6)
+sv_n2        | | sv.q C000,0($5);nop;nop
+sv_n3        | | sv.q C000,0($5);nop;nop;nop
+sv_n4        | | sv.q C000,0($5);nop;nop;nop;nop
+sv_add       | | sv.q C000,0($5);vadd.q C010,C020,C030
+sv_add_same  | | sv.q C000,0($5);vadd.q C000,C020,C030
+sv_add5      | | sv.q C000,0($5);vadd.q C010,C020,C030;vadd.q C100,C020,C030;vadd.q C110,C020,C030;vadd.q C120,C020,C030;vadd.q C130,C020,C030
+lv_n1_sv     | | lv.q C000,0($5);nop;sv.q C000,0($6)
+lv_n2_sv     | | lv.q C000,0($5);nop;nop;sv.q C000,0($6)
+lv_n3_sv     | | lv.q C000,0($5);nop;nop;nop;sv.q C000,0($6)
+lv_n4_sv     | | lv.q C000,0($5);nop;nop;nop;nop;sv.q C000,0($6)
+lv_sv_other  | | lv.q C010,0($5);sv.q C000,0($6)
+lw_sv        | | lw $8,0($5);sv.q C000,0($6)
+sw_sv        | | sw $8,0($5);sv.q C000,0($6)
+sv_sw        | | sv.q C000,0($6);sw $8,0($5)
+add_n1_sv    | | vadd.q C000,C010,C010;nop;sv.q C000,0($6)
+add_n2_sv    | | vadd.q C000,C010,C010;nop;nop;sv.q C000,0($6)
+add_n3_sv    | | vadd.q C000,C010,C010;nop;nop;nop;sv.q C000,0($6)
+add_n4_sv    | | vadd.q C000,C010,C010;nop;nop;nop;nop;sv.q C000,0($6)
+add_n5_sv    | | vadd.q C000,C010,C010;nop;nop;nop;nop;nop;sv.q C000,0($6)
+add_sv_other | | vadd.q C000,C010,C010;sv.q C020,0($6)
+dot_sv       | | vdot.q S000,C010,C010;sv.s S000,0($6)
+mov_sv       | | vmov.q C000,C010;sv.q C000,0($6)
+rcp_sv       | vone.q C010 | vrcp.s S000,S010;sv.s S000,0($6)
+f2iz_sv      | | vf2iz.q C000,C010,0;sv.q C000,0($6)
+tfm_sv       | vmidt.q M100 | vtfm4.q C010,E100,C000;sv.q C010,0($6)
+i2uc_sv      | | vi2uc.q S000,C010;sv.s S000,0($6)
+mtv_sv       | | mtv $8,S000;sv.s S000,0($6)
+mfv_only2    | | mfv $8,S000;mfv $9,S010
+mfv_n4       | | mfv $8,S000;nop;nop;nop;nop
+mfv_lw       | | mfv $8,S000;lw $9,0($5)
+mfv_sw       | | mfv $8,S000;sw $9,0($5)
+mfv_sw_same  | | mfv $8,S000;sw $8,0($5)
+mfv_add      | | mfv $8,S000;vadd.q C010,C020,C030
+add_mfv      | | vadd.q C000,C010,C020;mfv $8,S000
+mtv_mfv      | | mtv $8,S000;mfv $9,S000
+mtv_4        | | mtv $8,S000;mtv $8,S001;mtv $8,S002;mtv $8,S003;vadd.q C010,C000,C000
+mtv_dot      | | mtv $8,S000;vdot.q S010,C000,C000
+lw_mtv       | | lw $8,0($5);mtv $8,S000
+addu_mtv     | | addu $8,$9,$10;mtv $8,S000
+mtvc_        | | mtvc $8,$131
+mfvc_        | | mfvc $8,$131
+ulv_2        | | ulv.q C000,4($5);vadd.q C010,C000,C000
+usv_2        | | usv.q C000,4($5);lw $8,0($6)
+lv_s4_sv     | | lv.s S000,0($5);lv.s S001,4($5);lv.s S002,8($5);sv.q C000,0($6)
+sv_s3        | | sv.s S000,0($5);sv.s S001,4($5);sv.s S002,8($5)
+add_addu3    | | vadd.q C000,C010,C010;addu $8,$9,$10;addu $11,$9,$10;addu $12,$9,$10
+v_f_mix      | | vadd.q C000,C010,C010;add.s $f0,$f8,$f9;lw $8,0($5);addu $9,$10,$11
+v_tfm_int    | vmidt.q M100 | vtfm4.q C010,E100,C000;addu $8,$9,$10;addu $11,$9,$10
+v_tfm_lw     | vmidt.q M100 | vtfm4.q C010,E100,C000;lw $8,0($5);lw $9,4($5)
+v_tfm_vadd   | vmidt.q M100 | vtfm4.q C010,E100,C000;vadd.q C020,C030,C030
+v_mmul_int   | vmidt.q M100;vmidt.q M200 | vmmul.q M300,M100,M200;.rept 12;addu $8,$9,$10;.endr
+v_mmul_vint  | vmidt.q M100;vmidt.q M200 | vmmul.q M300,M100,M200;vadd.q C020,C030,C030;.rept 12;addu $8,$9,$10;.endr
+v_skin1      | vmidt.q M100;vone.q C000;sw $0,0($5) | lv.q C000,0($5);vtfm4.q C010,E100,C000;vrcp.s S013,S013
+v_skin2      | vmidt.q M100;vone.q C000;sw $0,0($5) | lv.q C000,0($5);vtfm4.q C010,E100,C000;vrcp.s S013,S013;vscl.t C010,C010,S013
+v_skin3      | vmidt.q M100;vone.q C000;sw $0,0($5) | lv.q C000,0($5);vtfm4.q C010,E100,C000;vrcp.s S013,S013;vscl.t C010,C010,S013;vf2iz.q C020,C010,0
+v_skin4      | vmidt.q M100;vone.q C000;sw $0,0($5) | lv.q C000,0($5);vtfm4.q C010,E100,C000;vrcp.s S013,S013;vscl.t C010,C010,S013;vf2iz.q C020,C010,0;sv.q C020,0($6)
+v_skin5      | vmidt.q M100;vone.q C000 | vtfm4.q C010,E100,C000;vrcp.s S013,S013;vscl.t C010,C010,S013;vf2iz.q C000,C010,0
+scl_scalar   | | vadd.s S010,S020,S020;vscl.q C000,C100,S010;vmov.s S020,S000
+scl_vec      | | vadd.q C010,C020,C020;vscl.q C000,C010,S100;vmov.s S020,S000
+rcp_scl      | vone.q C010 | vrcp.s S000,S010;vscl.q C010,C020,S000
+rcp_scl_same | vone.q C010 | vrcp.s S013,S013;vscl.t C010,C010,S013
+rcp_mul      | vone.q C010 | vrcp.s S000,S010;vmul.s S010,S020,S000
+# the memory
+sync_        | | sync
+sw_sync      | | sw $8,0($5);sync
+u_sw         | lui $9,0x4000;or $9,$9,$7 | sw $8,0($9)
+u_sw_n4      | lui $9,0x4000;or $9,$9,$7 | sw $8,0($9);nop;nop;nop;nop
+u_sw_lw      | lui $9,0x4000;or $9,$9,$7 | sw $8,0($9);lw $10,0($5)
+u_lw_n       | lui $9,0x4000;or $9,$9,$7 | lw $8,0($9);.rept 30;nop;.endr
+u_lw_use     | lui $9,0x4000;or $9,$9,$7 | lw $8,0($9);addu $10,$8,$8
+u_lw_lw      | lui $9,0x4000;or $9,$9,$7 | lw $8,0($9);lw $10,0($5)
+u_lbu        | lui $9,0x4000;or $9,$9,$7 | lbu $8,0($9)
+u_sb         | lui $9,0x4000;or $9,$9,$7 | sb $8,0($9)
+u_svq        | lui $9,0x4000;or $9,$9,$7 | sv.q C000,0($9)
+u_svq_wb     | lui $9,0x4000;or $9,$9,$7 | sv.q C000,0($9),wb
+u_lvq        | lui $9,0x4000;or $9,$9,$7 | lv.q C000,0($9)
+lb_sb        | | lbu $8,0($5);sb $8,1($6)
+lh_sh4       | | lhu $8,0($5);lhu $9,2($5);sh $8,0($6);sh $9,2($6)
+sw_gap_lw    | | sw $8,0($5);nop;nop;lw $9,0($5)
+swl_swr      | | swl $8,3($5);swr $8,0($5)
+lw_lw_add    | | lw $8,0($5);lw $9,4($5);addu $10,$8,$9
+stack_frame  | | addiu $29,$29,-32;sw $8,16($29);sw $9,20($29);lw $8,16($29);lw $9,20($29);addiu $29,$29,32
+cache_1a     | | cache 0x1a,0($5)
+cache_1b     | | cache 0x1b,0($5)
+cache_18x2   | | cache 0x18,0($5);cache 0x18,64($5)
+cache_18_nop | | cache 0x18,0($5);nop;nop;nop;nop
+cache_18_sv  | | cache 0x18,0($5);sv.q C000,0($5)
