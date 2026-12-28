@@ -303,7 +303,7 @@ static const Option s_options[OPTIONS] = {
         .help = "Every 5 minutes, as soon as the player walks around, and after each boss. It has a place of its own and never touches the other saves." },
     [OPT_PROMPTS] = { "Text Prompts", "text_prompts", &dialog_names, 2, NAMES("GAME", "PSP VSH OSK"), NAMES("game", "psp") },
     [OPT_HOTKEYS] = { "Hotkeys", "hotkeys", &pad_keys_on, 2, SWITCH,
-        .help = "L + Select: skip movie or scene, R + Select: load a save, R + Start: Save Sphere, L + Up + Triangle: free camera. L + Start, this menu, always works." },
+        .help = "L + Select: skip movie or scene, R + Select: load a save, R + Start: Save Sphere, L + Up + Triangle: free camera, L + R + Select: screenshot. L + Start, this menu, always works." },
     [OPT_CLOCK] = { "CPU clock", "cpu", &s_clock, CLOCKS, NAMES("System Default", "222 MHz", "266 MHz", "333 MHz", "383 MHz (overclock)", "403 MHz (overclock)",
         "423 MHz (overclock)", "443 MHz (overclock)"), NAMES("default", "222", "266", "333", "383", "403", "423", "443"), .text = clock_help, .changed = clock_chosen },
     [OPT_RATE] = { "Frame rate", "fps_", &option_rate, 2, NAMES("30", "25 (PAL, as on the PS2)"), NAMES("30", "25"),

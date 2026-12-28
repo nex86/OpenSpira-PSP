@@ -107,6 +107,7 @@ Hold the first button, then press the others.
 | **R** + **Select** | Loads a save, while you walk around in the field. |
 | **R** + **Start** | Save Sphere anywhere in the field: heals the party, then shows its choices, such as saving. |
 | **L** + **Up** + **Triangle** | Free camera on and off. Does not work in menus and movies. |
+| **L** + **R** + **Select**, in any order | Saves a screenshot as `OPENSPIRA/screenshots/screen_DD-MM-HH-MM-SS.png` (day, month, time). In battle press **Select** first, because **L** alone changes the party there. |
 
 **While OpenSpira starts:** hold **L** to open the launcher.
 
@@ -137,7 +138,7 @@ Hold the first button, then press the others.
 
 ## Source code
 
-This repository holds the source code of the port, the same files as in `OpenSpira-PSP-0.1.0-source.zip`:
+This repository holds the source code of the port, the same files as in `OpenSpira-PSP-0.1.1-source.zip`:
 
 | Folder | Contents |
 |---|---|

@@ -17,7 +17,6 @@ void gfx_draw_kept(int alpha, int gray);                     /* 0x80 = 1 */
 void gfx_picture(const uint8_t *colors);  /* 480 x 272 pixels of 32 bits in lines of 512, over the whole screen */
 void gfx_planes(const uint8_t *planes, int width, int height, const uint32_t (*colors)[256], int wide); /* a movie's picture into the game's, 4:3 with black sides; wide: over the whole width */
 void gfx_fill(int block, uint32_t value, int depth);         /* the picture at this block with a color, or the depth buffer with a depth (24 bits) */
-void gfx_camera(const float *view);                          /* 4 x 4, the world -> the view, before anything is drawn with it */
 void gfx_ready(void);                                        /* the main loop's picture is complete, before it waits for its time */
 void mem_frame(void);                                        /* the pictures that were sent may change in main memory from now on */
 extern int gfx_drawn;                                        /* 0 = the step that ends was not drawn, see pace.h */

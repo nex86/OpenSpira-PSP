@@ -24,9 +24,10 @@ void port_pictures_reset(void) { shown = 0; }
  * line, where the disc's lies on its first letter */
 int port_picture_x(int x)
 {
-    if (AtelGetNowEventJumpId() == TITLE) {
-        x -= shown ? 18 : 19;
+    if (AtelGetNowEventJumpId() != TITLE) { /* the windows of the rooms have letters: the hand is at the first one's left, as on the disc */
+        return x;
     }
+    x -= shown ? 18 : 19;
     return shown ? 256 + (int)((float)(x - 256) * WIDE_VIEW + (x < 256 ? -0.5f : 0.5f)) : x;
 }
 

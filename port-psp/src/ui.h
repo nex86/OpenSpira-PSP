@@ -15,4 +15,5 @@ void ui_row(int x, int y, int w, int h, int at, int selected, int choices, const
 
 void osd_step(int drawn);
 void osd_draw(void);
+int osd_message(const char *text); /* for two seconds; it is not copied. 0 = none any more. Returns whether there was one */
 void osd_note(const char *what, const char *help); /* over the first 15 seconds of the game: two faults at most and the last one's help; the texts are not copied */

@@ -169,7 +169,18 @@ void ge_sync(void)
     s_words = LIST_WORDS, s_bytes = VERTEX_SIZE;
 }
 
-void ge_late_over(void) { s_late = 0; }
+static int s_fits; /* the last picture would have had enough with half of the memory */
+
+/* The picture is over. After ge_sync the next one has all of the memory; but then its late vertices lie at the end of that, and it cannot be left to the GE
+ * (end_list), so that ge_sync comes again: each picture would wait for the GE from then on. */
+void ge_late_over(void)
+{
+    s_late = 0;
+    if (s_fits && s_half == 0 && ge_at == s_list && s_vertexPos == 0) {
+        s_words = LIST_WORDS / 2, s_bytes = VERTEX_SIZE / 2;
+    }
+    s_fits = 0;
+}
 
 /* The picture's list ends, and the GE goes on by itself; 0 = that is not possible */
 static int end_list(uint32_t place)
@@ -376,7 +387,8 @@ static void set_target(uint32_t place, int format) { target_at(place, 512, forma
 static const Texture *side_texture(uint64_t tex0);
 static void sides_change(int lo, int hi);
 static int s_sidesThere;
-static float s_depthScale = 1;
+#define DEPTH_SCALE 8           /* see "the scale of depth" */
+static float s_depthScale = DEPTH_SCALE;
 typedef struct Side Side;
 static Side *s_goesOn;          /* went to the GS memory and is also still in its place: its drawing may go on */
 
@@ -586,7 +598,7 @@ int ge_small, ge_alphaPasses, ge_sideWaits; /* ge_small: 1 = a small picture, 2 
 #define SIDE_REST (KEPT_PLACE + 3 * 28 * 1024)
 #define SIDE_DEPTH 16.0f        /* their depths are small: the ground has 1000 and its height */
 static struct { uint32_t frame; float scale; int there; } s_looks[3];
-static struct { uint32_t cut, last; int cameras, ready, more, lost; } s_eye; /* lost: the depth buffer was a picture or an effect has filled it */
+static struct { uint32_t last; int ready, steady, lost; float fits; } s_eye = { .fits = DEPTH_SCALE }; /* lost: the depth buffer was a picture or an effect has filled it */
 
 static void not_small(void)
 {
@@ -1101,54 +1113,23 @@ static void over_all(void) /* what the port shows over the game's picture */
 /* ---------------------------------------------------------------- the scale of depth */
 
 /* GS depths have 24 bits, 2^24 / w for what is w away from the camera, those of the GE 16: of its steps two would be left for what is 30000 away, and skies and
- * far buildings would flicker. So its depths are s_depthScale times larger, as long as nothing is as near as that; w from there on has all steps. How near the
- * nearest thing is comes from the pictures before: at its end each one leaves some of its depths beside the picture that gfx_keep_screen keeps. */
+ * far buildings would flicker. So its depths are DEPTH_SCALE times larger: a near limit that stays, as games for the PSP have it. What is nearer than
+ * w = DEPTH_SCALE all has the nearest depth, and the map ends there. That is seldom: faces come up to about 8, a rock before the camera up to 5.
+ * To see it, each picture leaves some of its depths beside the picture that gfx_keep_screen keeps. If the nearest thing reached the limit, the next picture has the scale 1, which has room for all, and the one after it the largest
+ * that fits; it grows again if a larger one would have fitted for a second. A cut changes nothing by itself. */
 #define DEPTH_TOP 65544.0f      /* the GE's end of depth; a little more than 65535, or rounding would cut that off, too */
 #define LOOK_W 32
 #define LOOK_H 28
-#define MOST_SCALE 128
-float gfx_depth_unit = 1 / 256.0f;
+#define AT_LIMIT 65000          /* the map is cut there: its last pixels have a little less than all others */
+#define FITS (65536 * 0.8f)     /* the nearest may come a little nearer until the next look */
+#define LONG 30                 /* pictures that a step has to fit */
+float gfx_depth_unit = DEPTH_SCALE / 256.0f;
 
 static void depth_scale(float scale)
 {
     s_depthScale = scale;
     gfx_depth_unit = scale / 256;
     ge_small = 0; /* the next ge_state says it again */
-}
-
-/* The view of the picture that begins. After a cut the depths of the last picture say nothing. */
-void gfx_camera(const float *m)
-{
-    static float last[6];
-    float now[6] = { m[2], m[6], m[10], 0, 0, 0 }, size = 0, turn = 0, way = 0;
-    int i;
-
-    if (s_eye.cameras++) {
-        return;
-    }
-    for (i = 0; i < 3; i++) {
-        size += now[i] * now[i];
-        now[3 + i] = -(m[i * 4] * m[12] + m[i * 4 + 1] * m[13] + m[i * 4 + 2] * m[14]);
-    }
-    size = size > 0 ? 1 / sqrtf(size) : 0;
-    for (i = 0; i < 3; i++) {
-        now[i] *= size, now[3 + i] *= size * size;
-        turn += now[i] * last[i];
-        way += (now[3 + i] - last[3 + i]) * (now[3 + i] - last[3 + i]);
-    }
-    if (!(way + turn < 1e30f)) {
-        static int said;
-
-        if (said++ < 20) { /* the picture has no landscape and no figures then */
-            host_log("camera: %g %g %g looks along %g %g %g\n", (double)now[3], (double)now[4], (double)now[5], (double)now[0], (double)now[1], (double)now[2]);
-        }
-        memset(now, 0, sizeof now);
-    }
-    memcpy(last, now, sizeof last);
-    if (turn < 0.97f || way > s_depthScale * s_depthScale) { /* 14 degrees; the nearest thing is at least 2.5 times the scale away */
-        s_eye.cut = ge_frame, s_eye.more = 0;
-        depth_scale(1);
-    }
 }
 
 /* A mark that the GE leaves below its depths, another one in each picture. An emulator that draws with the PC's graphics card does not bring the
@@ -1234,10 +1215,8 @@ int gfx_look_filled(void)
 void ge_depth_next(void)
 {
     const uint32_t done = ge_frame - (s_before.busy ? 2 : 1);
-    const int cameras = s_eye.cameras;
     int i, best = -1;
 
-    s_eye.cameras = 0;
     if (s_sidesThere) {
         sides_change(STRIP, STRIP); /* each picture of a movie has its own */
     }
@@ -1246,43 +1225,52 @@ void ge_depth_next(void)
             best = i;
         }
     }
-    if (cameras > 1 || best < 0 || ge_frame - s_looks[best].frame > 8 || (int)(s_looks[best].frame - s_eye.cut) < 0) {
+    if (best < 0 || s_looks[best].frame == s_eye.last) {
+        return;
+    }
+    const uint32_t *from = (const uint32_t *)(0x44000000 + KEPT_PLACE + (best * LOOK_H * 512 + SCREEN_W) * 2);
+    const float had = s_looks[best].scale;
+    float scale = 1;
+    uint32_t most = 1;
+    int x, y;
+
+    s_eye.last = s_looks[best].frame;
+    if (had != s_depthScale) { /* from before the last change */
+        return;
+    }
+    if (host_emulator() && ((const uint16_t *)(0x44000000 + KEPT_PLACE))[MARK_Y * 512 + SCREEN_W + best] != look_mark(s_looks[best].frame)) {
+        static int said;
+
+        if (!said++) {
+            host_log("depth: the GE's pictures cannot be read (an emulator's hardware renderer), so its scale stays the same\n");
+        }
+        return;
+    }
+    for (y = 0; y < LOOK_H; y++, from += 256) {
+        for (x = 0; x < LOOK_W / 2; x++) {
+            const uint32_t two = from[x], a = two & 0xFFFF, b = two >> 16;
+
+            most = a > most ? a : most;
+            most = b > most ? b : most;
+        }
+    }
+    if (most >= AT_LIMIT) { /* this one was too large, and will be for a while */
+        s_eye.fits = had > 2 ? had / 2 : 1;
+        s_eye.steady = 0;
         depth_scale(1);
         return;
     }
-    if (s_looks[best].frame != s_eye.last) {
-        const uint32_t *from = (const uint32_t *)(0x44000000 + KEPT_PLACE + (best * LOOK_H * 512 + SCREEN_W) * 2);
-        uint32_t most = 1;
-        float away, scale = 1;
-        int x, y;
-
-        if (host_emulator() && ((const uint16_t *)(0x44000000 + KEPT_PLACE))[MARK_Y * 512 + SCREEN_W + best] != look_mark(s_looks[best].frame)) {
-            static int said;
-
-            if (!said++) {
-                host_log("depth: the GE's pictures cannot be read (an emulator's hardware renderer), so its scale stays 1\n");
-            }
-            depth_scale(1);
-            return;
-        }
-        s_eye.last = s_looks[best].frame;
-        for (y = 0; y < LOOK_H; y++, from += 256) {
-            for (x = 0; x < LOOK_W / 2; x++) {
-                const uint32_t two = from[x], a = two & 0xFFFF, b = two >> 16;
-
-                most = a > most ? a : most;
-                most = b > most ? b : most;
-            }
-        }
-        away = s_looks[best].scale * 65536 / most;
-        while (scale < MOST_SCALE && scale * 2 * 2.5f <= away) {
-            scale *= 2;
-        }
-        s_eye.more = scale > s_depthScale ? s_eye.more + 1 : 0;
-        if (scale < s_depthScale || s_eye.more > 8 || (s_eye.more && ge_frame - s_eye.cut < 8)) { /* one look may miss a small thing */
-            depth_scale(scale);
-            s_eye.more = 0;
-        }
+    while (scale < DEPTH_SCALE && most * scale * 2 <= had * FITS) {
+        scale *= 2;
+    }
+    if (scale <= s_eye.fits) {
+        s_eye.fits = scale;
+        s_eye.steady = 0;
+    } else if (++s_eye.steady > LONG) {
+        s_eye.fits = scale;
+    }
+    if (s_eye.fits != had) {
+        depth_scale(s_eye.fits);
     }
 }
 
@@ -1309,6 +1297,7 @@ void gfx_ready(void)
     }
     prof_count[COUNT_SUBMITTED]++;
     ge_flush();
+    s_fits = (int)(s_vertexPos + s_late) <= VERTEX_SIZE / 2 && ge_at <= s_list + LIST_WORDS / 2 - 8192;
     pace_ready();
     if (pace_goes_on && !dialog_open && !prof_hold_ge && !s_flip) {
         osd_draw();

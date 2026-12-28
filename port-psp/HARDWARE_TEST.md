@@ -78,7 +78,7 @@ starten das Spiel mit anderen Testzeilen neu (Kopf von `src/debug.c`), ohne dass
    Besaid-Dorf, Luca, Donnersteppe, ein Kampf mit drei Gegnern, eine Beschwörung mit Overdrive. Notieren: „fps“ und „ms a step“ aus der Ecke.
    Mit angeschlossenem Debug-Monitor geht es ohne Hand: `measure messung 349,194,376,368,104,83,203,48`. Neu seit der letzten Messung und deshalb zuerst: 194 (Brücke des
    Flugschiffs), 376 und 368 (Zanarkand), dazu Valefor und Ifrit, deren Funken und Lichter wieder da sind.
-   Bild prüfen: Straße in Raum 376 und Brücke in 194, während sich die Kamera bewegt. Flimmern Flächen, die hintereinander liegen? Der Port streckt die Tiefe je Bild.
+   Bild prüfen: Straße in Raum 376 und Brücke in 194, während sich die Kamera bewegt. Flimmern Flächen, die hintereinander liegen? Die Tiefe hat eine feste Nahgrenze; flackert nach einem Kamerawechsel noch etwas?
    PAL-Tempo: GRAPHICS > Frame rate 25, zwei Minuten in Besaid und ein Kampf: Laufen Bild, Ton und Uhr gleich schnell?
 7. Dasselbe in Besaid mit 222 und 266 MHz und mit „Auto (experimental)“ bei Frameskip.
 8. Raumwechsel und Kampfbeginn: Wie lange dauern sie in Sekunden?

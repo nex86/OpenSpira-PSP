@@ -197,6 +197,11 @@ GAME, GRAPHICS, SOUND, BOOST, DEBUG, umgeschaltet mit L und R, im Launcher und i
 | R halten, Select | Spielstand laden, aus dem Feld |
 | R halten, Start | Speicherkugel: heilt, dann ihre Auswahl (Texte aus Raum 67, Regeln wie OpenSpira F4) |
 | L halten, Oben + Dreieck | freie Kamera an und aus |
+| L + R + Select, in beliebiger Reihenfolge | Screenshot: `screenshots/screen_TT-MM-HH-MM-SS.png`, 480 x 272, wie auf dem Bildschirm (`src/shot.c`) |
+
+Screenshots gehen im Feld, im Kampf, in Menüs und Filmen, nicht in den Systemfenstern der PSP und im Menü des Ports. Der Port kopiert das Bild und schreibt es nebenher; dafür braucht er kurz
+383 KB freien Speicher. L + Select und R + Select warten deshalb eine Zehntelsekunde auf die dritte Taste. L allein öffnet im Kampf den Wechsel: Dort Select zuerst halten.
+Geprüft im Emulator (28.12.2026): alle drei Reihenfolgen, Datei und Name, Laden mit R + Select. Auf der PSP noch nicht.
 
 Select zuerst gehalten bleibt L2/R2. Soft Reset (Menü, GAME) führt zum Squaresoft-Bild: das Zurücksetzen des Originals mit geleerten Skriptvariablen;
 geht es zehn Sekunden lang nicht (Blitzball), startet das Programm neu. Booster nach dem HD Remaster: Tempo 2x/4x (der Zeitraffer der Entwickler,
@@ -392,6 +397,11 @@ Prüfungen vom 27.12.2026 (Emulator, 333 MHz, Software-Renderer):
 - Titel mit und ohne `PSP.BIN`: gleicher Speicher (2829 KB frei), gleiche Arbeit je Bild (3,7 ms).
 - Nicht im Bild gesehen: Game over, Yojimbos Bezahlfenster, Sensor/Scan, Chocobo-Uhr, Blitzzähler, Al-Bhed-Seite.
 
+- **Behoben (28.12.):** In der Auswahl des Sphärobretts lag der Zeiger auf dem ersten Buchstaben. Die Korrektur für den Titel aus `PSP.BIN` galt auch in den Fenstern danach (`port_picture_x()`).
+- **Behoben (28.12.):** Nach einem Kamerawechsel flackerte die Geometrie kurz. Die Tiefenstreckung fiel dabei auf den gröbsten Stand zurück und sprang einige Bilder lang. Jetzt gilt eine
+  feste Nahgrenze (`DEPTH_SCALE` 8 in `src/gfx_ge.c`), die ein Kamerawechsel nicht ändert. Nur wenn etwas näher kommt, geht der Port für mindestens eine Sekunde auf eine gröbere Stufe.
+  Preis: Weit Entferntes kann etwas eher flimmern. Im Emulator (Software-Renderer) angesehen: Kampf nagi00, Räume 52 und 87, Hauptmenü, Spielanfang; in allen ohne eine Umschaltung. Die
+  Stufen darunter sind nur mit einer erzwungenen Grenze von 64 geprüft. Nicht geprüft: der Endstand im Vergleich zu 0.1.0 (Tempo), weitere Räume, die PSP selbst.
 - **Behoben (27.12.):** Mit PPSSPPs Hardware-Renderer lagen Augen über dem Gesicht, naher Boden fehlte. Der Port streckt die Tiefe danach, was er aus dem Tiefenpuffer zurückliest; dieser
   Renderer schreibt ihn nicht in den Speicher der PSP. In Emulatoren prüft jetzt ein Kontrollwert, ob das Lesen geht; sonst bleibt die Streckung aus (`look_mark` in `src/gfx_ge.c`).
   Auf der PSP läuft das nicht mit. Test: `HARDWARE=1 tools/ppsspp.py` mit dem unveränderten PPSSPP; die Kopien mit PSP-Timing geben sich nicht als Emulator zu erkennen.

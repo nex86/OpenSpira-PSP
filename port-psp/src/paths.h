@@ -8,6 +8,7 @@
 #define PATH_OVERLAYS "data/overlays.bin"
 #define PATH_TOOLS "tools/"                   /* programs for measurements and tests, which this one starts and which start it again */
 #define PATH_LOGS "logs/"
+#define PATH_SHOTS "screenshots/"
 
 #define LOG_START PATH_LOGS "startup.log"     /* only if the file is there already: boot/boot.c, src/psp_main.c */
 #define LOG_LAST PATH_LOGS "openspira.log"

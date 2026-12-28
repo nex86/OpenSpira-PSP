@@ -240,13 +240,32 @@ void osd_step(int drawn)
     steps = pictures = 0;
 }
 
+static const char *volatile s_message;
+static volatile uint32_t s_messageAt;
+
+int osd_message(const char *text)
+{
+    const int was = s_message != 0;
+
+    s_messageAt = host_time_us();
+    s_message = text;
+    return was;
+}
+
 void osd_draw(void)
 {
+    const char *message = s_message;
     int i;
 
-    if (!s_osdLines)
+    if (message && host_time_us() - s_messageAt > 2000000)
+        s_message = message = 0;
+    if (!s_osdLines && !message)
         return;
     gfx_over_begin();
+    if (message) {
+        ui_rect(4, 268 - FONT_CELL, ui_text_width(message, -1) + 8, FONT_CELL, 0xB0000000);
+        ui_text(8, 268 - FONT_CELL, WHITE, message);
+    }
     for (i = 0; i < s_osdLines; i++) {
         ui_rect(4, 4 + i * FONT_CELL, ui_text_width(s_osd[i], -1) + 8, FONT_CELL, 0xB0000000);
         ui_text(8, 4 + i * FONT_CELL, WHITE, s_osd[i]);

@@ -5,6 +5,7 @@
  *   L held, then START = the port's own menu, the game does not see START; always, so that "Hotkeys" can be switched on again
  *   With "Hotkeys" on: L or R held first, then SELECT or START is one of the combinations below. SELECT held first keeps its meaning.
  *     L + SELECT skips a movie or scene, R + SELECT loads a save, R + START a Save Sphere; SELECT + START the port's menu, too
+ *     L, R and SELECT together, in any order: a screenshot (shot.c). So SELECT waits a moment for the second shoulder button
  *     L + UP + TRIANGLE the free camera on and off; while it is on it has all the buttons but SELECT and START (freecam/freecam.c)
  * The PSP's program needs more than the two vertical blanks of a PS2 frame, so the buttons are collected 50 times a second and given to
  * the game once a frame: a short press between two frames is not lost, and none counts twice. */
@@ -12,6 +13,7 @@
 #include "freecam.h"
 #include "host.h"
 #include "pace.h"
+#include "shot.h"
 #include "../game/include/ffx/port_keys.h"
 #include <math.h>
 #include <pspctrl.h>
@@ -22,12 +24,13 @@
 #define START 0x0800
 #define DEAD 24.0f /* of 128: a worn nub does not come back to its middle */
 #define FULL 112.0f
-#define START_WAIT 5 /* polls that START waits for a SELECT */
+#define START_WAIT 5 /* polls that START waits for a SELECT, and SELECT for the other shoulder button */
 
 static uint16_t s_now, s_given;            /* held at the last poll, held as the game knows it */
 static uint16_t s_on = 0, s_off = 0xFFFF;  /* seen pressed, seen released since the game last looked */
 static unsigned s_ignore;                  /* PSP buttons that do not count until they are let go */
 static int s_select, s_start, s_l, s_r, s_combo;
+static int s_wait, s_waits; /* polls since L or R + SELECT, and which key that is */
 static volatile int s_menu, s_keys;
 int pad_keys_on;
 volatile uint32_t pad_used;
@@ -92,7 +95,7 @@ uint16_t host_buttons(void)
 /* at each vertical blank of the PS2, in its thread */
 void pad_poll(void)
 {
-    const unsigned both = PSP_CTRL_SELECT | PSP_CTRL_START, view = PSP_CTRL_UP | PSP_CTRL_TRIANGLE;
+    const unsigned both = PSP_CTRL_SELECT | PSP_CTRL_START, view = PSP_CTRL_UP | PSP_CTRL_TRIANGLE, shot = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT;
     SceCtrlData pad;
     unsigned b, i;
     uint16_t held = 0, tap = 0;
@@ -107,14 +110,31 @@ void pad_poll(void)
     sceCtrlPeekBufferPositive(&pad, 1);
     s_ignore &= pad.Buttons;
     b = pad.Buttons & ~s_ignore;
+    if (pad_keys_on && (b & shot) == shot) {
+        shot_wanted = 1;
+        s_ignore |= shot;
+        b &= ~s_ignore;
+        s_select = s_wait = 0;
+    }
     if ((b & both) && !s_select && !s_start && !s_combo && (pad_keys_on ? s_l == 4 || s_r == 8 : s_l == 4 && (b & PSP_CTRL_START))) {
-        if (s_l == 4 && (b & PSP_CTRL_START)) {
-            s_menu = 1;
+        if (!(b & PSP_CTRL_START) && ++s_wait < START_WAIT) {
+            s_waits = s_l == 4 ? KEY_SKIP : KEY_LOAD;
+            b &= ~PSP_CTRL_SELECT;
         } else {
-            s_keys |= s_l == 4 ? KEY_SKIP : b & PSP_CTRL_START ? KEY_SPHERE : KEY_LOAD;
+            if (s_l == 4 && (b & PSP_CTRL_START)) {
+                s_menu = 1;
+            } else {
+                s_keys |= s_l == 4 ? KEY_SKIP : b & PSP_CTRL_START ? KEY_SPHERE : KEY_LOAD;
+            }
+            s_ignore |= both | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER;
+            b &= ~s_ignore;
+            s_wait = 0;
         }
+    } else if (s_wait) { /* let go before that */
+        s_keys |= s_waits;
         s_ignore |= both | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER;
         b &= ~s_ignore;
+        s_wait = 0;
     }
     if (pad_keys_on && (s_l == 4 || (!s_l && !s_select && (b & PSP_CTRL_LTRIGGER))) && (b & view) == view) {
         s_keys |= KEY_FREECAM;
@@ -215,6 +235,6 @@ void pad_flush(void)
     s_ignore = pad.Buttons;
     s_now = s_on = 0;
     s_off = 0xFFFF;
-    s_select = s_start = s_l = s_r = s_combo = s_menu = s_keys = 0;
+    s_select = s_start = s_l = s_r = s_combo = s_menu = s_keys = s_wait = shot_wanted = 0;
     sceKernelCpuResumeIntr(intr);
 }

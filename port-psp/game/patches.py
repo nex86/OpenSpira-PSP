@@ -274,9 +274,9 @@ PATCHES = {
         ("        for (i = 0; i < Sg_GetCurExecFrames(); i++) {\n            Sg_ControlPlayer();\n",
          "        for (i = 0; i < Sg_GetCurExecFrames(); i++) {\n            if (i == 1) {\n                port_pad_seen();\n            }\n            Sg_ControlPlayer();\n"),
         ("        Sg_DrawFilter();\n        sg_AccSetCurrent();\n", "        if (g_SgDispMode == 0) {\n            gfx_scene();\n        }\n        Sg_DrawFilter();\n        sg_AccSetCurrent();\n"),
-        ("                    yiSetCameraMatrix(m1);\n", "                    if (freecam_on) {\n                        freecam_view(m1);\n                    }\n                    yiSetCameraMatrix(m1);\n                    gfx_camera(m1);\n"),
+        ("                    yiSetCameraMatrix(m1);\n", "                    if (freecam_on) {\n                        freecam_view(m1);\n                    }\n                    yiSetCameraMatrix(m1);\n"),
         ("    TkSyncV(2);\n    g_SgFrameCount++;", "    gfx_ready();\n    pace_sync();\n    pace_files();\n    g_SgFrameCount++;"),
-        ("extern s16 g_SgScreenSizeTable[];\n", "extern s16 g_SgScreenSizeTable[];\nextern int pace_on;\nextern volatile int freecam_on;\nvoid freecam_view(float *view);\nvoid gfx_camera(const float *view);\nvoid gfx_scene(void);\nvoid gfx_ready(void);\nvoid pace_sync(void);\nvoid pace_files(void);\nvoid prof_flush(int part);\n"),
+        ("extern s16 g_SgScreenSizeTable[];\n", "extern s16 g_SgScreenSizeTable[];\nextern int pace_on;\nextern volatile int freecam_on;\nvoid freecam_view(float *view);\nvoid gfx_scene(void);\nvoid gfx_ready(void);\nvoid pace_sync(void);\nvoid pace_files(void);\nvoid prof_flush(int part);\n"),
         # with Auto Frameskip each step is one of the game's, however long it took
         ("    if (Sg_GetCurExecFrames() != 1) {\n        g_SgFrameStepFixed = 0x100;", "    if (Sg_GetCurExecFrames() != 1 || pace_on) {\n        g_SgFrameStepFixed = 0x100;"),
         # the game's own meter feeds the port's profiler (src/profile.h), with some more places

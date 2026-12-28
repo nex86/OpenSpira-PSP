@@ -2,6 +2,7 @@
 #include "../game/include/gfx_face.h"
 #include "gfx_int.h"
 #include "launcher.h"
+#include "shot.h"
 #include "ui.h"
 #include <math.h>
 #include <stdio.h>
@@ -2437,6 +2438,7 @@ void gfx_display(uint64_t pmode, uint64_t dispfb, uint64_t display, uint64_t bgc
     gs_version++;
     prof_frame();
     osd_step(gfx_drawn);
+    shot_step();
     gfx_drawn = 1;
     debug_frame();
     launcher_frame();

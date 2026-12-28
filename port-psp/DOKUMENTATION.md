@@ -1,6 +1,6 @@
 # OpenSpira für die PSP – Dokumentation
 
-Stand: 27.12.2026, Version 0.1.0 (Entwicklungsstand)
+Stand: 28.12.2026, Version 0.1.1 (Entwicklungsstand)
 
 Diese Datei erklärt den Port als Ganzes: was er ist, was läuft, wie er aufgebaut ist, wie man ihn baut und testet und womit es weitergeht.
 Einzelheiten und Prüfergebnisse stehen in `STATUS.md`, der Testplan für die echte PSP in `HARDWARE_TEST.md`.
@@ -53,7 +53,7 @@ Die PS2 rechnet Positionen, Richtungen und Farben auf VU0 und VU1. Auf der PSP �
   Original. Seit dem 27.12.2026 sind alle vier ab Werk aus (Nutzer). Arbeit je Bild mit „Off“ gegen „Medium“ im Emulator mit PSP-Zeiten: Raum 83 60 statt 48 ms, 104 44,5 statt 41,3,
   95 11,3 statt 9,2, 349 21,4 statt 20,3, 96 gleich.
 - Stapel, die über das 16:9-Bild hinausragen, werden an dessen Rand geprüft und nicht an dem des Originals.
-- Tiefe: Die GE hat 16 Bit statt 24. Je Bild wird die Tiefe so gestreckt, wie es die fernste Fläche erlaubt (`s_depthScale`).
+- Tiefe: Die GE hat 16 Bit statt 24. Eine feste Nahgrenze streckt sie (`DEPTH_SCALE` in `src/gfx_ge.c`); nur wenn etwas näher kommt, wird sie für kurze Zeit gröber (`ge_depth_next()`).
 
 **2D, Effekte und Bilder (`src/gfx.c`, `src/gfx_ge.c`, `src/gfx_mem.c`)**
 - Texturen entstehen erst, wenn sie gebraucht werden, und bleiben, bis das Spiel ihren Platz überschreibt. Die GE kann höchstens 512 Zeilen; die Effekttextur des Spiels
