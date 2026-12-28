@@ -1,6 +1,6 @@
 # OpenSpira für die PSP – Dokumentation
 
-Stand: 28.12.2026, Version 0.1.1 (Entwicklungsstand)
+Stand: 28.12.2026, Version 0.1.2 (Entwicklungsstand)
 
 Diese Datei erklärt den Port als Ganzes: was er ist, was läuft, wie er aufgebaut ist, wie man ihn baut und testet und womit es weitergeht.
 Einzelheiten und Prüfergebnisse stehen in `STATUS.md`, der Testplan für die echte PSP in `HARDWARE_TEST.md`.

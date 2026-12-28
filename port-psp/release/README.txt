@@ -50,7 +50,7 @@ IN THE GAME
     L, Select: skip the movie or scene, again to stop skipping
     R, Select: load a save                R, Start: the Save Sphere's choice, anywhere in the field
     L, Up + Triangle: free camera on and off
-    L + R + Select together, in any order: a screenshot, saved as screenshots/screen_DD-MM-HH-MM-SS.png
+    L + R + Select together, in any order: a screenshot, saved as PICTURE/OPENSPIRA/screen_DD-MM-HH-MM-SS.png; the XMB shows it under Photo
   Free camera: the game takes no buttons meanwhile. Nub: fly    Square, Circle: look left, right    Triangle, X: look up, down
     R, L: higher, lower    Up, Down: faster, slower. It does not work in menus and movies.
   The game's own page "Config" also has the volumes, Autosave, hotkeys and boosters. Its first row is "Window Color": Left / Right switch your own

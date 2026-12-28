@@ -1,4 +1,4 @@
-/* A picture of the screen on the memory stick, screenshots/screen_DD-MM-HH-MM-SS.png: L + R + SELECT with "Hotkeys" on (pad.c). */
+/* A picture of the screen on the memory stick, PICTURE/OPENSPIRA/screen_DD-MM-HH-MM-SS.png: L + R + SELECT with "Hotkeys" on (pad.c). */
 #pragma once
 
 extern volatile int shot_wanted;

@@ -197,7 +197,7 @@ GAME, GRAPHICS, SOUND, BOOST, DEBUG, umgeschaltet mit L und R, im Launcher und i
 | R halten, Select | Spielstand laden, aus dem Feld |
 | R halten, Start | Speicherkugel: heilt, dann ihre Auswahl (Texte aus Raum 67, Regeln wie OpenSpira F4) |
 | L halten, Oben + Dreieck | freie Kamera an und aus |
-| L + R + Select, in beliebiger Reihenfolge | Screenshot: `screenshots/screen_TT-MM-HH-MM-SS.png`, 480 x 272, wie auf dem Bildschirm (`src/shot.c`) |
+| L + R + Select, in beliebiger Reihenfolge | Screenshot: `PICTURE/OPENSPIRA/screen_TT-MM-HH-MM-SS.png` auf dem Memory Stick (im XMB unter Foto), 480 x 272, wie auf dem Bildschirm (`src/shot.c`) |
 
 Screenshots gehen im Feld, im Kampf, in Menüs und Filmen, nicht in den Systemfenstern der PSP und im Menü des Ports. Der Port kopiert das Bild und schreibt es nebenher; dafür braucht er kurz
 383 KB freien Speicher. L + Select und R + Select warten deshalb eine Zehntelsekunde auf die dritte Taste. L allein öffnet im Kampf den Wechsel: Dort Select zuerst halten.

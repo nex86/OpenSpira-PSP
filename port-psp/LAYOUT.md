@@ -16,7 +16,6 @@ OPENSPIRA/
   gamedata/     SCES-50490/ ...                      vom Nutzer (ffxprep)
   saves/        SCES-50490/ ...                      vom Nutzer
   memorycards/  Mcd001.ps2 ...                       vom Nutzer
-  screenshots/  screen_TT-MM-HH-MM-SS.png            entsteht mit dem ersten Screenshot
   MOVIES/       PS2/ HD/ *.CAM                       vom Nutzer (ffxprep), unverändert
 ```
 

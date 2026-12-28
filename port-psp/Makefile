@@ -16,7 +16,7 @@ STAGE := $(BUILD)/stage
 OBJ   := $(BUILD)/obj
 SDK   := $(PSPDEV)/psp/sdk
 CC    := psp-gcc
-VERSION := 0.1.1
+VERSION := 0.1.2
 # shown by the launcher; a + behind it: with changes that are not committed
 COMMIT ?= $(or $(shell git rev-parse --short=8 HEAD 2>/dev/null),unknown)
 

@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#define SHOTS "PICTURE/OPENSPIRA" /* on the memory stick, not in the program's folder: there the XMB shows them under Photo */
+
 enum { WIDE = 480, HIGH = 272, LINE = 1 + WIDE * 3,                      /* each line begins with its filter, 0 */
        BLOCK = 45, BLOCKS = (HIGH + BLOCK - 1) / BLOCK,            /* lines of a block that is not compressed: it has at most 65535 bytes */
        DATA = 2 + BLOCKS * 5 + HIGH * LINE + 4,                    /* what IDAT has: the head of zlib, the blocks, Adler-32 */
@@ -70,10 +72,13 @@ static int writer(SceSize size, void *args)
 
     (void)size, (void)args;
     finish();
-    snprintf(path, sizeof path, "%s" PATH_SHOTS, host_dir());
-    path[strlen(path) - 1] = 0;
-    host_mkdir(path); /* it may be there already */
-    snprintf(path, sizeof path, "%s" PATH_SHOTS "%s", host_dir(), s_name);
+    const int stick = strcspn(host_dir(), ":"); /* "ms0" */
+
+    snprintf(path, sizeof path, "%.*s:/PICTURE", stick, host_dir());
+    host_mkdir(path); /* both may be there already */
+    snprintf(path, sizeof path, "%.*s:/" SHOTS, stick, host_dir());
+    host_mkdir(path);
+    snprintf(path, sizeof path, "%.*s:/" SHOTS "/%s", stick, host_dir(), s_name);
     fd = host_open(path, 1);
     if (fd >= 0) {
         for (; at < SIZE && n >= 0; at += PIECE) {
