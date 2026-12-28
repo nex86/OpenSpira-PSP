@@ -35,7 +35,7 @@
 - **Boosters**: speed 2x/4x, Supercharge, no or double random encounters, Auto-Battle
 - **Cheats**: party invincible, 9999 damage, highest attributes, all items, aeons and abilities, and more
 - **Free camera** to look around in the field and in battles
-- **Hotkeys** for the menu, skipping scenes, loading, the free camera, and the Save Sphere anywhere in the field
+- **Hotkeys** for the menu, skipping scenes, loading, the free camera, and the Save Sphere anywhere in the field ([list](#hotkeys))
 - **Interface made for the PSP**: menus, maps and help pages in the right proportions, the help shows the PSP's buttons, the game's Config page has volumes, Autosave, boosters and your own window colors
 - **Names** typed in the game's window or with the PSP's on-screen keyboard
 - **Launcher and in-game menu** with the same pages: GAME, GRAPHICS, SOUND, BOOST, CHEATS (in the game), DEBUG
@@ -93,6 +93,40 @@ All pictures were taken with this version in the emulator PPSSPP, at the PSP's o
 **Update:** unpack the new version, start its `ffxprep.exe` and press **Install latest OpenSpira only**. Saves, settings and game data stay.
 
 More about controls, saves and troubleshooting: `README.txt` in the archive.
+
+## Hotkeys
+
+The hotkeys are switched off at first. Switch on **Hotkeys** in the launcher, in the menu (page GAME) or on the game's Config page. Only the menu itself always works.
+Hold the first button, then press the others.
+
+| Hotkey | What it does |
+|---|---|
+| **L** + **Start** | Opens OpenSpira's menu with settings, boosters and cheats. Always works, even with Hotkeys off. |
+| **Select** + **Start** | Opens the same menu. |
+| **L** + **Select** | Skips a movie or scene, until you have control again, have to choose something or a battle begins. Press it again to stop skipping. |
+| **R** + **Select** | Loads a save, while you walk around in the field. |
+| **R** + **Start** | Save Sphere anywhere in the field: heals the party, then shows its choices, such as saving. |
+| **L** + **Up** + **Triangle** | Free camera on and off. Does not work in menus and movies. |
+
+**While OpenSpira starts:** hold **L** to open the launcher.
+
+**Buttons that the PSP does not have**
+
+| PSP | PlayStation 2 |
+|---|---|
+| **L**, **R** | L1, R1 |
+| Hold **Select**, then **L** or **R** | L2, R2 |
+| Analogue nub | left stick; also turned for Lulu's Overdrive (or press **X** repeatedly) |
+
+**Free camera** (the game takes no other buttons meanwhile)
+
+| Button | What it does |
+|---|---|
+| Analogue nub | fly |
+| **Square**, **Circle** | look left, right |
+| **Triangle**, **X** | look up, down |
+| **R**, **L** | higher, lower |
+| **Up**, **Down** | faster, slower |
 
 ## Known limits
 
