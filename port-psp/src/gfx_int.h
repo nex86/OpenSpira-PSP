@@ -78,6 +78,8 @@ int text_sprite(TextSprite *t, uint64_t tex0, int edge, int x0, int y0, int x1, 
 #define TEXT_MEMORY (512 * 16 * 16 / 2)
 void text_memory(void *at); /* once, before the first letter */
 const Texture *text_texture(int set);
+void text_own_begin(void);
+int text_own(const uint8_t *font, int n, int w, int *u, int *v);  /* a letter of 17 / 24 of its width and 12 rows, in white in the set -1 */
 void mem_other_16(int psm, int other, int *x, int *y);  /* where the other 16-bit format has the same pixel */
 
 /* ---- gfx_ge.c: the GE's list. The commands are numbers of the hardware */

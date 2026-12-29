@@ -425,7 +425,7 @@ static int for_disc(int disc, const char *discs) /* "SCES,SLUS" or "SCES_504.90"
 {
     char name[16];
 
-    snprintf(name, sizeof name, "SCES_504.%02x", disc);
+    snprintf(name, sizeof name, "%s", region_info(disc)->file);
     while (*discs) {
         size_t n = strcspn(discs, ",");
 
@@ -546,7 +546,7 @@ static const char *camera_open(void)
     if (!needs_camera(s.movie)) {
         return 0;
     }
-    snprintf(path, sizeof path, "%sMOVIES/SCES_504.%02x.CAM", host_dir(), ee_region);
+    snprintf(path, sizeof path, "%sMOVIES/%s.CAM", host_dir(), region_info(ee_region)->file);
     fd = host_open(path, 0);
     if (fd < 0 || host_pread(fd, 0, head, sizeof head) != sizeof head || memcmp(head, "OPSCAM 1", 8) || (n = *(uint32_t *)(head + 8)) > 16) {
         n = 0;

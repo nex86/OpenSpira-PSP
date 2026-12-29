@@ -25,11 +25,12 @@
 
 ## Features
 
-- **The whole game** from your own PAL disc, in the PSP's 480 x 272, with the full 16:9 picture
-- **30 pictures a second** as the target, at the PSP's own 333 MHz; optional 25 for PAL speed, optional automatic frameskip
+- **The whole game** from your own disc (Europe, Germany, USA or International), in the PSP's 480 x 272, with the full 16:9 picture
+- **30 pictures a second** as the target, at the PSP's own 333 MHz; optional 25 for PAL speed; automatic frameskip for the places that are too slow
 - **Music, sound effects and voices**, calculated on the PSP's second processor (Media Engine)
 - **Movies** from the disc, or converted to MP4 to save space, or from your copy of the HD Remaster
 - **Three kinds of saves**, compatible with OpenSpira for Windows and PCSX2: memory card images, raw files, and PSP saves with picture, place, time and party in the PSP's own menu
+- **Save tools** in the launcher: copy PSP saves onto memory cards and back, copy or delete the saves of a card
 - **Autosave** every 5 minutes and after each boss (with PSP saves)
 - **Level of detail** for the landscape, plants and objects, with adjustable distance (switched off at first)
 - **Boosters**: speed 2x/4x, Supercharge, no or double random encounters, Auto-Battle
@@ -38,7 +39,9 @@
 - **Hotkeys** for the menu, skipping scenes, loading, the free camera, and the Save Sphere anywhere in the field ([list](#hotkeys))
 - **Interface made for the PSP**: menus, maps and help pages in the right proportions, the help shows the PSP's buttons, the game's Config page has volumes, Autosave, boosters and your own window colors
 - **Names** typed in the game's window or with the PSP's on-screen keyboard
-- **Launcher and in-game menu** with the same pages: GAME, GRAPHICS, SOUND, BOOST, CHEATS (in the game), DEBUG
+- **Menu in the game** in the look of the game's own Config page, with your window colors; its pictures and letters come from your disc
+- **Brightness, contrast and gamma** with a preview of the game's picture
+- **Launcher** with the pages GAME, GRAPHICS, SOUND, BOOST, TOOLS and DEBUG
 
 ## Screenshots
 
@@ -64,13 +67,17 @@
 |---|---|
 | <img src="docs/screenshots/launcher-game.png" alt="Page GAME" width="400"> | <img src="docs/screenshots/launcher-graphics.png" alt="Page GRAPHICS" width="400"> |
 
-**Menu in the game**
+**Menu in the game** (*Advanced Port Settings*)
 
 | Page GAME | Page CHEATS |
 |---|---|
 | <img src="docs/screenshots/ingame-game.png" alt="Page GAME" width="400"> | <img src="docs/screenshots/ingame-cheats.png" alt="Page CHEATS" width="400"> |
 
-All pictures were taken with this version in the emulator PPSSPP, at the PSP's own resolution.
+| Page GRAPHICS | Brightness, with the game's picture |
+|---|---|
+| <img src="docs/screenshots/ingame-graphics.png" alt="Page GRAPHICS" width="400"> | <img src="docs/screenshots/ingame-brightness.png" alt="Brightness" width="400"> |
+
+The pictures were taken in the emulator PPSSPP, at the PSP's own resolution.
 
 ## System requirements
 
@@ -78,7 +85,7 @@ All pictures were taken with this version in the emulator PPSSPP, at the PSP's o
 |---|---|
 | PSP | **PSP-2000 or PSP-3000**, firmware 6.61 with the custom firmware ARK-5 |
 | Memory stick | 5 GB of free space, or 2.5 GB without the original movies |
-| Game | an ISO made from your own disc: Final Fantasy X (Europe, Australia) `SCES-50490` or (Germany) `SCES-50492` |
+| Game | an ISO made from your own disc: Final Fantasy X (Europe, Australia) `SCES-50490`, (Germany) `SCES-50492`, (USA, Canada) `SLUS-20312` or International (Japan) `SLPS-25088` |
 | PC, for the installation | Windows 10 or 11, 64 bits |
 
 ## Installation
@@ -88,7 +95,11 @@ All pictures were taken with this version in the emulator PPSSPP, at the PSP's o
 3. Choose your ISO and the memory stick, then press **Start**. The tool installs OpenSpira, copies the game's files, converts the movies and checks everything. The ISO is only read.
 4. On the PSP: **Game > Memory Stick > OpenSpira**. The first start asks for the basic settings.
 
-**Launcher:** hold **L** while OpenSpira starts. **Menu in the game:** hold **L**, then press **Start**.
+**Launcher:** hold **L** while OpenSpira starts, or press **Select** at the end of the first setup. **Triangle**, pressed twice, sets back all settings.
+
+**Menu in the game:** hold **L**, then press **Start**, or choose *Advanced Port Settings*, the last row of the game's Config page. *Advanced Settings Style* in the launcher brings back the simple menu.
+
+**Final Fantasy X International:** the launcher sets the language, Japanese or English (page GAME).
 
 **Update:** unpack the new version, start its `ffxprep.exe` and press **Install latest OpenSpira only**. Saves, settings and game data stay.
 
@@ -133,12 +144,14 @@ Hold the first button, then press the others.
 
 - **Speed:** on a real PSP-3000 at 333 MHz most of the measured places run at 27 to 30 pictures a second, the opening at the camp fire at 25. Some summons and heavy battles drop to about 20 for a moment, a few places stay below 25.
 - **Tested on a real PSP so far:** about 35 rooms, three battles and six summons, with an earlier version. Everything else was tried only in an emulator.
-- **Not yet tried on a real PSP:** saving and Autosave, standby, clocks above 333 MHz, converted movies, the free camera. Keep copies of your saves, and leave "Include the original PS2 movies" switched on.
+- **Not yet tried on a real PSP:** saving and Autosave, clocks above 333 MHz, converted movies, the free camera, the brightness settings. Keep copies of your saves, and leave "Include the original PS2 movies" switched on.
+- **Standby:** the game sometimes stopped with a fault after it. 0.1.4 removes the likely cause, but this is not confirmed on a real PSP yet. Save before you use it.
+- **USA and International** ran only in an emulator so far.
 - Some battle effects and summons still have graphics faults.
 
 ## Source code
 
-This repository holds the source code of the port, the same files as in `OpenSpira-PSP-0.1.3-source.zip`:
+This repository holds the source code of the port, the same files as in `OpenSpira-PSP-0.1.4-source.zip`:
 
 | Folder | Contents |
 |---|---|

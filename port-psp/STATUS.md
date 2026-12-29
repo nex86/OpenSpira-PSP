@@ -1,4 +1,4 @@
-# OpenSpira für die PSP – Stand 27.12.2026
+# OpenSpira für die PSP – Stand 29.12.2026
 
 Kleinster nativer Port: Der Spielcode des Decomps (Revision in `decomp.rev`) wird direkt für die PSP übersetzt, `tools/prepare_decomp.py`
 und `game/` passen ihn an, `src/` ersetzt PS2-Hardware und Systembibliotheken. Kein Emulator, die Spieldaten bleiben unverändert.
@@ -73,13 +73,13 @@ solange die CPU so viel aus dem Speicher holt (60 % ihrer Zeit; je Bild 50.000 B
 
 | Teil | Stand |
 |---|---|
-| Launcher | Erster Start: Einrichtung in 5 Schritten, danach direkt ins Spiel (L gedrückt halten: Launcher); dieselben Seiten im Spiel mit L + Start |
+| Launcher | Erster Start: Einrichtung in 5 Schritten, danach direkt ins Spiel (START) oder in den Launcher (SELECT); später L beim Start halten: Launcher; dieselben Seiten im Spiel mit L + Start |
 | Räume | 16–401 besucht, 307 gemessen: 260 unter 33 ms, 285 unter 40 ms Arbeit je Bild |
 | Kämpfe | alle Kampfszenen 0–449, Gegner- und Party-Befehle, 8 Aeons, Overdrives aller 7 Figuren laufen (nur Emulator). Zeit je Bild zuletzt: 239 42,5 ms, 416 34,7 (vorher 65,7), 409 30,3 (63–72), 415 27,7 (62,9), 379 24,6 (55,5), 343 19,0 (55,4), 4 7,0 (57). Offen: Niederlage der übrigen Aeons, Yojimbo/Zanmato, Lulus Fury mit Nub, deutsche Disc. Szenen 684, 686–689 (Gegner 201, 203–206) halten mit der Meldung „CH Data Read Sync“ des Spiels an: Die Disc hat für diese Gegner nur leere Modelldateien, und kein Raum nennt die Szenen |
 | Filme | Original (IPU) mit Ton, Zeit und Untertiteln; Film 0 ganz: 3950 Bilder, 8 zu spät. `make test-movies ISO=…`: alle 52 Filme der Disc, 68.354 Bilder, kein falscher Code |
 | Ton | iopsound.prx: Musik, Effekte, Stimmen; Rechenteil auf der Media Engine, Rückfall Haupt-CPU |
 | Spielstände | Speicherkarte (99 Plätze), Raw (500), PSP-Savedata (999); Debug-Option für Saves aller Regionen |
-| Auto Frameskip (experimental) | Standard aus; 60-s-Test bestanden, nach dem letzten Umbau der Taktung noch nicht wiederholt |
+| Auto Frameskip | Standard an (Nutzer, 29.12.): greift erst unter 25 Bildern/s bei 30, unter 20 bei 25 (PAL); 60-s-Test bestanden, nach dem letzten Umbau der Taktung noch nicht wiederholt |
 | Debugging (Memory Stick, WLAN, USB) | eingebaut, standardmäßig aus; schneidet alles mit, auch Absturz und Hänger. USB auf einer PSP bestätigt |
 
 ## Spieldaten: OpenSpira PSP Gamedata Prepare Tool (`ffxprep.exe`)
@@ -193,7 +193,7 @@ Frage: Muss `ffxprep.exe` große 3D-Texturen verkleinern (`PSPTEXTURES.BIN`)? Ne
 ## Einstellungen, Tasten, Booster
 
 `src/options.c` ist die gemeinsame Liste aller Einstellungen (Name, Zeile in `config/settings.ini`, Wirkung), `src/launcher.c` ordnet sie in Seiten:
-GAME, GRAPHICS, SOUND, BOOST, DEBUG, umgeschaltet mit L und R, im Launcher und im Spiel gleich; nur im Spiel dazu CHEATS. Die Einrichtung beim ersten Start nutzt dieselben Zeilen.
+GAME, GRAPHICS, SOUND, BOOST, DEBUG, umgeschaltet mit L und R, im Launcher und im Spiel gleich; nur im Launcher dazu TOOLS, nur im Spiel CHEATS. Die Einrichtung beim ersten Start nutzt dieselben Zeilen.
 
 | Hotkeys (nur wenn eingeschaltet) | |
 |---|---|
@@ -207,6 +207,15 @@ GAME, GRAPHICS, SOUND, BOOST, DEBUG, umgeschaltet mit L und R, im Launcher und i
 Screenshots gehen im Feld, im Kampf, in Menüs und Filmen, nicht in den Systemfenstern der PSP und im Menü des Ports. Der Port kopiert das Bild und schreibt es nebenher; dafür braucht er kurz
 383 KB freien Speicher. L + Select und R + Select warten deshalb eine Zehntelsekunde auf die dritte Taste. L allein öffnet im Kampf den Wechsel: Dort Select zuerst halten.
 Geprüft im Emulator (28.12.2026): alle drei Reihenfolgen, Datei und Name, Laden mit R + Select. Auf der PSP noch nicht.
+
+**GE-Framedump** (DEBUG > „Save GE framedump L1+R1+START“, Standard Off, unabhängig von „Hotkeys“; `src/ge_dump.c`): L + R + Start in beliebiger Reihenfolge schreibt ein
+ganzes Bild nach `logs/frame_TT-MM-HH-MM-SS.dump`, 24 bis 29 MB. Darin: alle Befehlslisten des GE mit ihren Vertices, Texturen, Paletten und den PS2-Registern dahinter, Grafikspeicher
+und Tiefe vor, zwischen und nach den Listen, Register und Matrizen des GE, Speicher des Spiels, GS-Speicher, Texturtabellen, VU1, Einstellungen, Ort, Threads und Log. Das Spiel steht solange; Ton und Film
+auch. Er meldet selbst, wo der Cache der CPU und der Speicher auseinandergehen, wo eine Liste an unerlaubte Adressen zeigt und wo der GE andere Register hat, als der Port glaubt.
+Braucht kurz 165 KB freien Speicher. Nicht im Menü des Ports und in den Systemfenstern der PSP. Bei „On“ wartet Start nach L oder R eine Zehntelsekunde auf die dritte Taste.
+Am PC: `py -3 tools/ge_dump.py <Datei>` macht daraus Bilder, Texturen, eine Liste aller Zeichnungen und `frame.ppdmp` für den GE-Debugger von PPSSPP. **Enthält Spieldaten: nicht weitergeben.**
+Geprüft im Emulator (29.12.2026): Feld, Kampfbeginn, Kampf, Film, Lademenü; die Wiedergabe von `frame.ppdmp` ist mit dem Bildschirm pixelgleich; L + Start öffnet weiter das Menü.
+Nicht geprüft: auf der PSP (Dauer, Cache-Meldungen).
 
 Select zuerst gehalten bleibt L2/R2. Soft Reset (Menü, GAME) führt zum Squaresoft-Bild: das Zurücksetzen des Originals mit geleerten Skriptvariablen;
 geht es zehn Sekunden lang nicht (Blitzball), startet das Programm neu. Booster nach dem HD Remaster: Tempo 2x/4x (der Zeitraffer der Entwickler,
@@ -226,9 +235,9 @@ HP/MP, höchste Werte, 99 Sphäroid-Level, alle Fähigkeiten, alle Ekstase-Arten
 Ausrüstung. Nicht geprüft: Stehlen, Fang, Umbau für ein Viertel, Items unbegrenzt beim Sphärobrett.
 
 **Hauptmenü, Seite Config** (`game/src/game/port_config.c`): „Vibration“ ist weg, die PSP hat keine. Dazu Lautstärke von Musik, Effekten, Stimmen und Filmen, Autospeichern, Tastenkürzel,
-Spieltempo, Volle Kraft, Zufallskämpfe, Auto-Kampf, englisch und deutsch, mit Bildlauf. Es sind dieselben Einstellungen wie im Menü des Ports; beim Verlassen werden sie gespeichert.
+Spieltempo, Volle Kraft, Zufallskämpfe, Auto-Kampf, englisch und deutsch, mit Bildlauf. Ganz unten „Erweiterte Einstellungen“: öffnet das Menü des Ports. Es sind dieselben Einstellungen wie im Menü des Ports; beim Verlassen werden sie gespeichert.
 Erste Zeile „Fensterfarbe“, siehe unten.
-Letzte Zeile „Standardwerte“ (zweimal X): setzt nur die Einstellungen dieser Seite zurück. Eine eigene Zeile „Default settings“ im Menü beim Spielen (GAME) setzt alles auf den Seiten dieses
+Davor „Standardwerte“ (zweimal X): setzt nur die Einstellungen dieser Seite zurück. Eine eigene Zeile „Default settings“ im Menü beim Spielen (GAME) setzt alles auf den Seiten dieses
 Menüs zurück, also auch Grafik, Cheats und Debugging; Speicherart und Spielstände bleiben. Tastenkürzel sind danach aus, L + Start geht immer. Geprüft: UK und DE.
 
 **Fensterfarbe** (`game/src/game/port_colors.c`), nachgebaut nach der Windows-Fassung (dort `docs/WINDOW_COLOR.md`): vier Farben, eine je Ecke, für den Hintergrund der Menüs, die Meldungs-
@@ -239,7 +248,21 @@ das Spiel ohnehin zeichnet. Eine Abweichung: Auch die Bestätigungsfenster der L
 Im Emulator gesehen: Config und Editor (UK und DE), alle drei Vorgaben, Neustart mit gespeicherten Farben, Hauptmenü, Items, Status, Speichern, Namenseingabe, Auswahlfenster im
 Gespräch (auch ausgeschaltet), Befehlslisten im Kampf. Nicht gesehen: Läden, Waffenumbau, Gil-Eingabe im Kampf.
 
-Das Menü beim Spielen (L + Start) füllt immer den ganzen Bildschirm.
+**Menü beim Spielen** („Advanced Port Settings“, L + Start oder letzte Zeile der Seite Config, `src/launcher_ffx.h`, `src/look.c`, `game/src/game/port_menu.c`): sieht aus wie die Seite Config
+des Spiels und verhält sich wie sie; die Zeilen und Seiten sind die des Ports. Hintergrund, Platten, Fenster, Hand, Pinselstrich, Schrift, Maße und Farben kommen zur Laufzeit aus den Daten der Disc
+(das Blatt des Menüs liegt schon im Speicher des Spiels), im Port steckt keine Grafik. Eingestellte Fensterfarben gelten auch hier: Hintergrund und Fragefenster. Die Musik läuft weiter, Cursor und
+Zurück klicken mit den Tönen des Spiels. Lange Hilfetexte laufen in Teilen durch, alle drei Sekunden der nächste. Launcher > GAME > „Advanced Settings Style“: FFX (Standard) oder SIMPLE, das
+bisherige Menü; ist das Blatt der Disc nicht brauchbar, kommt von selbst das einfache. Beide füllen immer den ganzen Bildschirm.
+
+**Helligkeit, Kontrast, Gamma** (nur im Menü beim Spielen, GRAPHICS, 0–200 %, 100 % = wie das Spiel, dann ohne Kosten): Beim Verstellen verschwindet das Menü; zu sehen ist das Spielbild vom
+Öffnen des Menüs, eingefroren, mit dem Regler. Zwei Sekunden nach dem letzten Schritt oder mit jeder anderen Taste kommt das Menü wieder. Gerechnet wird vom GE am fertigen Bild (`tune()` in `src/gfx_ge.c`).
+
+**Launcher:** Dreieck, zweimal, setzt alle Einstellungen zurück, auch Cheats und Speicherart; Spielstände und Karten bleiben. Steht in einer älteren `settings.ini` „Auto Frameskip“ auf aus, bleibt es
+aus, bis man es einschaltet oder zurücksetzt.
+
+Geprüft im Emulator (29.12.2026): FFX- und SIMPLE-Menü mit L + Start und aus der Seite Config, alle Seiten, Bildlauf, Fragefenster, Fensterfarben (FF7), Regler mit Vorschau in beiden Menüs, Feld und
+Kampf mit veränderter Helligkeit (kein Aufschaukeln), Assistent mit SELECT, Launcher mit Dreieck; UK, dazu das Menü auf DE und International. Nicht geprüft: USA, Töne und Musik im Menü (der
+Emulator läuft stumm), Kosten der Regler und alles davon auf der PSP.
 
 **Freie Kamera** (`src/freecam.c`, `freecam/`), wie in der Windows-Fassung: Sie beginnt an der gezeigten Kamera, das Spiel läuft weiter, bekommt aber keine Tasten; danach ist seine eigene Kamera
 wieder da. Nub = fliegen, Dreieck/X = hoch/runter schauen, Viereck/O = links/rechts schauen, R/L = steigen/sinken, Steuerkreuz hoch/runter = Tempo in Stufen von 1,5. Im Feld, in Szenen und
@@ -282,6 +305,21 @@ Nur im Modus „Memory card“ zeigt der Launcher (Seite GAME, auch in der Einri
 - Links/Rechts wechselt unter den Karten in `memorycards/`; Slot 2 kann leer sein (`card2=none`). Dieselbe Karte in beiden Slots gibt es nicht.
 - Geprüft (`tests/test_mc.py --part new`): Abbruch an jeder Schreibstelle, die andere Karte bleibt Byte für Byte gleich; gleicher Inhalt wie eine vom Spiel formatierte.
 
+## Seite TOOLS: Saves umwandeln und verwalten (29.12.2026)
+
+Nur im Launcher (`src/tools.h`, Kartenseite `src/mc_tools.h`), unabhängig vom eingestellten Speichermodus und von den Karten in den Slots:
+- **Memory card**: die Karte aus `memorycards/`, mit der die Zeilen darunter arbeiten. **New memory card** legt eine an, ohne die Slots zu ändern.
+- **Import PSP save**: Die Liste der PSP öffnet sich, der gewählte Save (auch der Autosave) wird auf die Karte kopiert. Er behält seine Nummer, wenn sie dort frei ist, sonst
+  bekommt er die niedrigste freie. Ordner, `icon.sys` und Symbol entstehen wie vom Spiel geschrieben; Symbol und Farben kommen beim Import von der Disc des Nutzers.
+- **Manage saves**: alle Saves der Karte, auch die anderer Spiele. X öffnet: **Copy to another card** (überschreibt nie; ein FFX-Save bekommt bei belegter Nummer die nächste
+  freie), **Delete** (mit Rückfrage), **Export as PSP save** (nur FFX; die Speicherliste der PSP öffnet sich mit „New save“ unter dem Cursor).
+- Jede Änderung einer Karte ist ein Commit des Journals: Sie gilt ganz oder gar nicht. Deshalb sind Saves über etwa 240 KB vom Kopieren ausgenommen (auf der Testkarte Jak and Daxter und Gran Turismo 4).
+- Export von Saves anderer Regionen als PAL nur mit „Saves of all regions“ (DEBUG); sie werden dann Saves der eingelegten Disc.
+
+Geprüft: `tests/test_mc.py --part tools` (Import, Export, Kopieren, Löschen, volle Karte, versteckte Dateien; Stromausfall an 2870 Stellen, die Karte ist danach die alte oder die neue) und
+`--part real --card <Kopie einer Karte>` (28 von 30 Ordnern mehrerer Spiele kopiert, bytegleich mit Zeiten und Attributen, und gelöscht; zwei sind zu groß). In PPSSPP mit beiden Discs: Export, Import, Kopieren, Löschen;
+Symbol bytegleich mit einer echten Karte, das Spiel zeigt importierte Saves in seiner Ladeliste. **Offen:** auf der echten PSP, der Browser einer PS2.
+
 ## Spielstände aller Regionen
 
 Alle Ausgaben des Spiels schreiben denselben Aufbau (25.848 Byte, gleiche Prüfsummen); verglichen an 108 International-Saves und je einem aus USA,
@@ -291,7 +329,8 @@ Asien, Korea und den PAL-Ländern. Mit „Saves of all regions“ (Seite DEBUG, 
   Struktur ist die der C#-Version. Für die eigene Disc gelten beide Namen auch ohne die Option.
 - **Memory Card:** Saves der anderen Kennungen auf der Karte bekommen die Zeilen, die die eigenen frei lassen. **PSP:** die der anderen PAL-Disc.
 - Eigene Saves behalten ihren Platz. Die Listen zum Speichern zeigen nur sie, die Spieldatei einer anderen Region wird nie geändert oder gelöscht.
-- `port_save_adapt` löscht beim Laden die Bits für das Englisch der International-Version und für Hiragana (die PAL-Discs haben dafür keine Texte)
+- `port_save_adapt` löscht beim Laden die Bits für das Englisch der International-Version und für Hiragana (die PAL-Discs haben dafür keine Texte; auf der
+  International-Disc bekommt das Save die Sprache des Launchers)
   und ersetzt japanische und koreanische Namen durch die der Disc. FFX-2-Saves werden ausgelassen.
 - Eine Liste liest je Save nur die ersten 64 Byte. Etwa 100 Byte je Zeile sind belegt, solange sie offen ist, danach nichts.
 
@@ -322,7 +361,7 @@ Werte ohne Formel liegt noch im Quellcode oder in `iopsound.prx`:
 
 Wie ein Paket geprüft wird: `HARDWARE_TEST.md` und die Prüfungen in `DOKUMENTATION.md`. Bisher ist kein Paket vom 27.12.2026 auf einer echten PSP gelaufen.
 
-## Vollständigkeit gegen den Decomp (Stand `decomp.rev` 5a762c0d, 26.12.2026)
+## Vollständigkeit gegen den Decomp (Stand 5a762c0d, 26.12.2026; seit 29.12.2026 gilt f9ac12d1, siehe unten)
 
 Abgleich vom 27.12.2026 mit `origin/main`: Gegenüber 077cede1 haben sich nur README, Code-Tour und Codemap geändert; die 4702 vorbereiteten Quelldateien
 sind Byte für Byte gleich. Zwischen der ersten Revision des Ports (64e72ee5) und 077cede1 änderten sich im Spielcode (`src/game`) nur Namen, Typen und Kommentare.
@@ -333,6 +372,26 @@ als fehlend, weil `game/src/game/chr/port_motion.c` sie in einem Durchgang zusam
   Eine Funktion hat der Decomp selbst nicht als C: der erste Schritt des Flammenwerfers (Datei 9357, 0x01B00558); sie steht in `game/patches.py`.
 - Blitzball, Minispiele, Prüfungen und Luftschiff sind Raumskripte von der Disc; dafür gibt es im Decomp keinen eigenen C-Code.
 - Nur teilweise: im Klangmodul die Hallarten 7/8 (Delay) und AC-3; die Entwicklerfunktionen 2, 3, 6, 7 und 11 des Klangtreibers sind leer.
+
+## Fassungen USA und International (29.12.2026)
+
+- Decomp f9ac12d1: UK, USA, International und weitere Discs stimmen dort Byte für Byte mit dem Original überein. Der Port nutzt davon USA (SLUS-20312) und International
+  (SLPS-25088); die deutsche Disc ist im Decomp keine eigene Fassung und läuft weiter mit dem PAL-Programm und eigenen Adressen.
+- Je Fassung ein Bau: `TARGET=usa` und `TARGET=jp-intl` im Makefile, `make all` baut alle drei. Adressen stehen in `gen/usa/` und `gen/jp-intl/` (`tools/release.py` liest
+  die Tabellen des Decomps). Gemeinsam sind EBOOT, Module, Launcher und der Quellcode.
+- NTSC: feste 30 Bilder je Sekunde, die Zeile „Frame rate“ gibt es nur bei PAL.
+- International: Kreis bestätigt, Kreuz bricht ab, wie auf der Disc. **Sprache:** GAME > „Language“ im Launcher (`international_language=japanese|english`, Standard Japanisch wie
+  in der C#-Version). Gilt für Texte, Menüs, Kampfdaten, Hilfe und geladene Saves; Titel und Frage der Sprachwahl beim neuen Spiel (Meldungen 8 und 9 des Startskripts)
+  öffnet `port_language.c` nicht.
+- Eigene Texte des Ports (Config, Farben, Memory Stick statt Memory Card) gibt es auch auf Japanisch. Sie stehen als Shift-JIS im Programm und werden mit der Zeichentabelle
+  der Disc umgerechnet; nur Zeichen, die dort vorkommen, sind erlaubt (`tests/words_test.py <ISO> [--japanese]`).
+- `PSP.BIN` hat für International die Tasten- und Hilfeseiten in beiden Sprachen (Gruppen 0x30 und 3).
+- **Behoben:** Spielzeit im Hauptmenü zeigte bei USA nur das erste Zeichen. Der Spielcode beschreibt von mehreren Positionen nur die untere Hälfte.
+- Geprüft in PPSSPP (29.12.2026): neues Spiel International auf Englisch und Japanisch ohne Sprachfrage, Haupt- und Config-Menü, Farbeditor, Hilfe, ein Kampf je Fassung, zwei
+  Effektprogramme, Speichern und Laden (auch ein japanisch angelegtes Save auf Englisch), ein Film (USA), Wechsel der Disc im Launcher von International und USA nach UK;
+  UK-Kampf und das deutsche Menü nach der Umstellung.
+- **Offen:** nichts davon lief auf einer echten PSP. Nicht geprüft: Weltkarte, Sphärobrett, Memory Card und Raw-Saves dieser Fassungen, Blitzball, Filme von International, und
+  die Dark Aeons und Penance der International-Disc.
 
 ## Abstürze auf der PSP
 
@@ -363,6 +422,11 @@ Jetzt nimmt `mefirm.prx` der Firmware die Media Engine ordentlich weg (ihre Merk
 und Taktwechsel selbst an und startet für Filme und Systemdialoge das Programm der Firmware wieder. Sieht deren Treiber anders aus als erwartet, bleibt der Ton
 auf der Haupt-CPU, und der Mitschnitt nennt die ersten Befehle des Treibers. **Auf keiner PSP ausprobiert; ein Emulator hat keine Media Engine.**
 Kommt nach dem Druck auf den Schalter kein Standby, geht das Spiel nach sechs Sekunden weiter.
+
+**Absturz nach dem Standby** (Bericht des Nutzers, 29.12.2026): Nach dem Einschlafen stehen im Cache der Media Engine zufällige Einträge. Das Klangmodul begann mit einer Anlaufart, die den
+Cache zurückschreibt; damit konnten zufällige Zeilen über den Speicher des Spiels kommen, und das Spiel stürzte irgendwo ab, nicht jedes Mal. Jetzt werden die Einträge verworfen, wie es das Programm
+der Firmware tut, nie zurückgeschrieben (`iopsound/player/kernel/stub.S`, `me_take()` in `iopsound/module.c`). Die Ursache ist aus dem Code und dem Bericht geschlossen;
+**auf der PSP noch nicht bestätigt**, der Emulator hat keine Media Engine.
 
 Zweite Prüfung (nur gelesen, 25.12. abends), behoben: Der Druck auf den Schalter in dem Moment, in dem ein umgewandelter Film geöffnet wird, ließ die 4 MB des
 Systems gesperrt; die PSP wäre weder eingeschlafen noch weitergelaufen. Jetzt wartet der Rückruf, bis der Film offen ist (`s_own` in `src/movie_file.c`).
@@ -402,6 +466,10 @@ Prüfungen vom 27.12.2026 (Emulator, 333 MHz, Software-Renderer):
 - Titel mit und ohne `PSP.BIN`: gleicher Speicher (2829 KB frei), gleiche Arbeit je Bild (3,7 ms).
 - Nicht im Bild gesehen: Game over, Yojimbos Bezahlfenster, Sensor/Scan, Chocobo-Uhr, Blitzzähler, Al-Bhed-Seite.
 
+- **Behoben (29.12.):** Wasserspritzer und Nebel in Raum 63 waren nach mehreren Raumwechseln manchmal türkis, pink oder violett. Das Spiel schickt die Paletten der Raumeffekte nur einmal
+  je Raum (`op_clut_dma_upload`) und benutzt den Speicher gleich wieder; ab dem vierten Mal ließ der Port sie warten und verlor sie („texture data for block 33f0 changed before it was read“).
+  Jetzt kopiert er sofort, was über `eeGifKick`/`eeGifChain` kommt (`src/ee_sdk.c`), und nur was in jedem Bild wiederkommt, wartet über das Bildende hinaus (`goes_on()` in `src/gfx_mem.c`).
+  Gefunden mit einem Framedump der PSP-3000, im Emulator nachgestellt (Räume 63 und 52 im Wechsel). Auf der PSP noch nicht geprüft.
 - **Behoben (28.12.):** In der Auswahl des Sphärobretts lag der Zeiger auf dem ersten Buchstaben. Die Korrektur für den Titel aus `PSP.BIN` galt auch in den Fenstern danach (`port_picture_x()`).
 - **Behoben (28.12.):** Nach einem Kamerawechsel flackerte die Geometrie kurz. Die Tiefenstreckung fiel dabei auf den gröbsten Stand zurück und sprang einige Bilder lang. Jetzt gilt eine
   feste Nahgrenze (`DEPTH_SCALE` 8 in `src/gfx_ge.c`), die ein Kamerawechsel nicht ändert. Nur wenn etwas näher kommt, geht der Port für mindestens eine Sekunde auf eine gröbere Stufe.

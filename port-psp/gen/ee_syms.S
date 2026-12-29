@@ -4,6 +4,10 @@
 	.globl ee_mem
 ee_mem:
 	.space 0x1d00000
+	.globl Ch_EffectPrevTexAttr
+	.set Ch_EffectPrevTexAttr, ee_mem + 0x27f62e
+	.globl Ch_EffectTexAttr
+	.set Ch_EffectTexAttr, ee_mem + 0x27f62c
 	.globl D_00303690
 	.set D_00303690, ee_mem + 0x3690
 	.globl D_003036A0
@@ -32,8 +36,6 @@ ee_mem:
 	.set D_0032498C, ee_mem + 0x2498c
 	.globl D_003249A8
 	.set D_003249A8, ee_mem + 0x249a8
-	.globl D_003249B4
-	.set D_003249B4, ee_mem + 0x249b4
 	.globl D_00326494
 	.set D_00326494, ee_mem + 0x26494
 	.globl D_00326498
@@ -48,6 +50,12 @@ ee_mem:
 	.set D_003F3824, ee_mem + 0xf3824
 	.globl D_003F3828
 	.set D_003F3828, ee_mem + 0xf3828
+	.globl D_00568F08
+	.set D_00568F08, ee_mem + 0x268f08
+	.globl D_00568F10
+	.set D_00568F10, ee_mem + 0x268f10
+	.globl D_00568F18
+	.set D_00568F18, ee_mem + 0x268f18
 	.globl D_0057EB58
 	.set D_0057EB58, ee_mem + 0x27eb58
 	.globl D_0057EB74
@@ -76,10 +84,6 @@ ee_mem:
 	.set D_00690678, ee_mem + 0x390678
 	.globl D_00690698
 	.set D_00690698, ee_mem + 0x390698
-	.globl D_00692040
-	.set D_00692040, ee_mem + 0x392040
-	.globl D_00692C3C
-	.set D_00692C3C, ee_mem + 0x392c3c
 	.globl D_00693318
 	.set D_00693318, ee_mem + 0x393318
 	.globl D_00693344
@@ -1168,8 +1172,6 @@ ee_mem:
 	.set g_CdAssertSaFileReadInitClear, ee_mem + 0x26bc20
 	.globl g_CdAssertSaFileReadInitSet
 	.set g_CdAssertSaFileReadInitSet, ee_mem + 0x26bb78
-	.globl g_CdAssertZeroStr
-	.set g_CdAssertZeroStr, ee_mem + 0x26bc18
 	.globl g_CdBGRequest
 	.set g_CdBGRequest, ee_mem + 0xde34
 	.globl g_CdCallbackBuf
@@ -4538,6 +4540,8 @@ ee_mem:
 	.set g_TOBtlBarPal, ee_mem + 0x270dd8
 	.globl g_TOBtlCameraMtx
 	.set g_TOBtlCameraMtx, ee_mem + 0x392b50
+	.globl g_TOBtlCastCostWork
+	.set g_TOBtlCastCostWork, ee_mem + 0x392040
 	.globl g_TOBtlChangeListY
 	.set g_TOBtlChangeListY, ee_mem + 0x2435a
 	.globl g_TOBtlChangePrimNameOfsX
@@ -4790,6 +4794,8 @@ ee_mem:
 	.set g_TOBtlMenuTexAdrs, ee_mem + 0x36b594
 	.globl g_TOBtlMenuWindowStack
 	.set g_TOBtlMenuWindowStack, ee_mem + 0x249c0
+	.globl g_TOBtlPadScrollKeepStart
+	.set g_TOBtlPadScrollKeepStart, ee_mem + 0x249b4
 	.globl g_TOBtlPadScrollStart
 	.set g_TOBtlPadScrollStart, ee_mem + 0x390674
 	.globl g_TOBtlParamPlateColorA
@@ -5016,6 +5022,8 @@ ee_mem:
 	.set g_TODrawMenuFuncTable, ee_mem + 0x25678
 	.globl g_TODrawMenuMode
 	.set g_TODrawMenuMode, ee_mem + 0x25694
+	.globl g_TODrawMenuMode2Flag
+	.set g_TODrawMenuMode2Flag, ee_mem + 0x392c3c
 	.globl g_TOExeMessageWindowArea
 	.set g_TOExeMessageWindowArea, ee_mem + 0x38eedc
 	.globl g_TOFFXToAlbhedTable
@@ -6084,10 +6092,10 @@ ee_mem:
 	.set g_TkMenuIShopGilWindow, ee_mem + 0x394120
 	.globl g_TkMenuIShopLinkDummy
 	.set g_TkMenuIShopLinkDummy, ee_mem + 0x26164
-	.globl g_TkMenuIShopPart3Size
-	.set g_TkMenuIShopPart3Size, ee_mem + 0x39410c
 	.globl g_TkMenuIShopPriceTable
 	.set g_TkMenuIShopPriceTable, ee_mem + 0x394118
+	.globl g_TkMenuIShopPriceTableSize
+	.set g_TkMenuIShopPriceTableSize, ee_mem + 0x394108
 	.globl g_TkMenuIShopProcs
 	.set g_TkMenuIShopProcs, ee_mem + 0x26148
 	.globl g_TkMenuIShopRowPairPos
@@ -6104,10 +6112,10 @@ ee_mem:
 	.set g_TkMenuIShopSellWindow, ee_mem + 0x394130
 	.globl g_TkMenuIShopShopId
 	.set g_TkMenuIShopShopId, ee_mem + 0x394110
-	.globl g_TkMenuIShopStockSize
-	.set g_TkMenuIShopStockSize, ee_mem + 0x394108
 	.globl g_TkMenuIShopStockTable
 	.set g_TkMenuIShopStockTable, ee_mem + 0x39411c
+	.globl g_TkMenuIShopStockTableSize
+	.set g_TkMenuIShopStockTableSize, ee_mem + 0x39410c
 	.globl g_TkMenuImportantCounter
 	.set g_TkMenuImportantCounter, ee_mem + 0x39be44
 	.globl g_TkMenuImportantListMax
@@ -6274,10 +6282,8 @@ ee_mem:
 	.set g_TkMenuLoadImage, ee_mem + 0x39bc70
 	.globl g_TkMenuLoadLinkDummy
 	.set g_TkMenuLoadLinkDummy, ee_mem + 0x26404
-	.globl g_TkMenuLoadMode
-	.set g_TkMenuLoadMode, ee_mem + 0x39a688
 	.globl g_TkMenuLoadProcs
-	.set g_TkMenuLoadProcs, ee_mem + 0x263e8
+	.set g_TkMenuLoadProcs, ee_mem + 0x26410
 	.globl g_TkMenuMainActiveMask
 	.set g_TkMenuMainActiveMask, ee_mem + 0x39a86c
 	.globl g_TkMenuMainBaseX
@@ -6565,7 +6571,7 @@ ee_mem:
 	.globl g_TkMenuSaveMesWindow
 	.set g_TkMenuSaveMesWindow, ee_mem + 0x39a648
 	.globl g_TkMenuSaveProcs
-	.set g_TkMenuSaveProcs, ee_mem + 0x26410
+	.set g_TkMenuSaveProcs, ee_mem + 0x263e8
 	.globl g_TkMenuSaveRequiredKB
 	.set g_TkMenuSaveRequiredKB, ee_mem + 0x39a7c8
 	.globl g_TkMenuSaveScanResult
@@ -6718,6 +6724,8 @@ ee_mem:
 	.set g_TkMenuSummonSnd102Msg, ee_mem + 0x271bf8
 	.globl g_TkMenuSummonSnd103Msg
 	.set g_TkMenuSummonSnd103Msg, ee_mem + 0x271c08
+	.globl g_TkMenuSummonStatWindow
+	.set g_TkMenuSummonStatWindow, ee_mem + 0x393b84
 	.globl g_TkMenuSummonStatusWindow
 	.set g_TkMenuSummonStatusWindow, ee_mem + 0x393b7c
 	.globl g_TkMenuSummonStep
@@ -6726,8 +6734,6 @@ ee_mem:
 	.set g_TkMenuSummonTotalMax, ee_mem + 0x39bbec
 	.globl g_TkMenuSummonWindow
 	.set g_TkMenuSummonWindow, ee_mem + 0x393b78
-	.globl g_TkMenuSummonWindow2
-	.set g_TkMenuSummonWindow2, ee_mem + 0x393b84
 	.globl g_TkMenuSummonWindowFrameRectA
 	.set g_TkMenuSummonWindowFrameRectA, ee_mem + 0x393bd8
 	.globl g_TkMenuSummonWindowFrameRectB
@@ -6834,6 +6840,8 @@ ee_mem:
 	.set g_TkMenuWeaponKindCount, ee_mem + 0x393ab0
 	.globl g_TkMenuWorldMapProcs
 	.set g_TkMenuWorldMapProcs, ee_mem + 0x257b8
+	.globl g_TkMenuWritingSave
+	.set g_TkMenuWritingSave, ee_mem + 0x39a688
 	.globl g_TkMessageSpeed
 	.set g_TkMessageSpeed, ee_mem + 0x28d448
 	.globl g_TkMn2ArmsRefreshIndex

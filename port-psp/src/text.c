@@ -124,6 +124,10 @@ static const struct Lookup *lookup(uint64_t tex0)
 typedef struct { uint8_t high, wide, shadow, base, rows, baseTo; } Font; /* row base of the character comes to row baseTo of rows */
 static const Font s_fonts[] = { { 18, 14, 2, 15, 12, 10 }, { 12, 10, 1, 6, 8, 4 }, { 10, 8, 1, 5, 8, 4 } };
 
+static const uint8_t *s_own;     /* not 0: a font in main memory instead of tex0, 128 x 216 with 4 bits */
+
+static int level_at(uint64_t tex0, int x, int y) { return s_own ? s_own[y * 64 + x / 2] >> (x & 1) * 4 & 15 : mem_texel4(tex0, x, y); }
+
 static void make(int cell, uint64_t tex0, int u, int v, int w, const Font *f, int odd, int slot)
 {
     static const float cover[4] = { 0, 0.57f, 0.97f, 1.35f }; /* of the font's levels; a little more than all, or thin lines look grey */
@@ -134,13 +138,15 @@ static void make(int cell, uint64_t tex0, int u, int v, int w, const Font *f, in
 
     memset(to, 0, sizeof to);
     memset(row, 0, sizeof row);
-    mem_texels(tex0, u, v, w, f->high);
+    if (!s_own) {
+        mem_texels(tex0, u, v, w, f->high);
+    }
     for (y = 0; y < f->high; y++) { /* half rows: 3 of them are a pixel */
         int half = (y - f->base) * 2 + f->baseTo * 3;
 
         for (i = half; i < half + 2; i++) {
             for (x = 0; i >= 0 && i < f->rows * 3 && x < w; x++) {
-                row[i / 3][x + 1] += cover[mem_texel4(tex0, u + x, v + y) >> (odd ? 2 : 0) & 3] / 3;
+                row[i / 3][x + 1] += cover[level_at(tex0, u + x, v + y) >> (odd ? 2 : 0) & 3] / 3;
             }
         }
     }
@@ -219,6 +225,19 @@ static uint32_t page_changed(uint32_t page)
     return last[i].is;
 }
 
+static int new_cell(uint32_t key, uint32_t hash)
+{
+    const int i = s_cells++;
+
+    s_cell[i].key = key;
+    s_cell[i].checked = 0;
+    s_cell[i].used = 0;
+    s_cell[i].version = 0;
+    s_cell[i].next = s_first[hash];
+    s_first[hash] = i;
+    return i;
+}
+
 static int find_cell(uint64_t tex0, int u, int v, int w, int font, int odd, int slot)
 {
     const Font *f = &s_fonts[font];
@@ -229,13 +248,7 @@ static int find_cell(uint64_t tex0, int u, int v, int w, int font, int odd, int 
     for (i = s_first[hash]; i >= 0 && s_cell[i].key != key; i = s_cell[i].next) {
     }
     if (i < 0) {
-        i = s_cells++;
-        s_cell[i].key = key;
-        s_cell[i].checked = 0;
-        s_cell[i].used = 0;
-        s_cell[i].version = 0;
-        s_cell[i].next = s_first[hash];
-        s_first[hash] = i;
+        i = new_cell(key, hash);
     }
     if (s_cell[i].checked < page_changed(page) || (last != page && s_cell[i].checked < page_changed(last)) || !s_cell[i].checked) {
         uint32_t version = mem_version(tex0, u, v, w, f->high); /* often something else in the page changed, or the same font came again */
@@ -248,6 +261,36 @@ static int find_cell(uint64_t tex0, int u, int v, int w, int font, int odd, int 
     }
     s_cell[i].used = ge_frame;
     return i;
+}
+
+/* For the port's own pages (look.c): character n of the large font that the game keeps in main memory, whether it is in the GS's or not. Before the list that
+ * it is for begins, text_own_begin makes room: the letters of a page are at most 95. */
+void text_own_begin(void)
+{
+    if (s_cells < 0 || s_cells > CELLS - 96) {
+        clear();
+    }
+}
+
+int text_own(const uint8_t *font, int n, int w, int *u, int *v) /* 0 = nothing to draw */
+{
+    enum { OWN = 15, IN_A_ROW = 9 }; /* OWN: not a place of the GS's fonts */
+    const Font *f = &s_fonts[0];
+    const int x = n / 2 % IN_A_ROW * f->wide, y = n / 18 * f->high;
+    const uint32_t key = OWN | x << 4 | y << 11 | (w - 1) << 21 | (n & 1) << 27, hash = key * 0x9E3779B1u >> 24;
+    int i;
+
+    for (i = s_first[hash]; i >= 0 && s_cell[i].key != key; i = s_cell[i].next) {
+    }
+    if (i < 0) {
+        i = new_cell(key, hash);
+        s_own = font;
+        make(i, 0, x, y, w, f, n & 1, 0);
+        s_own = 0;
+    }
+    s_cell[i].used = ge_frame;
+    *u = i % COLUMNS * CELL, *v = i / COLUMNS * CELL;
+    return !s_cell[i].empty;
 }
 
 /* ---------------------------------------------------------------- places */

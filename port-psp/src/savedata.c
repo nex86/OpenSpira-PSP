@@ -19,6 +19,8 @@ static int64_t s_since; /* the time of mark(), < 0 = nothing was cut */
 static McFolder *s_folders;
 static uint8_t *s_data;
 static DialogSave s_dialog;
+const void *savedata_given;
+char savedata_folder[20], port_save_place[PLACE_SIZE];
 
 /* While this file exists, a list for saving is open or its save was not completed: then one of the two files may be damaged or old. */
 static const char *mark(void)
@@ -34,6 +36,25 @@ static int number_of(const McFolder *f) { return atoi(f->name + strlen("SCES5049
 static int slot_byte(const McFolder *f) { return number_of(f) < 0 ? 0 : number_of(f); } /* the autosave, see mc.c */
 
 static int cut(const McFolder *f, const char *file) { return host_changed(mc_folder_file(f, file)) >= s_since; }
+
+/* port_save_place = "Place: ..." of the PARAM.SFO, for a text that is made without the game's names */
+static void place_of(const McFolder *f)
+{
+    enum { MOST = 0x2000 };
+    int fd = host_open(mc_folder_file(f, "PARAM.SFO"), 0), size, i;
+    char *sfo = fd < 0 ? NULL : calloc(1, MOST + 1);
+
+    port_save_place[0] = 0;
+    size = sfo ? host_pread(fd, 0, sfo, MOST) : 0;
+    if (fd >= 0)
+        host_close(fd);
+    for (i = 0; size > 0x14 && i < size - 7; i++)
+        if (!memcmp(sfo + i, "Place: ", 7)) {
+            snprintf(port_save_place, sizeof port_save_place, "%.*s", (int)strcspn(sfo + i + 7, "\n"), sfo + i + 7);
+            break;
+        }
+    free(sfo);
+}
 
 /* The game's file is good: the system's are made again from it. */
 static void unseal(McFolder *f)
@@ -63,6 +84,7 @@ static int open_dialog(int kind, int number)
 {
     s_dialog.kind = kind;
     s_dialog.data = s_data;
+    s_dialog.fresh = savedata_given != NULL;
     s_dialog.size = SIZE;
     if (kind == DIALOG_SAVE || kind == DIALOG_MAKE)
         port_save_text(s_data, number, s_dialog.title, s_dialog.detail);
@@ -74,6 +96,7 @@ static int seal(const McFolder *f, int plain)
 {
     static char icon[320];
 
+    place_of(f);
     host_remove(mc_folder_file(f, "PARAM.SFO"));
     snprintf(icon, sizeof icon, "%s", mc_folder_file(f, "ICON0.PNG"));
     s_dialog.icon = plain ? NULL : icon;
@@ -151,7 +174,10 @@ int savedata_step(int save, void *file, int *slot)
             strcpy(s_dialog.names[i + r], s_folders[r].name);
         s_dialog.names[i + r][0] = 0;
         if (save) {
-            port_save_pack(s_data);
+            if (savedata_given)
+                memcpy(s_data, savedata_given, SIZE);
+            else
+                port_save_pack(s_data);
             r = host_open(mark(), 1);
             if (r >= 0)
                 host_close(r);
@@ -206,6 +232,8 @@ int savedata_step(int save, void *file, int *slot)
             return end(3);
         }
         *slot = s_slot = s_folders[i].slot;
+        strcpy(savedata_folder, s_folders[i].name);
+        place_of(&s_folders[i]);
         if (!save && !mc_folder_read(&s_folders[i], file, SIZE))
             return end(2);
         s_data[4] = slot_byte(&s_folders[i]);

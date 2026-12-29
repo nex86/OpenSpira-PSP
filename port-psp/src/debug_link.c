@@ -22,6 +22,7 @@
 #include "crash.h"
 #include "disc.h"
 #include "gfx.h"
+#include "ee_mem.h"
 #include "host.h"
 #include "launcher.h"
 #include "picture.h"
@@ -143,11 +144,11 @@ static int bytes(char *p)
     }
 }
 
-/* PSP addresses, and the PS2 program's: main memory from 0x00300000 and the scratchpad at 0x70000000 */
+/* PSP addresses, and the PS2 program's: main memory from EE_LO on and the scratchpad at 0x70000000 */
 static uint8_t *memory(uint32_t at, uint32_t size)
 {
     static const struct { uint32_t from, to; unsigned char *host; } map[] = {
-        { 0x00010000, 0x00014000, (unsigned char *)0x00010000 }, { 0x00300000, 0x02000000, ee_mem },
+        { 0x00010000, 0x00014000, (unsigned char *)0x00010000 }, { EE_LO, EE_HI, ee_mem },
         { 0x04000000, 0x04800000, (unsigned char *)0x44000000 }, { 0x08800000, 0x0BC00000, (unsigned char *)0x08800000 },
         { 0x70000000, 0x70004000, (unsigned char *)0x00010000 },
     };

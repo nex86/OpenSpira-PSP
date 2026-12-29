@@ -14,6 +14,7 @@ void launcher_restart(void) __attribute__((noreturn)); /* the whole program, str
 void launcher_other(const char *name) __attribute__((noreturn)); /* for measurements: a program beside this one, which starts this one again */
 void launcher_movie(const char *text);      /* a movie cannot be played; returns when it is to be tried again */
 void launcher_skip_picture(void);           /* the next picture is black */
+void launcher_pause(int on);                /* the game, its movie and its sound stand still while something takes long (ge_dump.c) */
 int launcher_holds(void);                   /* the menu is open, or the PSP is in standby */
 
 /* The other parts of the program fill these; launcher.c has empty ones for those that are missing.

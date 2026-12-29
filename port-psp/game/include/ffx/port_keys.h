@@ -27,7 +27,16 @@ int port_skip_buttons(void);
 /* the rows of the port on the main menu's page "Config" (port_config.c) */
 enum { CONFIG_MUSIC, CONFIG_EFFECTS, CONFIG_VOICES, CONFIG_MOVIES, CONFIG_AUTOSAVE, CONFIG_HOTKEYS, CONFIG_SPEED, CONFIG_CHARGE, CONFIG_ENCOUNTERS, CONFIG_AUTO, CONFIG_ROWS, CONFIG_RESET };
 int config_row(int row, int step); /* 0, 1, -1: changes the setting; returns what it is now, -1 = there is no such setting. CONFIG_ROWS: writes the file; CONFIG_RESET: all of them as they are without a file */
-int port_german(void);       /* the disc in use */
+#ifdef FFX_TARGET_JP_INTL
+enum { CONFIG_SHOWN = 9 };   /* rows of the page "Config" that the disc has the places for */
+#else
+enum { CONFIG_SHOWN = 8 };
+#endif
+enum { LANGUAGE_ENGLISH, LANGUAGE_GERMAN, LANGUAGE_JAPANESE, LANGUAGES };
+int port_language(void);     /* of the disc in use; the International one has two */
+extern int port_english;     /* the option "Language" of the International disc */
+int port_asks_language(const char *text); /* port_language.c: 1 = the question of a new game that the option has answered */
+void port_text(char *text, int language); /* port_words.c: from the letters of our sources into the game's code, in place */
 int port_code_of(int c);      /* port_words.c: the code of an ASCII character in the game's texts */
 
 /* "Window Color" (port_colors.c) */

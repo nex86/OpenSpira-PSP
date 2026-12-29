@@ -2,6 +2,7 @@
 #include "common.h"
 #include "ffx/globals.h"
 #include "ffx/menu_aeon.h"
+#include "ffx/port_keys.h"
 #include "ffx/menu_caption.h"
 #include "ffx/menu_tk_ui_ext.h"
 #include "ffx/particle_entry.h"
@@ -13,6 +14,7 @@ extern int dialog_names;
 int dialog_name(const u8 *allowed, const u8 *text, int most, int empty, const u8 *title);
 int dialog_name_done(u8 *text);
 int dialog_letters(char *out, const u8 *text, int room);
+extern char port_save_place[]; /* src/savedata.h */
 
 extern s32 g_TkMenuNameEntryChrId;
 extern u8 *g_TkMenuNameEntryHelp;
@@ -23,7 +25,7 @@ int MenuSave_PackSave(SaveFile *file, SaveData *src, int slot);
 
 static int s_open;
 
-int port_name_dialog(void) { return dialog_names && TOGetFFXLang() != 0; } /* not for the Japanese characters */
+int port_name_dialog(void) { return dialog_names && port_language() != LANGUAGE_JAPANESE; } /* not for the Japanese characters */
 
 int port_name_open(void) { return s_open; }
 
@@ -81,6 +83,9 @@ void port_save_adapt(SaveData *save)
     int i;
 
     save->menu.options.flags &= ~(1 << SAVE_OPTION_ENGLISH | 1 << SAVE_OPTION_HIRAGANA);
+    if (TOGetFFXLang() == 0) {
+        save->menu.options.flags |= port_english << SAVE_OPTION_ENGLISH;
+    }
     if (!mc_regions || TOGetFFXLang() == 0 || strcmp((char *)save->names[1], (char *)TOMenuGetNameMes(g_TkMenuNameEntryCharInfoIntl[1].id)) == 0) {
         return; /* no player can change Yuna's */
     }
@@ -110,7 +115,7 @@ void port_save_pack(void *file)
 void port_save_text(const void *file, int number, char *title, char *detail)
 {
     const SaveSummary *s = file;
-    int language = MsGetSaveConfigEnglish(), i, n;
+    int language = TOGetFFXLang() == 0, i, n; /* the English names of the places from the International disc: the PSP's own menu knows no Japanese ones */
     u32 minutes = (u32)s->seconds / 60;
     char place[60] = "";
 
@@ -118,6 +123,8 @@ void port_save_text(const void *file, int number, char *title, char *detail)
         u16 *places = MacroDic_SaveDicSection(language); /* two offsets for each name */
 
         dialog_letters(place, (u8 *)places + places[s->area * 2 + 1], sizeof place - 1);
+    } else {
+        strncpy(place, port_save_place, sizeof place - 1);
     }
     n = number < 0 ? sprintf(title, "[Autosave] ") : number ? sprintf(title, "[%02d] ", number) : 0;
     sprintf(title + n, "%s%s%u:%02u", place, place[0] != 0 ? "  " : "", minutes / 60, minutes % 60);

@@ -53,6 +53,9 @@ Die KI kommt an dieselbe Verbindung: `py -3 tools/psp_debug.py <Befehle>` nimmt 
 allein: `py -3 tools/psp_debug.py "measure messung 16,20,88,140,203,309"` springt in jeden Raum, misst 20 Sekunden und holt ein Bild. `config` und `restart`
 starten das Spiel mit anderen Testzeilen neu (Kopf von `src/debug.c`), ohne dass jemand die PSP anfasst.
 
+**Grafikfehler festhalten:** Seite DEBUG, „Save GE framedump L1+R1+START“ auf On, dann am Fehler L + R + Start drücken. Erwartet: Das Spiel steht, unten läuft ein Balken, danach
+steht dort „Saved: logs/frame_….dump“ mit der Größe (etwa 30 MB), und das Spiel geht weiter. Bitte notieren, wie lange es dauert. Die Datei enthält Spieldaten: nicht veröffentlichen.
+
 ## 1. Start und Absturzbericht (5 Minuten)
 
 1. OpenSpira starten. Erwartet: Einrichtung in fünf Schritten, danach das Squaresoft-Bild. Meldet das Programm zu wenig Speicher: Text notieren.
@@ -99,15 +102,22 @@ starten das Spiel mit anderen Testzeilen neu (Kopf von `src/debug.c`), ohne dass
 
 11. Netzschalter kurz (Standby) und wieder an: im Feld, im Kampf, im Film, im schwarzen Moment vor einem Film, in einer Speicherliste der PSP. Kommt Bild und Ton zurück? Takt im Menü umstellen,
     während Musik läuft. HOME > Beenden, danach das XMB: normal? Hängt eines davon, liegt es wahrscheinlich an der Media Engine: Mitschnitt aufheben, Zeilen mit
-    „Media Engine“ suchen. Lag dabei `me_test.tmp` im Programmordner, rechnet der nächste Start den Ton auf der Haupt-CPU; zum neuen Versuch löschen.
+    „Media Engine“ suchen. Standby zehnmal hintereinander, auch einmal mehrere Minuten: Bis 0.1.4 (29.12.) stürzte das Spiel danach hin und wieder ab. Lag dabei `me_test.tmp` im Programmordner, rechnet der nächste Start den Ton auf der Haupt-CPU; zum neuen Versuch löschen.
 12. Launcher: Text Prompts PSP VSH OSK, dann Neues Spiel bis zur Namenseingabe; Save mode PSP saves, speichern und laden mit den Listen der PSP.
 13. Mit „Debugging: USB“ und dann „WLAN“: Standby und zurück, Kabel ab und wieder an. Verbindet sich der Monitor von selbst wieder?
+
+    Launcher > TOOLS, mit einer Kopie der Karte: Import PSP save, Manage saves > Export as PSP save, Copy to another card, Delete. Steht danach alles in den Listen des Spiels?
 
 14. Hotkeys On, dann L + Oben + Dreieck: die Freecam (`modules/freecam.prx`) wird erst jetzt geladen. Mit Nub, Kreuz- und Symboltasten fliegen, wieder ausschalten,
     fünfmal wiederholen, einmal im Kampf. Bleibt das Spiel stehen? Mit Show: Details muss der freie Speicher nach dem Ausschalten wieder wie vorher sein.
 15. Menü > CHEATS: im Emulator noch nicht geprüft sind „Steal rare items“, „A capture counts ten“, „Customize for a quarter“ und unbegrenzte Items auf dem Sphärobrett.
     Config: „Fensterfarbe“ (erste Zeile, X = Editor, FF7 wählen): Menüs, Dialog und Kampfliste gefärbt, nach einem Neustart noch da?
     Config: Lautstärken, „Default settings“ (zweimal X), danach stimmen Bild und Ton mit den Zeilen überein?
+
+    Menü (L + Start und Config, letzte Zeile): läuft die Musik weiter, klickt der Cursor? Helligkeit, Kontrast, Gamma verstellen: Kostet es Bilder je Sekunde (Show: Details)?
+
+16. Neue Discs (USA, International), je einmal mit `ffxprep.exe` vorbereitet; bisher nur im Emulator gelaufen. Launcher > GAME: Disc wechseln, startet das Spiel danach mit der richtigen?
+    Ein Kampf, ein Film, speichern und laden, auch als Memory Card. International: „Language“ auf English, dann auf Japanese, jeweils New Game: Es darf keine Sprachfrage kommen.
 
 ## 6. Für die Entwicklung
 

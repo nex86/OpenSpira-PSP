@@ -110,6 +110,17 @@ static u32 color_at(int x, int y, int w, int h, u32 alpha, int full)
     return color;
 }
 
+/* for the port's own menu (src/look.c): red, green, blue from the lowest byte; upper left, upper right, lower left, lower right. 0 = the game's colors */
+int port_colors_corners(unsigned to[4])
+{
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        to[i] = s_now.corner[i][0] | s_now.corner[i][1] << 8 | s_now.corner[i][2] << 16;
+    }
+    return port_colors_on;
+}
+
 /* Four corners that are written already, in the order of a strip; first and step: words */
 static void paint(u32 *at, int step, const int rect[4], int w, int h, u32 left, u32 right, int full)
 {
@@ -229,27 +240,29 @@ static char s_deutsch[] = "Fensterfarbe\0Farben der Fensterhintergr\xCFnde einst
     "\xB8" "bernehmen\0Abbrechen\0FFX\0FF7\0XMAS\0Eigene Fensterfarben ein- oder ausschalten.\0Ecke w\xBDhlen und best\xBDtigen, um ihre Farbe zu \xBDndern.\0"
     "Links / Rechts \xBDndern den Wert (halten: schneller).\0Diese Fensterfarben \xCF" "bernehmen.\0\xA6nderungen verwerfen.\0Originalfarben von FFX wiederherstellen.\0"
     "Fensterfarben von Final Fantasy VII verwenden.\0Festliche Weihnachtsfarben verwenden.";
+static char s_nihongo[] = "ウィンドウカラー\0ウィンドウの背景の色を変更します\0位置\0レッド\0グリーン\0ブルー\0左上\0右上\0左下\0右下\0"
+    "決定\0キャンセル\0ＦＦⅩ\0ＦＦ７\0ＸＭＡＳ\0ウィンドウカラーを使うかどうか　設定します\0色を変える位置を選んで決定してください\0"
+    "左右で数を変更します　おしつづけると速くなります\0このウィンドウカラーに決定します\0変更をキャンセルします\0ＦＦⅩの初期設定に戻します\0"
+    "ＦＦ７のウィンドウカラーにします\0クリスマスのウィンドウカラーにします"; /* compiled as Shift-JIS (Makefile) */
 
 static u8 *text_of(int n)
 {
-    static u8 ready;
-    char *text = port_german() ? s_deutsch : s_english;
+    static char *texts[T_HELP_COMMANDS + 5]; /* each stays where it is, its code may be shorter */
 
-    if (!ready) {
-        unsigned i, size = port_german() ? sizeof s_deutsch - 1 : sizeof s_english - 1;
+    if (texts[0] == 0) {
+        const int language = port_language();
+        char *text = language == LANGUAGE_JAPANESE ? s_nihongo : language == LANGUAGE_GERMAN ? s_deutsch : s_english;
+        int i;
 
-        ready = 1;
-        for (i = 0; i < size; i++) {
-            if (text[i] != 0) {
-                text[i] = port_code_of(text[i]);
-            }
+        for (i = 0; i < T_HELP_COMMANDS + 5; i++) {
+            char *next = text + strlen(text) + 1;
+
+            port_text(text, language);
+            texts[i] = text;
+            text = next;
         }
     }
-    while (n-- > 0) {
-        while (*text++ != 0) {
-        }
-    }
-    return (u8 *)text;
+    return (u8 *)texts[n];
 }
 
 u8 *port_colors_title(int help) { return text_of(help ? T_HELP : T_TITLE); }
@@ -493,8 +506,9 @@ int port_colors_draw(void)
             option_box(x, y, w);
             TkMn2DrawRect(x + 16, y + 4, 60, h - 8, word, word);
             for (i = 0; i < 3; i++) {
-                *to++ = port_code_of("RGB"[i]);
-                *to++ = port_code_of(' ');
+                __builtin_strcpy(to, port_language() == LANGUAGE_JAPANESE ? &"Ｒ　\0Ｇ　\0Ｂ　"[i * 5] : &"R \0G \0B "[i * 3]);
+                port_text(to, port_language());
+                to += strlen(to);
                 to = (char *)number_to(to, color[i]);
                 if (i < 2) {
                     *to++ = port_code_of(' ');

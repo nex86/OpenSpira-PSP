@@ -4,11 +4,11 @@
 usage (on Windows, with PSPDEV in WSL and the .NET SDK): package.py <folder for releases> [--ffmpeg <ffmpeg-9.1-essentials_build.zip>] [--distro <WSL>]
   OpenSpira-PSP-<version>-<build>/ffxprep.exe    "OpenSpira PSP Gamedata Prepare Tool", brings all of it to the memory stick
                                   OPENSPIRA/     the program with VERSION.TXT; also right to be copied by hand as PSP/GAME/OPENSPIRA/
-                                  README.txt, licenses/, debug/symbols.txt
+                                  README.txt, licenses/, debug/symbols*.txt
 With --ffmpeg the movies can be converted without the internet. Only the files named here go in: no disc's data, settings or saves."""
 import binascii, hashlib, os, re, shutil, subprocess, sys, tempfile, time, zipfile
 
-PROGRAM = ["EBOOT.PBP", "OpenSpira.prx", "data/overlays.bin", *("modules/%s.prx" % m for m in "clock crash freecam iopsound meboot mefirm profiler usblink".split())]  # src/paths.h, LAYOUT.md
+PROGRAM = ["EBOOT.PBP", "OpenSpira.prx", "data/overlays.bin", "data/usa.prx", "data/usa.bin", "data/international.prx", "data/international.bin", *("modules/%s.prx" % m for m in "clock crash freecam iopsound meboot mefirm profiler usblink".split())]  # src/paths.h, LAYOUT.md
 FFMPEG = "ffmpeg-9.1-essentials_build.zip", "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd" # as in ffxprep/Tools.cs
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as temp:
     # a folder of its own, where nobody builds with TRACE or other switches
     run("wsl.exe", "-d", distro, "--cd", here, "--exec", "bash", "-lc",
         'B=$HOME/osp/release; make -j12 BUILD=$B COMMIT=$2 all check >$B.log 2>&1 || { tail -30 $B.log; exit 1; }; T=$(wslpath "$1"); cd $B/OPENSPIRA; '
-        'cp --parents %s "$T/OPENSPIRA/" && cp symbols.txt "$T/debug/" && mkdir "$T/debug/OSCHECK" && cp ../OSCHECK/EBOOT.PBP ../OSCHECK/MEMORY.PRX "$T/debug/OSCHECK/" && cd ${PSPDEV:-$HOME/pspdev-v20261203/pspdev}/psp/share/licenses && cp pspsdk/LICENSE "$T/licenses/pspsdk.txt" && '
+        'cp --parents %s "$T/OPENSPIRA/" && cp symbols*.txt "$T/debug/" && mkdir "$T/debug/OSCHECK" && cp ../OSCHECK/EBOOT.PBP ../OSCHECK/MEMORY.PRX "$T/debug/OSCHECK/" && cd ${PSPDEV:-$HOME/pspdev-v20261203/pspdev}/psp/share/licenses && cp pspsdk/LICENSE "$T/licenses/pspsdk.txt" && '
         'cp newlib/COPYING.NEWLIB "$T/licenses/newlib.txt" && cp psp-cfw-sdk/gpl-3.0.txt "$T/licenses/psp-cfw-sdk.txt" && cp ${DECOMP:-$HOME/osp/decomp}/LICENSE "$T/licenses/decomp.txt"'
         % " ".join(PROGRAM), "package", to.replace("\\", "/"), commit)
     print("building ffxprep.exe ...", flush=True)

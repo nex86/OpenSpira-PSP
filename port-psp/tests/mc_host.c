@@ -474,6 +474,72 @@ int main(int argc, char **argv)
             printf("%s\n", names[i]);
         return 0;
     }
+    if (argc > 4 && !strcmp(argv[4], "tools")) { /* the launcher's page TOOLS: "tools" <command> with its arguments, ... */
+        for (i = 5; i < argc; i++) {
+            const char *c = argv[i];
+            char *card = argv[++i], name[33] = "";
+
+            if (strcmp(c, "psp"))
+                r = mc_tool_open(0, card);
+            else
+                r = 0;
+            if (r < 0) {
+                i += !strcmp(c, "saves") ? 0 : !strcmp(c, "delete") ? 1 : !strcmp(c, "import") ? 5 : 2;
+            } else if (!strcmp(c, "saves")) {
+                McToolSave *list;
+                int k, n = mc_tool_saves(0, &list);
+
+                printf("%d saves, %d free\n", n, mc_tool_free(0));
+                for (k = 0; k < n; k++)
+                    printf("%s|%d|%d|%d|%d|%s\n", list[k].folder, list[k].number, list[k].good, list[k].seconds, list[k].kb, list[k].title);
+                free(list);
+                mc_tool_close();
+                continue;
+            } else if (!strcmp(c, "delete")) {
+                r = mc_tool_delete(0, argv[++i]);
+            } else if (!strcmp(c, "copy")) { /* the folder, the other card */
+                const char *folder = argv[++i];
+
+                r = mc_tool_open(1, argv[++i]);
+                if (r >= 0)
+                    r = mc_tool_copy(folder, name);
+            } else if (!strcmp(c, "import")) { /* region, wanted number, a file with the save, the place, bytes of the icon */
+                int region = strtol(argv[++i], NULL, 16), wanted = atoi(argv[++i]), fd = open(argv[++i], O_RDONLY);
+                const char *place = argv[++i];
+                McToolIcon icon = { .size = atoi(argv[++i]) };
+
+                if (read(fd, data, SAVE) != SAVE)
+                    return 4;
+                close(fd);
+                icon.data = make(77, icon.size + 1);
+                for (int k = 0; k < (int)sizeof icon.colors; k++)
+                    icon.colors[k] = k + 1;
+                r = mc_tool_import(region, wanted, data, place, &icon);
+            } else if (!strcmp(c, "psp")) { /* "load" or a file with the save; the chosen row, the region */
+                int slot = -1, save = strcmp(card, "load"), fd;
+                static uint8_t given[0x64F8];
+
+                s_dialog.chosen = atoi(argv[++i]);
+                ee_region = strtol(argv[++i], NULL, 16);
+                if (save) {
+                    fd = open(card, O_RDONLY);
+                    if (read(fd, given, SAVE) != SAVE)
+                        return 4;
+                    close(fd);
+                    savedata_given = given;
+                }
+                mc_tool_folders(1);
+                while ((r = savedata_step(save, data, &slot)) == 1) {}
+                mc_tool_folders(0);
+                savedata_given = NULL;
+                printf("%d %s %08x\n", r, r == 2 ? savedata_folder : "", r == 2 ? sum(data, SAVE) : 0);
+                continue;
+            }
+            mc_tool_close();
+            printf("%d %s\n", r, name);
+        }
+        return 0;
+    }
     sceMcInit();
     for (i = 4; i < argc; i++) {
         const char *c = argv[i];

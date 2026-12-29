@@ -72,7 +72,7 @@ static void scratchpad(void)
 
 void debug_jump_enable(void)
 {
-    g_AtelCurCtrlWork->flags.init.b7 = 1;
+    g_AtelCurCtrlWork->flags.init.eventJump = 1;
 }
 
 void debug_play(void)

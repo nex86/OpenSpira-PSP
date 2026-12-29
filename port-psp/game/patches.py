@@ -2,6 +2,28 @@
 Each old text must still occur (all occurrences are replaced); prepare_decomp.py stops when an update of the decomp moved it."""
 
 PATCHES = {
+    "src/game/chr/chr_model.c": [
+        ("    sceVu0UnitMatrix(slot->matrix10);\n", ""),  # the port's order of the fields, without what only the root has
+        ("slot->rotation[2] = slot->fFC = 0.0f;", "slot->rotation[2] = 0.0f;"),
+        ("slot->translation[2] = slot->f10C = 0.0f;", "slot->translation[2] = 0.0f;"),
+        ("slot->scale[2] = slot->f11C = 1.0f;", "slot->scale[2] = 1.0f;"),
+        ("/* The same image can move repeatedly", "void gfx_new_models(const void *from, const void *to);\n\n/* The same image can move repeatedly"),
+        ("    diff = DISC_ADDR(hdr) - hdr->mappedBase;\n",
+         "    diff = DISC_ADDR(hdr) - hdr->mappedBase;\n    gfx_new_models(Ch_ModelGetData(0, hdr->models + diff, hdr->version), Ch_ModelGetData(hdr->modelCount, hdr->models + diff, hdr->version));\n"),
+        ("        if (entry->normals == 0) {\n", "        if (entry->normals == 0) {\n            entry->turned = 0;\n"),
+    ],
+    "include/ffx/effect_overlay.h": [
+        ("    BATTLE_EFFECT_OVERLAY_ADDR = EE_ADDR(0x01B00000),\n", ""),
+        ("/* BtlChr.effectState.", "#define BATTLE_EFFECT_OVERLAY_ADDR EE_ADDR(0x01B00000)\n\n/* BtlChr.effectState."),
+    ],
+    "include/ffx/menu_work_addr.h": [
+        ("#define TO_BUF_WORK_ADDR     0x800000",
+         "#define TO_BUF_WORK_ADDR     EE_ADDR(0x800000)"),
+    ],
+    "src/game/op/op_bucket.h": [
+        ("    OP_BUCKET_APPEND(head, pkt);\n}",
+         "    OP_BUCKET_APPEND(head, pkt);\n    gfx_bucket_used(head);\n}"),
+    ],
     # 128-bit integers do not exist on 32-bit targets
     "include/common.h": [
         ("typedef unsigned int u_long128 __attribute__((mode(TI)));",
@@ -11,8 +33,8 @@ PATCHES = {
          "/* EE main memory: the data of the disc's executable, the heap and the fixed work areas (port, host/ee_mem.h) */\n"
          "extern unsigned char ee_mem[];\n"
          "#define ee_spr ((unsigned char *)0x00010000) /* the PSP has such a memory too, as large and as fast */\n"
-         "#define EE_MEM_BASE 0x00300000\n"
-         "#define EE_ADDR(a) ((uptr)ee_mem + ((a) - EE_MEM_BASE))\n"
+         "#include \"ee_layout.h\"\n"
+         "#define EE_ADDR(a) ((uptr)ee_mem + ((a) - EE_LO))\n"
          "#define WIDE_VIEW (272.0f * 4 / 3 / 480) /* the cameras see more at the sides; the whole picture is stretched to 480 x 272 */\n"
          "#define EE_SPR(a) ((uptr)ee_spr + ((a) - 0x70000000))\n"
          "/* hardware registers as plain memory: 0x1000xxxx, then 0x1200xxxx. No DMA runs on its own, so STR bits read 0. */\n"
@@ -46,7 +68,7 @@ PATCHES = {
          "#define DMA_TAG_END(qwc) (0x70000000ULL | (qwc))\n#define DMA_TAG_END_Q(qwc) u128_int(DMA_TAG_END(qwc))"),
     ],
     # the packets go to the port's renderer at once: no ring buffer, no transfer from the scratchpad
-    "src/game/main/sg_10DE98.c": [
+    "src/game/main/sg_mfifo.c": [
         ("        while (*(volatile u32 *)EE_HW(0x1000D000) & 0x100) { /* volatile: DMA D8_CHCR (fromSPR) (HW MMIO) */\n"
          "            g_SgMfifoBusyWaits++;\n        }\n        bytes = qwc << 4;",
          "        gfx_mfifo(EE_SPR(g_SgMfifoSide ? 0x70002000 : 0x70000000), qwc);\n        g_SgMfifoSide ^= 1;\n"
@@ -55,7 +77,7 @@ PATCHES = {
          "void Sg_MFIFOReset(void)\n{\n    gfx_mfifo_reset();\n    Sg_MFIFOInitState(0x800000);\n    return;\n"),
     ],
     # a note for the developers' debugger outside the game's memory
-    "src/game/chr/ch_10D0A0.c": [("    *(void **)0x00100000 = ptr;\n", "")],
+    "src/game/chr/ch_draw_tex.c": [("    *(void **)0x00100000 = ptr;\n", "")],
     # the draw request in the file holds addresses of the PS2's memory: work buffer, matrices
     "src/game/rc/bg/rcbgLoad.c": [
         ("    rcdtParseGetBin(r, o->drawState.bytes, 0x70);",
@@ -72,13 +94,16 @@ PATCHES = {
         ("                            (float)records[weightAt] * 0.0001f, add);\n        }\n    }\n}\n",
          "                            (float)records[weightAt] * 0.0001f, add);\n        }\n    }\n}\n#endif\n"),
     ],
-    "src/game/chr/ch_1074A8.c": [
+    "src/game/chr/ch_calc.c": [
         # those that are far away move only in each second step: port_rests in port_figure.c
         ("    slot = chr->slots;\n    for (i = 0; i < chr->hdr->boneCount; i++, slot++) {\n        if (slot->replaceMatrix != 0) {",
          "    if (port_rests(chr)) {\n        return;\n    }\n    slot = chr->slots;\n    for (i = 0; i < chr->hdr->boneCount; i++, slot++) {\n        if (slot->replaceMatrix != 0) {"),
         ("void Ch_CalcElement(Chr *chr)\n{\n", "s32 port_rests(Chr *chr);\n\nvoid Ch_CalcElement(Chr *chr)\n{\n"),
         ("    chr->slots[i].replaceMatrix = v;\n", "    chr->slots[i].replaceMatrix = v;\n    port_awake(chr);\n"),
-        ("void Ch_ElemSetReplaceMatrix(Chr *chr, s32 i, void *v)\n{\n", "void port_awake(Chr *chr);\n\nvoid Ch_ElemSetReplaceMatrix(Chr *chr, s32 i, void *v)\n{\n"),
+        ("void Ch_ElemSetReplaceMatrix(Chr *chr, s32 i, void *v)\n{\n#ifdef FFX_TARGET_OPM\n    if ((u32)v & 15) {\n"
+         "        DebugPrintf(g_ChCalcReplaceMatrixFmt, chr->name, i, v);\n        BREAK();\n    }\n#endif\n",
+         "void port_awake(Chr *chr);\n\nvoid Ch_ElemSetReplaceMatrix(Chr *chr, s32 i, void *v)\n{\n#ifdef FFX_TARGET_OPM\n    if ((u32)v & 15) {\n"
+         "        DebugPrintf(g_ChCalcReplaceMatrixFmt, chr->name, i, v);\n        BREAK();\n    }\n#endif\n"),
         # the VFPU loads them with 16 bytes at once, and the stack only has a multiple of 8
         ("    Vec4 m0[4];\n    Vec4 m1[4];\n    s32 do_norm = 0;", "    Vec4 m0[4] __attribute__((aligned(16)));\n    Vec4 m1[4] __attribute__((aligned(16)));\n    s32 do_norm = 0;"),
         # Normals that may be old for a while: each figure once in a round, not again and again while there is time. The original never comes to the
@@ -94,8 +119,9 @@ PATCHES = {
         ("void Apply_Envelope(Chr *chr)\n{\n", "extern u32 prof_count[];\ns32 port_skin(Chr *chr); /* the GE moves all of it */\n\nvoid Apply_Envelope(Chr *chr)\n{\n    static s32 turned;\n"),
         ("            sg_normalize(ent->normals, ent->data->normalCount);\n", "            if (ent->moves) {\n                continue;\n            }\n            sg_normalize(ent->normals, ent->data->normalCount);\n            ent->turned = ++turned;\n"),
         # the port's order of a bone's fields, see types_chr.h below
-        ("    ChrSlot *slot = &chr->rootBone;\n\n    sceVu0UnitMatrix(slot->baseMatrix);\n",
-         "    ChrSlot *slot;\n    ChrRootSlot *root = &chr->rootBone;\n\n    sceVu0UnitMatrix(root->baseMatrix);\n"),
+        ("    ChrSlot *slot;\n\n    CH_CHECK_LOCAL(g_ChCalc, chr, 696);\n    slot = &chr->rootBone;\n    sceVu0UnitMatrix(slot->baseMatrix);\n",
+         "    ChrSlot *slot;\n    ChrRootSlot *root = &chr->rootBone;\n\n    CH_CHECK_LOCAL(g_ChCalc, chr, 696);\n"
+         "    sceVu0UnitMatrix(root->baseMatrix);\n"),
         ("slot->matrix10", "root->matrix10"),
         ("slot->matrix50", "root->matrix50"),
         # a bone's matrix in one go
@@ -134,7 +160,7 @@ PATCHES = {
         ("                Ch_MotionRemappingFcurve(c, d);\n", ""),
     ],
     # game/src/game/chr/port_motion.c calculates the curves
-    "src/game/chr/ch_111B50.c": [
+    "src/game/chr/ch_anim.c": [
         ("void SG_StepChannels(Chr *chr, int mode)\n{\n", "#if 0\nvoid SG_StepChannels(Chr *chr, int mode)\n{\n"),
         ("void Ch_MotionSetLoop(Chr *chr, int v)\n{\n", "#endif\n\nvoid Ch_MotionSetLoop(Chr *chr, int v)\n{\n"),
         ("void Ch_MotionApply(Chr *chr)\n{\n", "#if 0\nvoid Ch_MotionApply(Chr *chr)\n{\n"),
@@ -151,20 +177,20 @@ PATCHES = {
         ("b[43].raw120", "CHR_RAW120(chr, &b[43])"),
         ("b2[44].raw120", "CHR_RAW120(chr, &b2[44])"),
     ],
-    "src/game/chr/ch_104718.c": [
+    "src/game/chr/ch_seq.c": [
         ("    for (p = chr->activeChannels; p != 0; p = p->next) {\n        p->data = (s8 *)((uptr)p->data + d);\n        p->cursor = (s8 *)((uptr)p->cursor + d);\n    }\n",
          "    Ch_MotionMoveData(chr, d);\n"),
         ("void Ch_MoveMgrp(Chr *chr, sptr d)\n{\n    ChrFcurve *p;\n\n", "void Ch_MotionMoveData(Chr *chr, sptr distance);\n\nvoid Ch_MoveMgrp(Chr *chr, sptr d)\n{\n"),
     ],
-    "src/game/platform/ffx_2DCE38.c": [
+    "src/game/platform/vu0_math.c": [
         ("#include \"ffx/vu0_lib.h\"\n", "#include \"ffx/vu0_lib.h\"\n#include \"vfpu_skin.h\"\n"),
         ("static inline void libvu0_rotate(void *dst, const void *src, int axis, float angle)\n{\n",
          "static inline void libvu0_rotate(void *dst, const void *src, int axis, float angle)\n{\n    vfpu_rotate(dst, src, axis, angle);\n    return;\n"),
     ],
-    "src/game/chr/chr_124058.c": [
+    "src/game/chr/ch_normals.c": [
         ("    Vec4 *end;\n    if (count != 0) {", "    vfpu_normalize(vectors, count);\n    return;\n\n    Vec4 *end;\n    if (count != 0) {"),
     ],
-    "src/game/chr/ch_113FF8.c": [
+    "src/game/chr/ch_physics.c": [
         # the port's order of a bone's fields, see types_chr.h
         ("#define BONE(n) ((u8 *)CF(0x320, u8 *) + (n) * 0x140 + 0x90)\n", "#define BONE(n) (chr->slots[n].baseMatrix)\n"),
         ("&CF(0x1F0, float)", "chr->rootBone.matrix10"),
@@ -195,16 +221,16 @@ PATCHES = {
         ("Sg_ClothRodFix((ClothSpring *)sp, n, (ClothVec4 *)verts);", "vfpu_rod_fix(sp, n, (float *)verts);"),
     ],
     # the cameras of field and battle
-    "src/game/battle/ms_1A56F8.c": [
+    "src/game/battle/ms_camera.c": [
         ("MsSetScreen(i, 512.0f, 0.8f,", "MsSetScreen(i, 512.0f, 0.8f * WIDE_VIEW,"),
         ("        if (ms_camera_now->wCB0 != 0) {\n", "        freecam_view(ms_camera_matrix);\n        if (ms_camera_now->wCB0 != 0) {\n"),
         ("int MsScreenProcess(int idx)\n{\n", "void freecam_view(float *view); /* src/freecam.c */\n\nint MsScreenProcess(int idx)\n{\n"),
     ],
-    "src/game/main/sg_1194E0.c": [("MsCameraGetScrDpt(), 0.8f,", "MsCameraGetScrDpt(), port_camera_width(),"),
+    "src/game/main/sg_camera.c": [("MsCameraGetScrDpt(), 0.8f,", "MsCameraGetScrDpt(), port_camera_width(),"),
                                    ("#include \"common.h\"\n", "#include \"common.h\"\n\nfloat port_camera_width(void);\n")],
     # the sphere grid's layers have one depth each, and its sparks (abm/ei_260A70.c, AbmapRunPart) another one than a room: tilted, the renderer would give
     # all of them that of the last room
-    "src/game/abm/abm_25AEB0.c": [
+    "src/game/abm/abmap_draw.c": [
         ("#include \"ffx/op_sif_ext.h\"\n", "#include \"ffx/op_sif_ext.h\"\n#include \"gfx_face.h\"\n\n/* game/src/game/abm/port_grid.c */\n"
          "int port_grid_far(void);\nint port_grid_shine(void);\nvoid port_grid_marks(void);\nvoid port_grid_nodes(void);\nvoid port_grid_halos(void);\n"
          "void port_grid_link(const int *colors, int all, int prim, const AbmLinkSample *s, int n);\nvoid port_grid_links_begin(void);\nvoid port_grid_links_end(void);\n"),
@@ -213,12 +239,17 @@ PATCHES = {
         ("\n    AbmapDrawNodesEamap();\n", "\n    gfx_depth_of(0x4000, 0);\n    port_grid_nodes();\n"),
         ("\n    AbmapDrawBoard();\n", "\n    gfx_depth_of(0x4100, 0);\n    AbmapDrawBoard();\n"),
         ("\n    AbmapDrawLinks();\n", "\n    gfx_depth_of(0x3001, 0);\n    port_grid_links_begin();\n    AbmapDrawLinks();\n"),
-        ("AbmapDrawLinkStrip(&w->lit, ent->samples, ent->sampleCount);\n                    w->lit.abe = 1;",
-         "port_grid_link(w->lit.colors, 7, w->lit.abe, ent->samples, ent->sampleCount);\n                    w->lit.abe = 1;"),
-        ("AbmapDrawLinkStrip(&w->lit, ent->samples, ent->sampleCount);\n                }", "port_grid_link(w->lit.colors, 7, w->lit.abe, ent->samples, ent->sampleCount);\n                }"),
-        ("AbmapDrawLink(&w->plain, ent->samples, ent->sampleCount);", "port_grid_link(w->plain.colors, 5, w->plain.abe, ent->samples, ent->sampleCount);"),
-        ("    abmap_free_draw_work();\n}\n#undef ABM950_LERP", "    port_grid_links_end();\n    abmap_free_draw_work();\n}\n#undef ABM950_LERP"),
-        ("abmap_send_gs_reg(0x8000000068, GS_REG_ALPHA_1);", "abmap_send_gs_reg(0x68 | (s64)port_grid_shine() << 32, GS_REG_ALPHA_1);"),
+        ("AbmapDrawLinkStrip(&w->lit, ent->samples, ent->sampleCount);\n                    w->lit.primitive = GS_PRIM_LINE;",
+         "port_grid_link(w->lit.colors, 7, w->lit.primitive, ent->samples, ent->sampleCount);\n"
+         "                    w->lit.primitive = GS_PRIM_LINE;"),
+        ("AbmapDrawLinkStrip(&w->lit, ent->samples, ent->sampleCount);\n                }",
+         "port_grid_link(w->lit.colors, 7, w->lit.primitive, ent->samples, ent->sampleCount);\n                }"),
+        ("AbmapDrawLink(&w->plain, ent->samples, ent->sampleCount);",
+         "port_grid_link(w->plain.colors, 5, w->plain.primitive, ent->samples, ent->sampleCount);"),
+        ("    abmap_free_draw_work();\n}\n#undef BLEND_LINK_COLOR",
+         "    port_grid_links_end();\n    abmap_free_draw_work();\n}\n#undef BLEND_LINK_COLOR"),
+        ("abmap_send_gs_reg(SCE_GS_SET_ALPHA(0, 2, 2, 1, 0x80), GS_REG_ALPHA_1);",
+         "abmap_send_gs_reg(0x68 | (s64)port_grid_shine() << 32, GS_REG_ALPHA_1);"),
         ("\n    AbmapDrawNodeHalos();\n", "\n    port_grid_halos();\n"),
         ("\n    AbmapDrawGridMarks();\n", "\n    gfx_depth_of(0x2000, 0);\n    port_grid_marks();\n"),
         ("\n    abmap_draw_cursor_ring();\n", "\n    gfx_depth_of(0x3200, 0);\n    abmap_draw_cursor_ring();\n"),
@@ -226,7 +257,7 @@ PATCHES = {
         ("    AbmapDrawPanels();\n}", "    AbmapDrawPanels();\n    gfx_depth_of(29184, 65536);\n}"),
     ],
     # the sphere grid has a camera of its own: board, nodes, links, rings and sparks; its windows and names are 2D and stay
-    "src/game/abm/ei_260A70.c": [("sceVu0ViewScreenMatrix(lpamng->screenMatrix, 512.0f, 1.0f,", "sceVu0ViewScreenMatrix(lpamng->screenMatrix, 512.0f, WIDE_VIEW,"),
+    "src/game/abm/abmap_main.c": [("sceVu0ViewScreenMatrix(lpamng->screenMatrix, 512.0f, 1.0f,", "sceVu0ViewScreenMatrix(lpamng->screenMatrix, 512.0f, WIDE_VIEW,"),
                                  ("sceVu0ViewScreenMatrix(lpamng->clipMatrix, 512.0f, 1.0f,", "sceVu0ViewScreenMatrix(lpamng->clipMatrix, 512.0f, WIDE_VIEW,"),
                                  # where the camera stops at the board's edges, and the character's window changes its side
                                  ("v1.x = 256.0f;\n    v1.y = 208.0f;\n    v1.z = 0.0f;", "v1.x = 256.0f / WIDE_VIEW;\n    v1.y = 208.0f;\n    v1.z = 0.0f;"),
@@ -254,7 +285,7 @@ PATCHES = {
          "R2Qw *rcbgLayerPackQuad(R2Qw *q, float *rect, float *zp, float ang, float sx, float sy);"),
     ],
     # the measurement: what is left of a frame
-    "src/game/tk/tk_2D3D68.c": [
+    "src/game/tk/tk_syncv.c": [
         # the controller is read here for the whole frame, not at each vertical blank (game/src/game/port_pad.c)
         ("void TkSyncVCallback(void) {", "void pad_poll(void);\nint pad_feed(int wanted, int blanks);\n\nvoid TkSyncVCallback(void) {"),
         ("    TkSignalSyncVSemaIfWaiting();\n    TkUpdateScanControler();", "    pad_poll();\n    TkSignalSyncVSemaIfWaiting();"),
@@ -265,7 +296,7 @@ PATCHES = {
         ("    } while (s1 == s0);\n    s0--;", "    } while (s1 == s0);\n    gfx_idle(0);\n    s0--;"),
     ],
     # the picture is complete before the main loop waits
-    "src/game/main/sg_11A538.c": [
+    "src/game/main/sg_main.c": [
         ("    g_SgVCount2++;\n    TkScanControler();", "    g_SgVCount2++;"),
         ("#include \"ffx/gs_psm.h\"\n", "#include \"ffx/gs_psm.h\"\n#include \"ffx/port_keys.h\"\n"),
         ("    v[0] = 10.0f;\n    Sg_ControlMain();\n", "    v[0] = 10.0f;\n    port_step();\n    Sg_ControlMain();\n"),
@@ -292,68 +323,90 @@ PATCHES = {
         ("            Ch_CalcMiddle_Batch();\n", "            Ch_CalcMiddle_Batch();\n            prof_flush(20);\n"),
     ],
     # A PAL disc at 30 pictures a second is the game's 60 Hz mode (launcher.c sets g_FFXVideoMode). The menus take theirs from the language.
-    "src/game/menu/to/to_209460.c": [
+    "src/game/menu/to/meswin_main.c": [
+        ("    TODVDFileRead(lang, TO_FILE_BATTLE_SEQ, g_TOSeqBattleData);\n#else\n",
+         "    TODVDFileRead(lang, TO_FILE_BATTLE_SEQ, g_TOSeqBattleData);\n#ifdef FFX_TARGET_JP_INTL\n"
+         "    if (port_english) { /* the files of TOSwapInternationalEnvExec, over the Japanese ones */\n"
+         "        TODVDFileRead(TO_GROUP_ENGLISH, TO_FILE_MENU, g_TOMenuTexAdrs);\n        TODVDFileRead(TO_GROUP_ENGLISH, TO_FILE_BATTLE, g_TOBtlMenuTexAdrs);\n"
+         "        TODVDFileRead(TO_GROUP_ENGLISH, TO_FILE_STRINGS, g_TOStrTexAdrs);\n        TODVDFileRead(TO_GROUP_ENGLISH, TO_FILE_ICONS, g_TOIconTexAdrs);\n"
+         "        TODVDFileRead(TO_GROUP_ENGLISH, TO_FILE_PALETTES, g_TOClutPackAdrs);\n        TODVDFileRead(TO_GROUP_ENGLISH, TO_FILE_BATTLE_SEQ, g_TOSeqBattleData);\n    }\n#endif\n#else\n"),
+        ("#elif defined(FFX_TARGET_JP_INTL) || defined(FFX_MSG_US)\n    TODVDFileRead(lang, TO_FILE_MACROS, g_TOChangeMacroBuf);\n    g_TOChangeMacroTablePtr = g_TOChangeMacroBuf;\n    TODVDFileRead(lang, TO_FILE_AL_BHED, TOGetFFXToAlbhedTblAdrs());\n    TODVDFileRead(lang, TO_FILE_SJIS, g_TOSjisConvTable);\n",
+         "#elif defined(FFX_TARGET_JP_INTL) || defined(FFX_MSG_US)\n#define TEXT_GROUP (FFXGetLang() == 0 && port_english ? TO_GROUP_ENGLISH : TO_GROUP_DEFAULT)\n"
+         "    TODVDFileRead(TEXT_GROUP, TO_FILE_MACROS, g_TOChangeMacroBuf);\n    g_TOChangeMacroTablePtr = g_TOChangeMacroBuf;\n"
+         "    TODVDFileRead(TEXT_GROUP, TO_FILE_AL_BHED, TOGetFFXToAlbhedTblAdrs());\n"
+         "    TODVDFileRead(TEXT_GROUP, TO_FILE_SJIS, g_TOSjisConvTable);\n"),
+        ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
         ("    return g_TOVideoMode;", "    return g_TOVideoMode && FFXGetVideoMode();"),
     ],
-    "src/game/tk/tk_2D25C8.c": [
+    "src/game/tk/tk_pad.c": [
         ("extern u16 g_PadRepeatMasks[4];", "extern u16 g_PadRepeatMasks[4];\nextern int pad_step;"),
         ("if (--cnt <= 0) {", "if ((cnt -= pad_step) <= 0) {"),
     ],
     # the stick repeats in real time, too: 14 and 5 vertical blanks
-    "src/game/menu/to/to_21FDD8.c": [
+    "src/game/menu/to/to_menu.c": [
         ("void TOMenuGetPadStatus(void)\n{\n", "extern int pad_step;\n\nvoid TOMenuGetPadStatus(void)\n{\n"),
         ("toPad.repeatTimer[button]++;", "toPad.repeatTimer[button] += pad_step;"),
-        ("if (toPad.repeatTimer[button] == 14) {", "if (toPad.repeatTimer[button] >= 14) {"),
+        ("if (toPad.repeatTimer[button] == MENU_REPEAT_DELAY) {", "if (toPad.repeatTimer[button] >= MENU_REPEAT_DELAY) {"),
     ],
-    "src/game/menu/to/to_204080.c": [
+    "src/game/menu/to/mes.c": [
         ("void TOGetPadStatus(void)\n{\n", "extern int pad_step;\n\nvoid TOGetPadStatus(void)\n{\n"),
         ("            toPad.repeatTimer[i]++;", "            toPad.repeatTimer[i] += (pad_step + 1) / 2;"),
         ("if (toPad.repeatTimer[i] == 7) {", "if (toPad.repeatTimer[i] >= 7) {"),
         # the lines of the title are painted in its picture (port_pictures.c)
-        ("TOMakePktShapeCursor(0, item->box.x0, item->box.y0 - 0x14);", "TOMakePktShapeCursor(0, port_picture_x(item->box.x0), item->box.y0 - 0x14);"),
+        ("TOMakePktShapeCursor(TO_CURSOR_HAND, item->box.x0, item->box.y0 - 0x14);",
+         "TOMakePktShapeCursor(TO_CURSOR_HAND, port_picture_x(item->box.x0), item->box.y0 - 0x14);"),
         ("void TODrawSelectCursor(int id)\n{", "int port_picture_x(int x);\n\nvoid TODrawSelectCursor(int id)\n{"),
     ],
     # Lulu's overdrive: the nub instead of the right stick, or cross, each press as one turn
-    "src/game/menu/to/to_218A78.c": [
-        ("stickX = TkGetControlerAnalogHist(0, 0, 0,", "stickX = TkGetControlerAnalogHist(0, 0, 2,"),
-        ("stickY = TkGetControlerAnalogHist(0, 0, 1,", "stickY = TkGetControlerAnalogHist(0, 0, 3,"),
-        ("        if (g_TOBtlLuluLimitWin.seqCount >= 5) {\n",
+    "src/game/menu/to/to_btl_hud.c": [
+        ("stickX = TkGetControlerAnalogHist(0, 0, OP_PAD_RIGHT_X,", "stickX = TkGetControlerAnalogHist(0, 0, 2,"),
+        ("stickY = TkGetControlerAnalogHist(0, 0, OP_PAD_RIGHT_Y,", "stickY = TkGetControlerAnalogHist(0, 0, 3,"),
+        ("        if (g_TOBtlLuluLimitWin.seqCount >= FURY_CYCLE) {\n",
          "        if (TkGetControlerTrigHist(0, 0, 0) & (TkGetSavedLang() != 0 ? OP_PAD_CIRCLE : OP_PAD_CROSS)) { /* Pad_ReadCurrDevice swaps them */\n"
-         "            memcpy(g_TOBtlLuluLimitWin.seq, clockwise.d, 5);\n"
-         "            g_TOBtlLuluLimitWin.seqCount = 5;\n        }\n        if (g_TOBtlLuluLimitWin.seqCount >= 5) {\n"),
+         "            memcpy(g_TOBtlLuluLimitWin.seq, clockwise.d, 5);\n            g_TOBtlLuluLimitWin.seqCount = 5;\n        }\n"
+         "        if (g_TOBtlLuluLimitWin.seqCount >= FURY_CYCLE) {\n"),
     ],
     # the picture behind the menus stays in the PSP's video memory
-    "src/game/menu/tk/tk_242040.c": [
+    "src/game/menu/tk/tkmenuctrl.c": [
         ("    TkMenuDrawRect(0, 0, MENU_SCREEN_W, MENU_SCREEN_H, color0, color1);\n", "    port_menu_back(color0, color1);\n"),
         ("void TkMenuDrawAll(void)\n{", "void port_menu_back(u32 left, u32 right);\n\nvoid TkMenuDrawAll(void)\n{"),
         ("void TkMenuMainLoop(int mode)\n{", "void pace_files(void);\n\nvoid TkMenuMainLoop(int mode)\n{"),
         ("        AtelExecMenuCtrl();\n        TkMenuUpdateAll();\n", "        AtelExecMenuCtrl();\n        pace_files();\n        TkMenuUpdateAll();\n"),
-        ("    SgDispEnv *disp = Sg_GetDBuffDC(&g_TkMenuMainDBuffIndex)->disp;\n    int src;\n    u8 *dst = (u8 *)EE_ADDR(0x1BD0000);\n    int i;\n\n"
-         "    g_TkMenuMainDBuffIndex &= 1;\n    disp += g_TkMenuMainDBuffIndex;\n    src = disp->dispfb.words[0] & 0x1FF;\n    src <<= 11;\n"
-         "    for (i = 0; i < 13; i++) {\n        MenuMain_StoreFrameBlock(dst, src, FRAME_BLOCK_BYTES);\n        dst += FRAME_BLOCK_BYTES;\n"
-         "        src += BLOCK_WORDS;\n    }\n",
-         "    extern void gfx_keep_screen(void);\n\n    Sg_GetDBuffDC(&g_TkMenuMainDBuffIndex);\n    g_TkMenuMainDBuffIndex &= 1;\n    gfx_keep_screen();\n"),
-        ("    int i;\n    u8 *src = (u8 *)EE_ADDR(0x1BD0000);\n    int stripY = pos;\n    int size = FRAME_BLOCK_BYTES;\n\n    TkMenuDrawKick();",
+        ("    SgDispEnv *disp = Sg_GetDBuffDC(&g_TkMenuMainDBuffIndex)->disp;\n    int src;\n    u8 *dst = (u8 *)TK_FRAME_BACKUP_ADDR;\n"
+         "    int i;\n\n    g_TkMenuMainDBuffIndex &= 1;\n    disp += g_TkMenuMainDBuffIndex;\n"
+         "    /* DISPFB stores the base in pages of 2048 words. */\n    src = disp->dispfb.words[0] & 0x1FF;\n    src <<= 11;\n"
+         "    for (i = 0; i < SCREEN_BLOCKS; i++) {\n        MenuMain_StoreFrameBlock(dst, src, FRAME_BLOCK_BYTES);\n"
+         "        dst += FRAME_BLOCK_BYTES;\n        src += BLOCK_WORDS;\n    }\n",
+         "    extern void gfx_keep_screen(void);\n\n    Sg_GetDBuffDC(&g_TkMenuMainDBuffIndex);\n    g_TkMenuMainDBuffIndex &= 1;\n"
+         "    gfx_keep_screen();\n"),
+        ("    int i;\n    u8 *src = (u8 *)TK_FRAME_BACKUP_ADDR;\n    int stripY = pos;\n    int size = FRAME_BLOCK_BYTES;\n\n"
+         "    TkMenuDrawKick();",
          "    extern void gfx_draw_kept(int alpha, int gray);\n\n    TkMenuDrawKick();"),
-        ("    for (i = 0; i < 13; i++) {\n        sceGsSetDefLoadImage(&g_TkMenuLoadImage, (s16)(0x68000 / 64), 8, SCE_GS_PSMCT24, 0, 0, 0x200, (s16)(size / 0x600));\n"
-         "        FlushCache(0);\n        sceGsSyncPath(0, 0);\n        sceGsExecLoadImage(&g_TkMenuLoadImage, src);\n        sceGsSyncPath(0, 0);\n"
-         "        src += FRAME_BLOCK_BYTES;\n        TkMn2DrawScreenStrip(pos, stripY, alpha, gray);\n        stripY += 0x200;\n        TkMn2DrawKickSyncPacket();\n    }\n",
+        ("    for (i = 0; i < SCREEN_BLOCKS; i++) {\n"
+         "        sceGsSetDefLoadImage(&g_TkMenuLoadImage, PAUSE_VRAM_WORD / 64, MENU_SCREEN_W / 64, SCE_GS_PSMCT24,\n"
+         "                             0, 0, MENU_SCREEN_W, size / (3 * MENU_SCREEN_W));\n        FlushCache(0);\n"
+         "        sceGsSyncPath(0, 0);\n        sceGsExecLoadImage(&g_TkMenuLoadImage, src);\n        sceGsSyncPath(0, 0);\n"
+         "        src += FRAME_BLOCK_BYTES;\n        TkMn2DrawScreenStrip(pos, stripY, alpha, gray);\n"
+         "        stripY += BLOCK_LINES * 16; /* GS coordinates count sixteenths of a pixel. */\n        TkMn2DrawKickSyncPacket();\n    }\n",
          "    gfx_draw_kept(alpha, gray);\n"),
     ],
     # 0x800000 is a place in memory here, elsewhere a flag
-    "src/game/menu/to/to_224430.c": [("(void *)0x800000", "(void *)EE_ADDR(0x800000)")],
-    "src/game/menu/to/to_2207E8.c": [("#define TO_BUF_WORK_ADDR     0x800000", "#define TO_BUF_WORK_ADDR     EE_ADDR(0x800000)")],
+    "src/game/menu/to/to_world_map.c": [],
+    "src/game/menu/to/to_menu_data.c": [],
     # x / 0 has the largest exponent on the PS2 only
-    "src/game/battle/ms_1AC0B8.c": [
-        ("        if (exp == 0x7F800000) {\n            if ((double)v[2] >= 0.0) {", "        if (v[0] == 0.0f) {\n            if ((double)v[2] >= 0.0) {"),
-        ("        if (exp == 0x7F800000) {\n            if ((double)v[1] >= 0.0) {", "        if (len[1] == 0.0f) {\n            if ((double)v[1] >= 0.0) {"),
+    "src/game/battle/ms_vector.c": [
+        ("        if (exp == FLOAT_EXPONENT_MASK) {\n            if (v[2] >= 0.0) {",
+         "        if (v[0] == 0.0f) {\n            if (v[2] >= 0.0) {"),
+        ("        if (exp == FLOAT_EXPONENT_MASK) {\n            if (v[1] >= 0.0) {",
+         "        if (len[1] == 0.0f) {\n            if (v[1] >= 0.0) {"),
         # without double where float has the same result: all of these floats compared
-        ("float MsRotTransPers(s32 *dst, float *m, float *v, int unusedMode)\n{", "static s32 sixteenths(float v)\n{\n    return v > -134217728.0f && v < 134217728.0f ? (s32)(v * 16.0f) : (s32)(v * 16.0);\n}\n\n"
-         "float MsRotTransPers(s32 *dst, float *m, float *v, int unusedMode)\n{"),
+        ("float MsRotTransPers(s32 *dst, float *matrix, float *point, int unusedMode)\n{",
+         "static s32 sixteenths(float v)\n{\n    return v > -134217728.0f && v < 134217728.0f ? (s32)(v * 16.0f) : (s32)(v * 16.0);\n}\n\n"
+         "float MsRotTransPers(s32 *dst, float *matrix, float *point, int unusedMode)\n{"),
         ("    dst[0] = (s32)(out[0] * 16.0);\n    dst[1] = (s32)(out[1] * 16.0);\n", "    dst[0] = sixteenths(out[0]);\n    dst[1] = sixteenths(out[1]);\n"),
     ],
     # the ripple over the whole picture: its first column reads alpha and ph before they are set; as in the other columns (docs/re/UNDERWATER_SCREEN_PS2.md)
-    "src/game/yi/yi_188D98.c": [
+    "src/game/yi/yiRipple.c": [
         ("    float ph2;\n    float step;\n    float alpha;\n", "    float ph2;\n    float step;\n    float alpha = 1.0f;\n"),
         ("        if (i == 0) {\n            for (j = 0; j < 9; j++) {\n",
          "        if (i == 0) {\n            ph = fmodf(s->fC0DEC, 6.2831855f);\n            for (j = 0; j < 9; j++) {\n"
@@ -361,7 +414,7 @@ PATCHES = {
          "                    alpha = alpha < 0.0f ? 0.0f : alpha > 1.0f ? 1.0f : alpha;\n                }\n"),
     ],
     # the renderer reads the map's palettes again only where something was written (mem_map_colors in src/gfx_mem.c)
-    "src/game/yi/yi_18AA10.c": [
+    "src/game/yi/yiClut.c": [
         ("void yiClutAlloc_init(int mode)\n{\n", "extern u8 gfx_map_colors[YI_PALETTE_COUNT];\n\nvoid yiClutAlloc_init(int mode)\n{\n"),
         ("    p[3] = (count * 0x46) | 0x51000000;\n", "    p[3] = (count * 0x46) | 0x51000000;\n    memset(gfx_map_colors, 1, sizeof gfx_map_colors);\n"),
         ("            sceGsExecStoreImage(&tag, o->source[i].colors);\n", "            sceGsExecStoreImage(&tag, o->source[i].colors);\n            gfx_map_colors[i] = 1;\n"),
@@ -369,7 +422,7 @@ PATCHES = {
         ("    R2Quad *d = &((R2Quad *)o->source[idx].colors)[(sub / 2) * 8 + (sub % 2) * 2];\n\n",
          "    R2Quad *d = &((R2Quad *)o->source[idx].colors)[(sub / 2) * 8 + (sub % 2) * 2];\n\n    gfx_map_colors[idx] = 1;\n"),
     ],
-    "src/game/yi/yi_18B680.c": [
+    "src/game/yi/yiPalette.c": [
         ("void yiColor_TransformMulAdd(u32 *dst, u32 *src, const float *mul, const float *add, int n);\n",
          "void yiColor_TransformMulAdd(u32 *dst, u32 *src, const float *mul, const float *add, int n);\nextern u8 gfx_map_colors[YI_PALETTE_COUNT];\n"),
         ("        yiColor_TransformMulAdd((u32 *)row, (u32 *)row, mul, add, YI_PALETTE_COLORS);\n",
@@ -378,7 +431,7 @@ PATCHES = {
          "        yiColor_TransformMulAdd(p->source[i].colors, p->source[i].colors, mul, add, YI_PALETTE_COLORS);\n        gfx_map_colors[i] = 1;\n"),
     ],
     # no transfer back from the GS
-    "src/game/yi/yi_17A9C0.c": [
+    "src/game/yi/yiArc.c": [
         ("    yiExecStoreImage(&sp, ctx->textureData);", "    sceGsExecStoreImage(&sp, ctx->textureData);"),
     ],
     # the effects' renderers (overlays/p1_md_vu0.h) share this block with the program's lighting functions and have the original places in it
@@ -386,7 +439,7 @@ PATCHES = {
         ("#if defined(_R5900) || defined(__R5900__)\n#define MODEL_EE_LAYOUT 1\n", "#if __SIZEOF_POINTER__ == 4\n#define MODEL_EE_LAYOUT 1\n"),
     ],
     # the renderer converts the map's packets where they lie (vu1_static_batch): the pieces of ground that battle effects cut out come from the new form
-    "src/game/yi/yi_180B70.c": [
+    "src/game/yi/yiOmd.c": [
         ("s32 yiExecVIFpacket(YiVifCtx *ctx, u32 *packet, u32 len)\n{\n",
          "int vu1_batch_vertices(const u32 *d, int at, u32 (*to)[4], int *words);\n\ns32 yiExecVIFpacket(YiVifCtx *ctx, u32 *packet, u32 len)\n{\n"),
         ("        cmd &= 0x7F;\n        if ((cmd & 0x60) == 0x60) {\n",
@@ -427,7 +480,7 @@ PATCHES = {
          "/* The asm also advances verts and attrs, which the caller does not use again */\n"),
         ("((pkt) = opShapeTransform(shape, draw,", "((pkt) = port_shape_transform(shape, draw,"),
     ],
-    "src/game/op/op_2B6B50.c": [
+    "src/game/op/op_md.c": [
         ("#include \"op_shape_vu0.h\"\n", "#include \"op_shape_vu0.h\"\n#include \"gfx_face.h\"\nint port_shape_direct(const OpShapePacket *shape, const ShapeDrawParams *draw);\n"),
         ("            } else {\n                num = 1; /* DEBT(FAKE): as num = 3 above */\n",
          "            } else if (port_shape_direct(shape, draw)) {\n                u32 *words = (u32 *)hdr;\n\n"
@@ -435,18 +488,18 @@ PATCHES = {
          "            } else {\n                num = 1; /* DEBT(FAKE): as num = 3 above */\n"),
     ],
     # the picture behind a model, bent: its faces as links (port_model.c)
-    "src/game/particle/eiProg/ppp_2856F0.c": [
+    "src/game/particle/eiProg/pppMaterial.c": [
         ("    int useCache = req->x40;\n    int readCache = req->x3C;\n    u8 *omd = (u8 *)req->x1C;\n    u8 *pts = (u8 *)req->x44;\n",
          "    extern int port_refract(void *request);\n    int useCache = req->x40;\n    int readCache = req->x3C;\n    u8 *omd = (u8 *)req->x1C;\n    u8 *pts = (u8 *)req->x44;\n"),
         ("    int refractMode;\n\n    spr = (u8 *)op_spr_alloc(0xE0);\n", "    int refractMode;\n\n    if (port_refract(req)) {\n        return;\n    }\n    spr = (u8 *)op_spr_alloc(0xE0);\n")],
     # copies of a shape along a particle's way: port_trail.c has these drawers
-    "src/game/particle/eiProg/ppp_289808.c": [("void KeShpRibbon_Draw(", "static __attribute__((unused)) void ps2_KeShpRibbon_Draw(")],
-    "src/game/particle/particle_288570.c": [("void KeShpTrail_Draw(", "static __attribute__((unused)) void ps2_KeShpTrail_Draw("),
+    "src/game/particle/eiProg/pppRibbon.c": [("void KeShpRibbon_Draw(", "static __attribute__((unused)) void ps2_KeShpRibbon_Draw(")],
+    "src/game/particle/keShapeTrail.c": [("void KeShpTrail_Draw(", "static __attribute__((unused)) void ps2_KeShpTrail_Draw("),
                                              ("void KeShpTrailGrad_Draw(", "static __attribute__((unused)) void ps2_KeShpTrailGrad_Draw(")],
-    "src/game/particle/particle_28D740.c": [("void pppKeShpTailXDraw(", "static __attribute__((unused)) void ps2_pppKeShpTailXDraw(")],
-    "src/game/particle/particle_28FDD8.c": [("void pppKeShpTail2XDraw(", "static __attribute__((unused)) void ps2_pppKeShpTail2XDraw("),
+    "src/game/particle/pppDrawEx.c": [("void pppKeShpTailXDraw(", "static __attribute__((unused)) void ps2_pppKeShpTailXDraw(")],
+    "src/game/particle/pppShapeTail.c": [("void pppKeShpTail2XDraw(", "static __attribute__((unused)) void ps2_pppKeShpTail2XDraw("),
                                              ("void pppKeShpTail3XDraw(", "static __attribute__((unused)) void ps2_pppKeShpTail3XDraw(")],
-    "src/game/op/op_2A2220.c": [
+    "src/game/op/opu_color.c": [
         ("(u8 *)((uptr)p[1] << 16)", "(u8 *)EE_ADDR((uptr)p[1] << 16)"),
         ("(u_long128 *)((uptr)p[1] << 16)", "(u_long128 *)EE_ADDR((uptr)p[1] << 16)"),
     ],
@@ -538,77 +591,107 @@ PATCHES = {
     ],
     # pointers that the game compares with the PS2's memory map
     # the cheats (port_cheats.c)
-    "src/game/battle/ms_1C0C98.c": [
+    "src/game/battle/ms_damage_calc.c": [
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
-        ("    if (((caster->params.specialBuffs >> 3) & 1) && (hit_flags & 1)) {", "    if ((((caster->params.specialBuffs >> 3) & 1) || port_cheat_on(CHEAT_DAMAGE, a0)) && (hit_flags & 1)) {"),
-        ("            dmg = p_dmg[i];\n            if (dmg < -max_dmg) {", "            dmg = port_cheat_damage(a2, i, p_dmg[i]);\n            if (dmg < -max_dmg) {"),
+        ("    if (((caster->params.specialBuffs >> 3) & 1) && (hit_flags & BTL_DAMAGE_HP)) {",
+         "    if ((((caster->params.specialBuffs >> 3) & 1) || port_cheat_on(CHEAT_DAMAGE, casterId)) && (hit_flags & BTL_DAMAGE_HP)) {"),
+        ("            dmg = p_dmg[i];\n            if (dmg < -max_dmg) {",
+         "            dmg = port_cheat_damage(targetId, i, p_dmg[i]);\n            if (dmg < -max_dmg) {"),
         ("        if ((c->params.specialBuffs >> 2) & 1) {\n            mp = 0;", "        if (((c->params.specialBuffs >> 2) & 1) || port_cheat_on(CHEAT_MP, id)) {\n            mp = 0;"),
-        ("            if (hit && btl.f4F == 0) {\n", "            if (hit && btl.f4F == 0 && (((cmd->attackFlags >> 5) & 1) || !port_cheat_safe(a2, j < 0 ? MsCheckStat(i) : MsCheckStatCount(j)))) {\n"),
-        ("                    } else if (c->params.extraStatusResist & bit) {", "                    } else if ((c->params.extraStatusResist & bit) || port_cheat_safe(arg2, st)) {"),
+        ("            if (hit && btl.f4F == 0) {\n",
+         "            if (hit && btl.f4F == 0 && (((cmd->attackFlags >> 5) & 1) || !port_cheat_safe(targetId, j < 0 ? MsCheckStat(i) : MsCheckStatCount(j)))) {\n"),
+        ("                    } else if (c->params.extraStatusResist & bit) {",
+         "                    } else if ((c->params.extraStatusResist & bit) || port_cheat_safe(targetId, st)) {"),
     ],
-    "src/game/battle/ms_1C5E90.c": [
+    "src/game/battle/ms_damage_apply.c": [
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
-        ("void MsSubHP(int a, BtlChr *c, int n, int x, int y, int flags, int z) {\n", "void MsSubHP(int a, BtlChr *c, int n, int x, int y, int flags, int z) {\n    n = port_cheat_damage(a, 0, n);\n"),
+        ("void MsSubHP(int id, BtlChr *c, int hp, int mp, int hitKind, int effectFlags, int displayFlags) {\n",
+         "void MsSubHP(int id, BtlChr *c, int hp, int mp, int hitKind, int effectFlags, int displayFlags) {\n"
+         "    hp = port_cheat_damage(id, 0, hp);\n"),
     ],
-    "src/game/battle/ms_1BA7D0.c": [
-        ("    MsLimitStatusProcess(chr_id, chr, -1);\n    sub->currentHp", "    port_cheat_gear(chr_id, sub->abilityFlags);\n    MsLimitStatusProcess(chr_id, chr, -1);\n    sub->currentHp"),
+    "src/game/battle/ms_chr_param.c": [
+        ("    MsLimitStatusProcess(chr_id, chr, -1);\n    params->currentHp",
+         "    port_cheat_gear(chr_id, params->abilityFlags);\n    MsLimitStatusProcess(chr_id, chr, -1);\n    params->currentHp"),
         ("void MsSetRamChrParam(int chr_id)\n", "void port_cheat_gear(int id, u16 *flags);\n\nvoid MsSetRamChrParam(int chr_id)\n"),
     ],
-    "src/game/battle/ms_1DC7A0.c": [
+    "src/game/battle/ms_reward.c": [
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
         ("        if (btlgetdata.participated[i] == 0 || c->", "        if ((btlgetdata.participated[i] == 0 && !port_cheat_share(i)) || c->"),
-        ("|| (btl.forceHit != 0 && a2->dropRates[i] != 0)) {", "|| ((btl.forceHit != 0 || port_cheat[CHEAT_DROP]) && a2->dropRates[i] != 0)) {"),
-        ("|| (btl.forceHit != 0 && a2->equipmentRate != 0)) {", "|| ((btl.forceHit != 0 || port_cheat[CHEAT_DROP_GEAR]) && a2->equipmentRate != 0)) {"),
+        ("|| (btl.forceHit != 0 && items->dropRates[i] != 0)) {",
+         "|| ((btl.forceHit != 0 || port_cheat[CHEAT_DROP]) && items->dropRates[i] != 0)) {"),
+        ("|| (btl.forceHit != 0 && items->equipmentRate != 0)) {",
+         "|| ((btl.forceHit != 0 || port_cheat[CHEAT_DROP_GEAR]) && items->equipmentRate != 0)) {"),
     ],
-    "src/game/battle/ms_1D8C28.c": [
+    "src/game/battle/ms_turn.c": [
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
-        ("            n += MsSaveItemUse(tmp, v);", "            n += port_item_use(tmp, v);"),
-        ("        BattleStatusEffect *e;\n\n        for (i = 0; i < 31; i++) {\n            BtlChr *d = MsGetChr(i);\n            if (d->params.statusTurns[BTL_REGEN]",
-         "        BattleStatusEffect *e;\n\n        port_cheat_action();\n        for (i = 0; i < 31; i++) {\n            BtlChr *d = MsGetChr(i);\n            if (d->params.statusTurns[BTL_REGEN]"),
+        ("            n += MsSaveItemUse(tmp, delta);", "            n += port_item_use(tmp, delta);"),
+        ("        BattleStatusEffect *e;\n\n        for (i = 0; i < BTL_CHR_MAX; i++) {\n            BtlChr *d = MsGetChr(i);\n"
+         "            if (d->params.statusTurns[BTL_REGEN]",
+         "        BattleStatusEffect *e;\n\n        port_cheat_action();\n        for (i = 0; i < BTL_CHR_MAX; i++) {\n"
+         "            BtlChr *d = MsGetChr(i);\n            if (d->params.statusTurns[BTL_REGEN]"),
     ],
-    "src/game/battle/ms_1E2360.c": [
+    "src/game/battle/ms_limit.c": [
+        ("    MIX_TABLE_FILE = 32,\n    MIX_TABLE_ADDR = EE_ADDR(0x01ef0000)\n};\n", "    MIX_TABLE_FILE = 32\n};\n#define MIX_TABLE_ADDR EE_ADDR(0x01ef0000)\n"),
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
         ("            MsSaveItemUse(items[0], -1);\n            cmd = items[0];", "            port_item_use(items[0], -1);\n            cmd = items[0];"),
         ("            MsSaveItemUse(items[0], -1);\n            MsSaveItemUse(items[1], -1);", "            port_item_use(items[0], -1);\n            port_item_use(items[1], -1);"),
     ],
-    "src/game/battle/ms_1E08F0.c": [
+    "src/game/battle/ms_motion_event.c": [
         ("        AddMonsterCapture(id, 1);\n    }\n    MsMessageCueRegist", "        AddMonsterCapture(id, port_cheat[CHEAT_TEN] ? 10 : 1);\n    }\n    MsMessageCueRegist"),
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
     ],
-    "src/game/abm/ei_258140.c": [
+    "src/game/abm/abmap_data.c": [
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
         ("            if (MsSaveItemUse(item, -1) == 0) {", "            if (port_item_use(item, -1) == 0) {"),
     ],
-    "src/game/menu/tk/tk_2315E8.c": [
+    "src/game/menu/tk/tk_kaizou.c": [
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
         ("MsSaveItemUse(upgrade->materialId, -upgrade->amount);", "MsSaveItemUse(upgrade->materialId, -port_cost(upgrade->amount));"),
         ("        cost = upgrade->amount;", "        cost = port_cost(upgrade->amount);"),
         ("void MenuKaizou_DrawStatusBG(int level)\n{", "void port_menu_part(int x, int y, int w, int h, u32 left, u32 right);\n\nvoid MenuKaizou_DrawStatusBG(int level)\n{"),
-        ("        TkMn2DrawRect(0, g_TkMenuKaizouIconPosY, 0x200,", "        port_menu_part(0, g_TkMenuKaizouIconPosY, 0x200,"),
+        ("        TkMn2DrawRect(0, g_TkMenuKaizouIconPosY, MENU_SCREEN_W,",
+         "        port_menu_part(0, g_TkMenuKaizouIconPosY, MENU_SCREEN_W,"),
+    ],
+    "src/game/snd/snd_status.c": [
+        ("    SqsSoundMuteSet(a, b);", "    extern int port_quiet;\n\n    port_quiet = b;\n    SqsSoundMuteSet(a, b);"),
     ],
     # the page "Config" with the port's own rows (port_config.c)
-    "src/game/menu/tk/tk_234A30.c": [
-        ("#include \"ffx/op_pad.h\"\n", "#include \"ffx/op_pad.h\"\n#include \"ffx/port_keys.h\"\n\nvoid port_config_rows(void);\nu8 *port_config_text(int id);\n"
-         "u32 port_config_pad(u32 pressed, u32 repeated);\nint port_config_confirm(u32 pressed);\nint port_config_top(void);\nvoid port_config_scroll_bar(void);\nvoid port_config_bar(int row, int x, int y, int width);\n"
-         "int port_config_values(MenuConfigItem *item, int row, FlagRec *plate);\nint port_colors_step(u32 pressed, u32 repeated);\nint port_colors_draw(void);\n"),
+    "src/game/menu/tk/tk_config.c": [
+        ("#include \"ffx/op_pad.h\"\n#include \"ffx/menu_queue.h\"\n\n/* Early releases always show nine rows, including the HDD option. */\n"
+         "#ifdef FFX_MSG_EARLY\n#define CONFIG_ROWS 9\n#define CONFIG_ITEMS g_TkMenuConfigRowListOtherLangHdd\n#else\n"
+         "#define CONFIG_ROWS g_TkMenuConfigRows\n#define CONFIG_ITEMS g_TkMenuConfigRowList\n#endif\n",
+         "#include \"ffx/op_pad.h\"\n#include \"ffx/port_keys.h\"\n\nvoid port_config_rows(void);\nu8 *port_config_text(int id);\n"
+         "u32 port_config_pad(u32 pressed, u32 repeated);\nint port_config_confirm(u32 pressed);\nint port_config_top(void);\n"
+         "void port_config_scroll_bar(void);\nvoid port_config_bar(int row, int x, int y, int width);\n"
+         "int port_config_values(MenuConfigItem *item, int row, FlagRec *plate);\nint port_config_wider(MenuConfigItem *item);\nint port_config_alone(MenuConfigItem *item, int row);\nint port_colors_step(u32 pressed, u32 repeated);\n"
+         "int port_colors_draw(void);\n#include \"ffx/menu_queue.h\"\n\n/* Early releases always show nine rows, including the HDD option. */\n"
+         "#ifdef FFX_MSG_EARLY\n#define CONFIG_ROWS 9\n#define CONFIG_ITEMS g_TkMenuConfigRowListOtherLangHdd\n#else\n"
+         "#define CONFIG_ROWS g_TkMenuConfigRows\n#define CONFIG_ITEMS g_TkMenuConfigRowList\n#endif\n"),
         ("        case 3:\n            if (rep & OP_PAD_UP) {", "        case 3:\n            if (port_colors_step(trg, rep)) {\n            } else if (rep & OP_PAD_UP) {"),
         ("                if (trg & OP_PAD_RIGHT) {", "                if (port_config_pad(trg, rep) & OP_PAD_RIGHT) {"),
         ("            } else {\n                if (trg & OP_PAD_LEFT) {", "            } else {\n                if (port_config_confirm(trg)) {\n                    SndSepPlaySimple(0x80000001);\n                }\n                if (port_config_pad(trg, rep) & OP_PAD_LEFT) {"),
-        ("                if (trg & OP_PAD_CROSS) {\n", "                if (trg & OP_PAD_CROSS) {\n                    config_row(CONFIG_ROWS, 0);\n"),
+        ("                if (trg & OP_PAD_CROSS) {\n#ifdef FFX_MSG_EARLY\n                    SndSepPlaySimple(0x80000004);\n#endif\n",
+         "                if (trg & OP_PAD_CROSS) {\n                    config_row(CONFIG_ROWS, 0);\n#ifdef FFX_MSG_EARLY\n"
+         "                    SndSepPlaySimple(0x80000004);\n#endif\n"),
         ("TkMn2DrawMesL(textX, textY, TkMenuConfigMes(item->title), 0);", "TkMn2DrawMesL(textX, textY, port_config_text(item->title), 0);"),
+        ("    TkMn2DrawCommonPlateR(&plate);\n    textX", "    plate.rect[2] += port_config_wider(item);\n    TkMn2DrawCommonPlateR(&plate);\n    textX"),
+        ("    plate.rect[0] += g_TkMenuConfigRowPos[0];\n", "    if (port_config_alone(item, row)) {\n        return;\n    }\n    plate.rect[0] += g_TkMenuConfigRowPos[0];\n"),
         ("    dim = item->enabled == 0;\n", "    if (port_config_values(item, row, &plate)) {\n        return;\n    }\n    dim = item->enabled == 0;\n"),
         ("            TkMn2DrawEntryBar(row, textX, textY, width);", "            port_config_bar(row, textX, textY, width);"),
-        ("    int i;\n\n    for (i = 0; i < g_TkMenuConfigRows; i++) {\n        MenuConfig_DrawOptionRow(0, 0, i);\n        TkMn2DrawKickSyncPacket2();\n    }\n",
-         "    int i, top = port_config_top();\n\n    if (port_colors_draw()) {\n        return;\n    }\n    for (i = top; i < top + 8 && i < g_TkMenuConfigRows; i++) {\n"
-         "        MenuConfig_DrawOptionRow(0, -top * (g_TkMenuConfigRowStepY - 5), i);\n        TkMn2DrawKickSyncPacket2();\n    }\n    port_config_scroll_bar();\n"),
+        ("    int i;\n\n    for (i = 0; i < CONFIG_ROWS; i++) {\n        MenuConfig_DrawOptionRow(0, 0, i);\n"
+         "        TkMn2DrawKickSyncPacket2();\n    }\n",
+         "    int i, top = port_config_top();\n\n    if (port_colors_draw()) {\n        return;\n    }\n"
+         "    for (i = top; i < top + CONFIG_SHOWN && i < CONFIG_ROWS; i++) {\n"
+         "        MenuConfig_DrawOptionRow(0, -top * (g_TkMenuConfigRowStepY - 5), i);\n        TkMn2DrawKickSyncPacket2();\n    }\n"
+         "    port_config_scroll_bar();\n"),
         ("    MenuConfig_LoadLayout();\n}\n\nvoid MenuConfig_Open", "    port_config_rows();\n    MenuConfig_LoadLayout();\n}\n\nvoid MenuConfig_Open"),
     ],
-    "src/game/menu/tk/tk_224930.c": [
+    "src/game/menu/tk/tk_mn2.c": [
         ("g_TkMn2DrawCursor < 0x2000000", "g_TkMn2DrawCursor < EE_ADDR(0x2000000)"),
         ("                    if (state == TK_ROW_KAIZOU && have < upgrade->amount) {", "                    if (state == TK_ROW_KAIZOU && have < port_cost(upgrade->amount)) {"),
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
     ],
-    "src/game/op/op_2B1E08.c": [
+    "src/game/op/op_ot.c": [
         # bit 31 again (see dma_channel.h): the CPU writes the pixels through this address, and the PSP allows no program an address with it
         ("        u32 offset = 0x80000000;\n", "        u32 offset = 0;\n"),
         ("        offset = 0x80000000;\n", "        offset = 0;\n"),
@@ -634,10 +717,9 @@ PATCHES = {
          "    gfx_bucket_used(&g_OpModelOrderingTableEndTag);\n    gfx_bucket_used(&g_OpWotChainEndTag);\n    gfx_bucket_used(&g_OpOtBucketLastEndTag);\n"),
         ("    OpChain10 *bucket;\n    s32 i;\n\n    for (bucket = g_OpWotBucket, i = 0; i < OP_WOT_BUCKET_COUNT; i++, bucket++) {\n        U128_SET(*(u_long128 *)bucket, DMA_TAG_NEXT(0));\n        OP_BUCKET_LINK(bucket, bucket + 1);\n    }\n",
          "    s32 from = g_OpWotBucket - g_OpOtBucketMain;\n\n    empty_buckets(from, from + OP_WOT_BUCKET_COUNT);\n"),
-        ("    last = head->last;\n    last->next = pkt;\n    OP_BUCKET_APPEND(head, pkt);\n", "    last = head->last;\n    last->next = pkt;\n    OP_BUCKET_APPEND(head, pkt);\n    gfx_bucket_used(head);\n"),
-    ],
+        ],
     # the menus' parts and gauges without double, which the CPU has not; the results are the same (all of the possible inputs compared)
-    "src/game/menu/to/to_1FA0E8.c": [
+    "src/game/menu/to/to_shape.c": [
         # the windows' colors (port_colors.c)
         ("void TOMkpShapePartIndexXYWHC2(int id, int x, int y, int w, int h, int c0, int c1);\n",
          "void TOMkpShapePartIndexXYWHC2(int id, int x, int y, int w, int h, int c0, int c1);\nextern int port_colors_on;\nvoid *port_window(void *list, int x, int y, int w, int h, u32 left, u32 right);\n"),
@@ -653,27 +735,27 @@ PATCHES = {
         ("            dx0 = (dx0 / 100.0) * prim->x2;\n            dx1 = (dx1 / 100.0) * prim->x2;\n", "            dx0 = scaled(dx0, prim->x2);\n            dx1 = scaled(dx1, prim->x2);\n"),
         ("            dy0 = (dy0 / 100.0) * prim->y2;\n            dy1 = (dy1 / 100.0) * prim->y2;\n", "            dy0 = scaled(dy0, prim->y2);\n            dy1 = scaled(dy1, prim->y2);\n"),
     ],
-    "src/game/menu/to/to_216FA0.c": [
+    "src/game/menu/to/to_btl_message.c": [
         ("    double max;\n    double gauge;\n\n    frameRect[0] = x;", "    int max;\n    int gauge;\n\n    frameRect[0] = x;"),
         ("    max = (double)MsGetChrLimitGaugeMax(chr);\n    gauge = (double)MsGetChrLimitGauge(chr);\n    if (max != 0.0 && gauge != 0.0) {",
          "    max = MsGetChrLimitGaugeMax(chr);\n    gauge = MsGetChrLimitGauge(chr);\n    if (max != 0 && gauge != 0) {"),
         ("            double ratio = gauge * (double)w / max;\n\n            TODrawBoxXYWHC2FW(fillRect[0], fillRect[1], (int)ratio,", "            int ratio = gauge * w / max;\n\n            TODrawBoxXYWHC2FW(fillRect[0], fillRect[1], ratio,"),
     ],
     # effects that link their packets themselves
-    "overlays/draw_shards.inc.c": [
+    "overlays/shared/draw/shards_draw.inc.c": [
         ("extern OpChain10 g_OpModelOrderingTable[];\n", "extern OpChain10 g_OpModelOrderingTable[];\n#include \"gfx_face.h\"\n"),
         ("        bucket->last->next = (void *)out;\n", "        gfx_bucket_used(bucket);\n        bucket->last->next = (void *)out;\n"),
     ],
-    "src/game/op/op_2967E8.c": [
+    "src/game/op/op_effect.c": [
         ("        register u_long128 ones  = -1;", "        u_long128 ones = { ~0ULL, ~0ULL };"),
     ],
     # link-time addresses are no constant expressions
-    "src/game/op/opu/opu_2A43D8.c": [
+    "src/game/op/opu/opu_model.c": [
         ("enum {\n    MDC_BREAK_BASE = EE_ADDR(0x1B00000),\n", "#define MDC_BREAK_BASE EE_ADDR(0x1B00000)\nenum {\n"),
         ("    MDC_BREAK_SLOTS = 3,\n    MDC_BREAK_MODEL = MDC_BREAK_BASE + MDC_BREAK_SLOTS * MDC_BREAK_STRIDE\n};",
          "    MDC_BREAK_SLOTS = 3\n};\n#define MDC_BREAK_MODEL (MDC_BREAK_BASE + MDC_BREAK_SLOTS * MDC_BREAK_STRIDE)"),
     ],
-    "src/game/op/opu/opu_2A6FE8.c": [
+    "src/game/op/opu/opu_battle.c": [
         ("ENC_RAYS = 2 * (512 + 416), ENC_RAY_ADDRESS = EE_ADDR(0x1D00000) };",
          "ENC_RAYS = 2 * (512 + 416) };\n#define ENC_RAY_ADDRESS EE_ADDR(0x1D00000)"),
     ],
@@ -687,23 +769,23 @@ PATCHES = {
          "#define g_TkMenuSaveSlotStates mc_slot_state\n#define g_TkMenuSaveSlotUsedKB mc_slot_kb\n"
          "#define g_TkMenuSaveScanSlot mc_scan_slot"),
     ],
-    "src/game/tk/tk_2D9188.c": [
+    "src/game/tk/tk_iop.c": [
         ("    arg0[n - 1] = '?';\n    arg0[n - 2] = '?';", "    arg0[n - 2] = '*';\n    arg0[n - 1] = 0;"),
     ],
-    "src/game/menu/tk/tk_226BF0.c": [
+    "src/game/menu/tk/tk_mn2_draw.c": [
         ("void TkMn2DrawCommonWindow(FlagRec *plate)\n{", "void *port_plate_window(void *list, FlagRec *plate);\n\nvoid TkMn2DrawCommonWindow(FlagRec *plate)\n{"),
         ("TOAdpWindowFrame(packet + 1, plate->rect[0], plate->rect[1], plate->rect[2], plate->rect[3], plate->color0, plate->color1);", "port_plate_window(packet + 1, plate);"),
     ],
-    "src/game/menu/tk/tk_228B08.c": [
+    "src/game/menu/tk/tk_status.c": [
         ("int TkMn2DrawStatusBG(int ratio, int mode)\n{", "void port_menu_part(int x, int y, int w, int h, u32 left, u32 right);\n\nint TkMn2DrawStatusBG(int ratio, int mode)\n{"),
         ("        TkMn2DrawRect(0, top, MENU_SCREEN_W, MENU_SCREEN_H - top, color0, color1);", "        port_menu_part(0, top, MENU_SCREEN_W, MENU_SCREEN_H - top, color0, color1);"),
     ],
-    "src/game/menu/to/to_210340.c": [
+    "src/game/menu/to/to_btl_command.c": [
         ("/* Frame and scroll bar. The rows", "void port_list_box(int x, int y, int w, int h, u32 left, u32 right);\n\n/* Frame and scroll bar. The rows"),
         ("    rowCount = (last + window->cols) / window->cols;\n    TODrawBoxXYWHC2(", "    rowCount = (last + window->cols) / window->cols;\n    port_list_box("),
         ("    window->area[3] = window->area[1] + totalH;\n    TODrawBoxXYWHC2(", "    window->area[3] = window->area[1] + totalH;\n    port_list_box("),
     ],
-    "src/game/menu/tk/tk_232C88.c": [
+    "src/game/menu/tk/tk_name.c": [
         ("    plate = g_TkMenuNameEntryFramePlate;\n    TkMn2DrawCommonWindow(&plate);", "    plate = g_TkMenuNameEntryFramePlate;\n    port_name_window(&plate);"),
         ("void MenuNameEntry_Draw(Task *window)\n{", "void port_name_window(FlagRec *plate);\n\nvoid MenuNameEntry_Draw(Task *window)\n{"),
         # the PSP's keyboard (port_dialogs.c)
@@ -717,24 +799,29 @@ PATCHES = {
         ("    MenuNameEntry_DrawTypedName(window);\n    MenuNameEntry_DrawKeys(window);\n    MenuNameEntry_DrawKeyCursor(window, 0, 0);\n",
          "    if (!port_name_open()) {\n        MenuNameEntry_DrawTypedName(window);\n    }\n    if (!port_name_dialog()) {\n        MenuNameEntry_DrawKeys(window);\n        MenuNameEntry_DrawKeyCursor(window, 0, 0);\n    }\n"),
     ],
-    "src/game/menu/tk/tk_23CBD0.c": [
+    "src/game/menu/tk/tk_save.c": [
         # save_mode=psp: the PSP's lists instead of the choice of the card and the list of its files
-        ("void TkMenuCtrlSaveLoad(Task *t)\n{", "int savedata_step(int save, void *file, int *slot);\n\nvoid TkMenuCtrlSaveLoad(Task *t)\n{"),
-        ("        GetCD();\n        *state = 9;\n        st = 9;\n        goto loop; /* goto: state machine, not a loop (docs/GOTO_EVIDENCE.md) */\n    case 9:\n",
-         "        GetCD();\n        *state = 0x100;\n    case 0x100:\n        if (MenuSaveLoad_FinishSyncToggle() == 0) {\n            break;\n        }\n"
-         "        *state = 0x101;\n    case 0x101: {\n        int slot = 0;\n\n"
-         "        switch (savedata_step(g_TkMenuLoadMode != 0, MENU_SAVE_FILE, &slot)) {\n        case 0:\n            *state = 9;\n            break;\n"
-         "        case 2:\n            g_TkMenuSaveChoiceRow = 0;\n            EE_PROTO(int (*)(int), TkMcSetExecPort)(0);\n            g_TkMenuSaveSelectedSlot = slot;\n"
-         "            mc_slots_clear(g_TkMenuLoadMode != 0);\n            mc_slot_saved(slot);\n            memcpy(TkMenuGetSaveFileInfo(slot), MENU_SAVE_FILE, sizeof(SaveSummary));\n"
-         "            if (g_TkMenuLoadMode == 0) {\n                *state = 0x68; /* as after reading it from the card */\n                break;\n            }\n"
-         "            g_TkMenuSaveLoadDoneFlag = 1;\n            TkMcSetLoadFilePos(0, slot);\n            PLAY_SE(0x8000002B);\n            *state = 0x6D;\n            break;\n"
-         "        case 3:\n            *state = 0x6D;\n            break;\n        }\n        break;\n    }\n    case 9:\n"),
+        ("void TkMenuCtrlSaveLoad(V5Proc *menu)\n{",
+         "int savedata_step(int save, void *file, int *slot);\n\nvoid TkMenuCtrlSaveLoad(V5Proc *menu)\n{"),
+        ("        GetCD();\n        *state = SAVE_OPEN_CHOICE;\n        st = SAVE_OPEN_CHOICE;\n"
+         "        goto loop; /* goto: state machine, not a loop (docs/GOTO_EVIDENCE.md) */\n    case SAVE_OPEN_CHOICE:\n",
+         "        GetCD();\n        *state = 0x100;\n    case 0x100:\n        if (MenuSaveLoad_FinishSyncToggle() == 0) {\n            break;\n"
+         "        }\n        *state = 0x101;\n    case 0x101: {\n        int slot = 0;\n\n"
+         "        switch (savedata_step(g_TkMenuWritingSave != 0, MENU_SAVE_FILE, &slot)) {\n        case 0:\n"
+         "            *state = SAVE_OPEN_CHOICE;\n            break;\n        case 2:\n            g_TkMenuSaveChoiceRow = 0;\n"
+         "            EE_PROTO(int (*)(int), TkMcSetExecPort)(0);\n            g_TkMenuSaveSelectedSlot = slot;\n"
+         "            mc_slots_clear(g_TkMenuWritingSave != 0);\n            mc_slot_saved(slot);\n"
+         "            memcpy(TkMenuGetSaveFileInfo(slot), MENU_SAVE_FILE, sizeof(SaveSummary));\n            if (g_TkMenuWritingSave == 0) {\n"
+         "                *state = SAVE_APPLY_DATA; /* as after reading it from the card */\n                break;\n            }\n"
+         "            g_TkMenuSaveLoadDoneFlag = 1;\n            TkMcSetLoadFilePos(0, slot);\n            PLAY_SE(0x8000002B);\n"
+         "            *state = SAVE_FADE_OUT;\n            break;\n        case 3:\n            *state = SAVE_FADE_OUT;\n            break;\n"
+         "        }\n        break;\n    }\n    case SAVE_OPEN_CHOICE:\n"),
         ("    return &MENU_SAVE_LIST[index];", "    return mc_slot_head(slot);"),
         ("extern u8 g_TkMenuSaveSlotUsedKB[];\n", ""),
-        ("for (i = 0; i < 99; i++, p++)", "for (i = 0; i < mc_slots; i++, p++)"),
-        ("    t->itemCount = 0x63;\n    t->selection = 0;", "    t->itemCount = mc_slots;\n    t->selection = 0;"),
+        ("for (i = 0; i < SAVE_FILE_COUNT; i++, status++)", "for (i = 0; i < mc_slots; i++, status++)"),
+        ("    t->itemCount = SAVE_FILE_COUNT;\n    t->selection = 0;", "    t->itemCount = mc_slots;\n    t->selection = 0;"),
         ("((g_AtelCardSlotUsedMask[g_TkMenuSaveScanSlot / 32] >> (g_TkMenuSaveScanSlot % 32)) & 1) == 0", "!mc_slot_used(g_TkMenuSaveScanSlot)"),
-        ("++g_TkMenuSaveScanSlot < 99", "++g_TkMenuSaveScanSlot < mc_slots"),
+        ("++g_TkMenuSaveScanSlot < SAVE_FILE_COUNT", "++g_TkMenuSaveScanSlot < mc_slots"),
         # a plain file's head at once, not in the eight steps of a card
         ("        r = TkMcGetDir(path, 0, 1, &g_TkMenuMcDirInfo);\n",
          "        r = mc_slot_read(g_TkMenuSaveScanSlot);\n        if (r != 0) {\n            SaveSummary *rec = TkMenuGetSaveFileInfo(g_TkMenuSaveScanSlot);\n\n"
@@ -743,39 +830,49 @@ PATCHES = {
          "                g_TkMenuSaveLatestSlot = g_TkMenuSaveScanSlot;\n            }\n            g_TkMenuSaveScanState = 9;\n            goto loop;\n        }\n"
          "        r = TkMcGetDir(path, 0, 1, &g_TkMenuMcDirInfo);\n"),
         # after loading from a row that the list for saving does not have
-        ("        w->selection = g_TkMenuSaveCursorSlot;\n", "        if (g_TkMenuSaveCursorSlot >= mc_slots) {\n            g_TkMenuSaveCursorSlot = mc_slots - 1;\n        }\n"
-         "        w->selection = g_TkMenuSaveCursorSlot;\n"),
+        ("        list->selection = g_TkMenuSaveCursorSlot;\n",
+         "        if (g_TkMenuSaveCursorSlot >= mc_slots) {\n            g_TkMenuSaveCursorSlot = mc_slots - 1;\n        }\n"
+         "        list->selection = g_TkMenuSaveCursorSlot;\n"),
         ("void TkMenuCopyLoadedSave(SaveData *dst, SaveFile *src)\n{\n", "void port_save_adapt(SaveData *save);\n\nvoid TkMenuCopyLoadedSave(SaveData *dst, SaveFile *src)\n{\n    port_save_adapt(&src->body);\n"),
         ("        TkMenuSaveLoadCloseWindow2();\n", "        TkMenuSaveLoadCloseWindow2();\n        mc_slots_done();\n"),
-        ("        for (i = 3; i >= 0; i--) {\n            g_AtelCardSlotUsedMask[i] = 0;\n        }", "        mc_slots_clear(g_TkMenuLoadMode != 0);"),
-        ("            int slot = TkParseLast2Digits(g_AtelCardDirEntry.name);\n\n            g_AtelCardSlotUsedMask[slot / 32] |= 1 << slot;",
+        ("        for (i = 3; i >= 0; i--) {\n            g_AtelCardSlotUsedMask[i] = 0;\n        }",
+         "        mc_slots_clear(g_TkMenuWritingSave != 0);"),
+        ("            int slot = TkParseLast2Digits(g_AtelCardDirEntry.name);\n\n            SAVE_TRACE(g_MenuSaveTraceCacheEntry, slot);\n"
+         "            /* EE variable shifts take the low five bits of the slot. */\n"
+         "            g_AtelCardSlotUsedMask[slot / 32] |= 1U << (slot HOST_ONLY(& 31));",
          "            mc_slot_mark(g_AtelCardDirEntry.name);"),
-        ("        g_TkMenuSaveSlotStates[g_TkMenuSaveSelectedSlot] = 1;\n",
+        ("        g_TkMenuSaveSlotStates[g_TkMenuSaveSelectedSlot] = SAVE_SLOT_VALID;\n",
          "        g_TkMenuSaveFileWindow->itemCount = mc_slot_saved(g_TkMenuSaveSelectedSlot);\n"
-         "        g_TkMenuSaveSlotStates[g_TkMenuSaveSelectedSlot] = 1;\n"),
+         "        g_TkMenuSaveSlotStates[g_TkMenuSaveSelectedSlot] = SAVE_SLOT_VALID;\n"),
     ],
-    "src/game/atel/atel_12F740.c": [
-        ("extern s32 g_AtelCardSlotUsedMask[4];",
-         "extern int mc_slots;\nvoid mc_slots_clear(int saving);\nvoid mc_slots_done(void);\nvoid mc_slot_mark(const char *name);\nint mc_slot_used(int slot);"),
-        ("        int i;\n        for (i = 0; i < 4; i++) {\n            g_AtelCardSlotUsedMask[i] = 0;\n        }", "        mc_slots_clear(0);"),
-        ("    case 0x12:\n        ret = ATEL_POLL_DONE", "    case 0x12:\n        mc_slots_done();\n        ret = ATEL_POLL_DONE"),
-        ("            int idx = TkParseLast2Digits(g_AtelCardDirEntry.name);\n            g_AtelCardSlotUsedMask[idx / 32] |= 1 << idx;",
+    "src/game/atel/atel_cmd_field.c": [
+        ("extern s32 g_AtelCardSlotUsedMask[DICT_SLOT_WORDS];",
+         "extern int mc_slots;\nvoid mc_slots_clear(int saving);\nvoid mc_slots_done(void);\nvoid mc_slot_mark(const char *name);\n"
+         "int mc_slot_used(int slot);"),
+        ("        int i;\n        for (i = 0; i < DICT_SLOT_WORDS; i++) {\n            g_AtelCardSlotUsedMask[i] = 0;\n        }",
+         "        mc_slots_clear(0);"),
+        ("    case DICT_FINISH:\n        poll = ATEL_POLL_DONE",
+         "    case DICT_FINISH:\n        mc_slots_done();\n        poll = ATEL_POLL_DONE"),
+        ("            int slot = TkParseLast2Digits(g_AtelCardDirEntry.name);\n            ATEL_TRACE(g_AtelTraceCardCacheEntry, slot);\n"
+         "            /* EE variable shifts already use the low five bits, like the\n"
+         "             * same slot scan in tk_save.c. Explicit masks add two andi. */\n"
+         "            g_AtelCardSlotUsedMask[slot / 32] |= 1U << (slot HOST_ONLY(& 31));",
          "            mc_slot_mark(g_AtelCardDirEntry.name);"),
-        ("op->card.slot >= 0x63", "op->card.slot >= mc_slots"),
-        ("!((g_AtelCardSlotUsedMask[idx / 32] >> idx) & 1)", "!mc_slot_used(idx)"),
+        ("op->card.slot >= SAVE_FILE_COUNT", "op->card.slot >= mc_slots"),
+        ("!((g_AtelCardSlotUsedMask[slot / 32] >> (slot HOST_ONLY(& 31))) & 1)", "!mc_slot_used(slot)"),
     ],
     # the battle effects' files: their native code and the pointers in their data (src/overlay.c)
-    "src/game/battle/ms_1CCC10.c": [
+    "src/game/battle/ms_effect.c": [
         ("void MsEffectReadDone(CdReadRequest *req) {\n", "void overlay_loaded(int index, int size);\n\nvoid MsEffectReadDone(CdReadRequest *req) {\n    overlay_loaded(req->file_id, req->size);\n"),
         ("void MsEventEffectReadDone(CdReadRequest *req) {\n", "void MsEventEffectReadDone(CdReadRequest *req) {\n    overlay_loaded(req->file_id, req->size);\n"),
     ],
     # overlays: the addresses in the packet are numbers here
-    "overlays/vu0_overlay.h": [
+    "overlays/shared/draw/vu0_overlay.h": [
         ("        u8 *_p = (buf)->cur.p; \\\n", "        u8 *_p = (u8 *)(buf)->cur; \\\n"),
         ("        (buf)->last.p = _p; \\\n", "        (buf)->last = (uptr)_p; \\\n"),
         ("        (buf)->cur.p = _p; \\\n    } while (0)", "        (buf)->cur = (uptr)_p; \\\n    } while (0)"),
     ],
-    "overlays/group11/09193/point_distance.h": [
+    "overlays/shared/math/point_distance.h": [
         ("    float tmp[4] __attribute__((aligned(16)));\n"
          "    float result;\n"
          "\n"
@@ -800,14 +897,14 @@ PATCHES = {
          "    VF(\"vdot.t S700, C700, C700\\n\\tvsqrt.s S700, S700\");\n    return VF_OUT(\"S700\");\n"),
     ],
     # the developers' error screen of one effect draws with the PS2's own display buffers: report the error instead
-    "overlays/group11/09559/ovl_09559_01b01768.c": [
+    "overlays/shared/debug/debug_pause.c": [
         ("void effect_debug_error_screen(int error, int file, int line) {\n",
          "void host_fatal(const char *format, ...) __attribute__((noreturn));\nvoid effect_debug_error_screen(int error, int file, int line) {\n"
          "    host_fatal(\"battle effect: %s, file %d, line %d\", g_error_status_names[error], file, line);\n}\n\n"
          "static __inline__ void original_error_screen(int error, int file, int line) {\n"),
     ],
     # the decomp has no C code for the effect's first step (0x01B00558, in front of its first unit): translated from the machine code
-    "overlays/group11/09357/ovl_09357_main.c": [
+    "overlays/group11/09357_flamethrower/scene.c": [
         ("extern void flamethrower_init_aim_seq(W3Task *t);\n", "static void flamethrower_init_aim_seq(W3Task *t);\n"),
         ("int rcef_ovl_init(int eff_id)\n{\n",
          "extern float acosf(float);\n\n"
@@ -827,33 +924,33 @@ PATCHES = {
          "int rcef_ovl_init(int eff_id)\n{\n"),
     ],
     # calls that leave out an argument: on the EE the callee finds the caller's own first argument in the register
-    "overlays/group11/09206/ovl_09206_thunk.c": [
+    "overlays/shared/camera/camera_callback.c": [
         ("    effect_camera_update_all();", "    ((void (*)(P8Task *))effect_camera_update_all)(task);"),
     ],
-    "overlays/shared/func_01B01500_09351_body.inc.c": [("    effect_targets_init_battle();", "    effect_targets_init_battle(a0);")],
-    "overlays/group11/09351/ovl_09351_01b01500.c": [
+    "overlays/group11/09351_hellfire/hellfire_effect_init.inc.c": [("    effect_targets_init_battle();", "    effect_targets_init_battle(a0);")],
+    "overlays/group11/09351_hellfire/effect_init.c": [
         ("extern void effect_targets_init_battle(void);", "extern void effect_targets_init_battle(s32);"),
     ],
-    "overlays/group11/09649/ovl_09649_0c00.c": [
+    "overlays/group11/09649_hellfire_short/effect_init.c": [
         ("extern void effect_targets_init_battle(void);", "extern void effect_targets_init_battle(s32);"),
     ],
-    "overlays/group11/09047/ovl_09047_p6_2fa0.c": [
+    "overlays/shared/ego/base_effect_init.c": [
         ("extern void ego_targets_init(void);", "extern void ego_targets_init(int);"),
         ("int ego_effect_init(void)", "int ego_effect_init(int eff_id)"),
         ("    ego_targets_init();", "    ego_targets_init(eff_id);"),
     ],
-    "overlays/group11/09386/ovl_09386_3b00.c": [
+    "overlays/shared/ego/heap_init.c": [
         ("extern void ego_targets_init(void);", "extern void ego_targets_init(int);"),
         ("int ego_effect_init_512k(void)", "int ego_effect_init_512k(int eff_id)"),
         ("    ego_targets_init();", "    ego_targets_init(eff_id);"),
     ],
     # the sixth argument is what the register held on the EE; the main program makes 1 of anything too small
-    "overlays/group11/09088/ovl_09088_12c8.c": [
+    "overlays/group11/09088/target_appearance.c": [
         ("extern int MsSetChrDirTarget(int, int, int, int, int);", "extern int MsSetChrDirTarget(int, int, int, int, int, int);"),
         ("    MsSetChrDirTarget(g_targets.caster, 2, p, a1, a2);", "    MsSetChrDirTarget(g_targets.caster, 2, p, a1, a2, 0);"),
     ],
     # calls without a prototype in scope
-    "src/game/op/op_2CEFF0.c": [
+    "src/game/op/op_texture.c": [
         ("extern u64 g_GsEnvFrameEntry;", "extern u64 g_GsEnvFrameEntry;\nvoid op_packet_add_ot_main(OpChain10 *, int, int, int);"),
     ],
     "include/ffx/btl_menu_window.h": [
@@ -920,7 +1017,8 @@ PATCHES = {
          "        runMovieDecoder(g_MovieDecodeWork->decoderStack, sizeof(g_MovieDecodeWork->decoderStack), MovieViewer_IntraDecode, 0);\n"
          "    } else {\n        runMovieDecoder(g_MovieDecodeWork->decoderStack, sizeof(g_MovieDecodeWork->decoderStack), MovieViewer_PredictedDecode, 0);\n"
          "    }\n", "    MoviePort_Picture();\n"),
-        ("            MovieViewer_PictureSetup();\n            MovieDecoder_runCommand();\n", "            MovieViewer_PictureSetup();\n"),
+        ("            MovieViewer_PictureSetup();\n            MOVIE_CALL(_movm_D_0030DDF0, MovieDecoder_runCommand);\n",
+         "            MovieViewer_PictureSetup();\n"),
         # drawn once in each frame of the game, until the next picture's time has come
         ("            MovieViewer_FrameOutWithMessage();\n            n = *(s32 *)(_movm_D_0030DDF0->p5059C + 8);\n",
          "            n = *(s32 *)(_movm_D_0030DDF0->p5059C + 8);\n"),
@@ -933,8 +1031,8 @@ PATCHES = {
          "                AudioStartOnce(_movm_D_0030DDF0);\n"
          "                while (!movie_due(_movm_D_0030DDF0->w50528) && (_movm_D_0030DDF0->w505C0 & 0x4048) == 0) {\n"
          "                    MovieViewer_FrameOutWithMessage();\n                    movie_wait();\n                }\n"),
-        ("    if (FFXGetVideoMode() != 0) {\n        while ((TkGetGsRegisterCSR() & 0x2000) == 0) {\n            TkSyncV(0);\n        }\n    }\n"
-         "    IPU_CTRL = 0x40000000;\n    MovieSetFrameOutFlag();\n"
+        ("#ifndef FFX_TARGET_JP\n    if (FFXGetVideoMode() != 0) {\n        while ((TkGetGsRegisterCSR() & 0x2000) == 0) {\n"
+         "            TkSyncV(0);\n        }\n    }\n#endif\n    IPU_CTRL = 0x40000000;\n    MovieSetFrameOutFlag();\n"
          "    SaCallOnStack(g_MovieDecodeWork->decoderStack, sizeof(g_MovieDecodeWork->decoderStack), MovieViewer_FrameOut, 0);\n",
          "    MovieSetFrameOutFlag();\n    movie_draw();\n"),
         # movies on textures. The renderer may read an upload one frame later: two places for the pixels
@@ -965,7 +1063,7 @@ PATCHES = {
     ],
     # a step that is not drawn (src/pace.h): textures, palettes and animations go on, figures and nodes of the map stay out
     # something reads a figure's vertices: the CPU makes them, now and in the next pictures (port_figure.c)
-    "src/game/chr/ch_110910.c": [
+    "src/game/chr/ch_func_model.c": [
         ("sptr Ch_ModelGetNromPtr(Chr *chr, s32 i)\n{\n", "void port_lend(Chr *chr);\n\nsptr Ch_ModelGetNromPtr(Chr *chr, s32 i)\n{\n    port_lend(chr);\n"),
         ("sptr Ch_ModelGetVtexPtr(Chr *chr, s32 i)\n{\n", "sptr Ch_ModelGetVtexPtr(Chr *chr, s32 i)\n{\n    port_lend(chr);\n"),
     ],
@@ -973,7 +1071,7 @@ PATCHES = {
         ("static inline struct OmdH *mdcModel(const MdcModelEntry *entry)\n{\n",
          "void port_lent(const u8 *packet);\n\nstatic inline struct OmdH *mdcModel(const MdcModelEntry *entry)\n{\n    port_lent(entry->pkt);\n"),
     ],
-    "src/game/chr/ch_10AD70.c": [
+    "src/game/chr/ch_draw.c": [
         ("    entry = &chr->ents[index];\n    sg_setvtex_and_normal(", "    port_lend(chr);\n    entry = &chr->ents[index];\n    sg_setvtex_and_normal("),
         ("void Ch_ModelCreateEffectPacket(Chr *chr, s32 index, sptr value)\n{\n", "void port_lend(Chr *chr);\n\nvoid Ch_ModelCreateEffectPacket(Chr *chr, s32 index, sptr value)\n{\n"),
         # game/src/game/chr/port_figure.c draws a figure and gives its textures to the renderer: no packets
@@ -997,11 +1095,11 @@ PATCHES = {
         ("        if (count != 0) {\n            qsort(", "        if (count != 0 && !gfx_skip) {\n            qsort("),
     ],
     # the developers' message box: only the log gets it, and the game goes on where it did after a button
-    "src/game/yi/yi_1787E8.c": [
+    "src/game/yi/yiPrint.c": [
         ("  HOST_ONLY(va_end(ap);)\n  printf(g_YiAssertMsgEndStr);\n",
          "  HOST_ONLY(va_end(ap);)\n  printf(g_YiAssertMsgEndStr);\n  if (cont != 0) {\n    return;\n  }\n"),
     ],
-    "src/game/yi/yirender_174FF8.c": [
+    "src/game/yi/yiRender.c": [
         ("(u64)col[0] | ((u64)col[1] << 8) | ((u64)col[2] << 16)", "(u32)(int)col[0] | (u32)(int)col[1] << 8 | (u32)(int)col[2] << 16"), # 0 to 255: no doubles
         ("void yiRender_draw(void *p, int v)\n{\n", "extern int gfx_skip;\n\nvoid yiRender_draw(void *p, int v)\n{\n"),
         ("    s->chainEnd = s->chain;\n    sceVu0MulMatrix(m50, s->screenMatrix.m, s->cameraMatrix.m);\n",
@@ -1020,11 +1118,11 @@ PATCHES = {
         ("    SaTaskGroup *task = slot->group;\n", "    SaTaskGroup *task = slot->group;\n\n    movie_background_end(); /* a task may leave its decoder at work */\n"),
     ],
     # the light of a lamp on the characters: squares are not worth a pow with doubles
-    "src/game/main/sg_10D6D0.c": [
+    "src/game/chr/ch_draw_light.c": [
         ("            if (pl->attenuation != 0.0f) {\n", "            if (pl->attenuation == 2.0f) {\n                att = 1.0f - att / pl->radius;\n                att = 1.0f - att * att;\n"
          "            } else if (pl->attenuation != 0.0f) {\n"),
     ],
-    "src/game/movie/movie_15BBF8.c": [
+    "src/game/movie/movie_upload.c": [
         # game/src/game/chr/port_figure.c gives them to the renderer
         ("u32 *setLoadImageTagsTexAnim(u32 *tag, u32 *data, u32 x, u32 y, int w, int h, int tbw, u32 tbp)\n{\n", "#if 0\n"
          "u32 *setLoadImageTagsTexAnim(u32 *tag, u32 *data, u32 x, u32 y, int w, int h, int tbw, u32 tbp)\n{\n"),
@@ -1034,43 +1132,66 @@ PATCHES = {
         ("(u64 *)(tag_addr | 0x20000000U)", "(u64 *)tag_addr"),
     ],
     # hotkeys, soft reset and boosters (game/src/game/port_keys.c)
-    # PSP and Memory Stick instead of PlayStation 2 and memory card (port_words.c)
-    "src/game/atel/atel_13A7E0.c": [
-        ("char *Msg_Get(int idx, int mode, int which) {\n", "u8 *port_words(u8 *text);\n\nchar *Msg_Get(int idx, int mode, int which) {\n"),
-        ("        t = g_AtelEmptyMessage;\n    }\n    return t;\n", "        t = g_AtelEmptyMessage;\n    }\n    return (char *)port_words(t);\n"),
+    # the International disc's language is chosen before the program begins (port_language.c)
+    "src/game/battle/ms_save.c": [
+        ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
+        ("void MsSetSaveConfigEnglish(int on) {\n    int lang = FFXGetLang();\n",
+         "void MsSetSaveConfigEnglish(int on) {\n    int lang = FFXGetLang();\n\n#ifdef FFX_TARGET_JP_INTL\n    on = port_english;\n#endif\n"),
     ],
-    "src/game/battle/ms_1DBB50.c": [
+    "src/game/atel/atel_cmd_config.c": [
+        ("    if (on != TkGetSaveConfigEnglish()) {\n        op->args.v0 = LANGUAGE_SWAP_PENDING;\n", "    if (0) { /* the option has decided */\n        op->args.v0 = LANGUAGE_SWAP_PENDING;\n"),
+    ],
+    # PSP and Memory Stick instead of PlayStation 2 and memory card (port_words.c)
+    "src/game/atel/atel_text.c": [
+        ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/types.h\"\n\nu8 *port_words(u8 *text);\n"),
+        ("        text = g_AtelEmptyMessage;\n    }\n    return text;\n",
+         "        text = g_AtelEmptyMessage;\n    }\n    return (char *)port_words(text);\n"),
+    ],
+    "src/game/battle/ms_menu.c": [
         ("u8 *MsMenuGetText(int kind, int id, int hira)\n{\n", "u8 *port_words(u8 *text);\n\nu8 *MsMenuGetText(int kind, int id, int hira)\n{\n"),
         ("    return res;\n}\n\nu8 *MsMenuGetHelp(int kind", "    return kind == 3 || kind == 16 || kind == 0 ? port_words(res) : res; /* 0: battle, Lulu */\n}\n\nu8 *MsMenuGetHelp(int kind"),
     ],
-    "src/game/atel/atel_145938.c": [
+    "src/game/atel/atel_battle.c": [
         ("#include \"ffx/atel_expansion.h\"\n", "#include \"ffx/atel_expansion.h\"\n#include \"ffx/port_keys.h\"\n"),
-        ("int TkCheckSoftWareReset(void)\n{\n    int ret = 1;\n    int i;\n\n", "int TkCheckSoftWareReset(void)\n{\n    int ret = 1;\n    int i;\n\n"
-         "    if (port_reset) {\n        return 1;\n    }\n"),
+        ("int TkCheckSoftWareReset(void)\n{\n"
+         "    enum { RESET_BUTTONS = OP_PAD_SELECT | OP_PAD_START | OP_PAD_L1 | OP_PAD_R1 | OP_PAD_L2 | OP_PAD_R2 };\n    int ret = 1;\n"
+         "    int i;\n\n#ifndef FFX_TARGET_JP\n",
+         "int TkCheckSoftWareReset(void)\n{\n"
+         "    enum { RESET_BUTTONS = OP_PAD_SELECT | OP_PAD_START | OP_PAD_L1 | OP_PAD_R1 | OP_PAD_L2 | OP_PAD_R2 };\n    int ret = 1;\n"
+         "    int i;\n\n    if (port_reset) {\n        return 1;\n    }\n#ifndef FFX_TARGET_JP\n"),
         ("    AtelSetEventJumpNoFade(0x17, 0);\n", "    port_reset_done();\n    AtelSetEventJumpNoFade(0x17, 0);\n"),
     ],
-    "src/game/battle/ms_1ACFD8.c": [
+    "src/game/battle/ms_battle.c": [
+        ("#ifdef FFX_BTL_US\n    g_MsBattleDataLang = 0;\n#else\n    g_MsBattleDataLang = MsGetSaveConfigEnglish();\n#endif\n",
+         "    MsSetSaveConfigEnglish(0); /* the option decides */\n    g_MsBattleDataLang = MsGetSaveConfigEnglish();\n"),
         ("    int step;\n\n    if (btl.encountRequest == 2) {\n        return 0;\n    }\n", "    int step;\n\n    if (btl.encountRequest == 2 || boost_encounters == 1) {\n"
          "        return 0;\n    }\n    dt *= boost_encounters == 2 ? 2.0f : 1.0f;\n"),
         ("int MsBattleEncountExe(int field_id, int enc, float dt)\n{\n", "extern int boost_encounters;\n\nint MsBattleEncountExe(int field_id, int enc, float dt)\n{\n"),
     ],
-    "src/game/battle/ms_1C8C80.c": [
+    "src/game/battle/ms_battle_loop.c": [
         ("#include \"ffx/battle_excel.h\"\n", "#include \"ffx/battle_excel.h\"\n#include \"ffx/port_keys.h\"\n"),
-        ("                cue->f3 = 1;\n                c->inputCueIndex = 0;\n", "                cue->f3 = 1;\n                port_turn();\n                c->inputCueIndex = 0;\n"),
+        ("                cue->cueState = BTL_CUE_RUNNING;\n                c->inputCueIndex = 0;\n",
+         "                cue->cueState = BTL_CUE_RUNNING;\n                port_turn();\n                c->inputCueIndex = 0;\n"),
         ("                if (need_menu != 0) {\n                    if (MsCheckAutoInput(id, c) == 0 || btl.autoOff != 0) {\n",
          "                if (need_menu != 0 && boost_auto && id < 18) {\n                    MsSetBerserkCommand(id, c, &ent, cue->sub, 0);\n                    need_menu = 0;\n                }\n"
          "                if (need_menu != 0) {\n                    if (MsCheckAutoInput(id, c) == 0 || btl.autoOff != 0) {\n"),
     ],
-    "src/game/atel/atel_12C788.c": [
-        ("    if (TkSndIsStandbyVoice() == 0) {\n        SndStandbyStream(v);", "    if (TkSndIsStandbyVoice() == 0 && !port_skipping) {\n        SndStandbyStream(v);"),
-        ("int Native_00d6_VoiceStart_Poll(Actor *a, AtelOpState *op)\n{\n    int r = 0;\n    SysVt *cd = GetCD();\n    int v = SndSqsIopSoundSystemStatus();\n\n",
-         "int Native_00d6_VoiceStart_Poll(Actor *a, AtelOpState *op)\n{\n    int r = 0;\n    SysVt *cd = GetCD();\n    int v = SndSqsIopSoundSystemStatus();\n\n"
-         "    if (port_skipping) {\n        return ATEL_POLL_DONE | ATEL_POLL_CONTINUE;\n    }\n"),
+    "src/game/atel/atel_cmd_voice.c": [
+        ("    if (TkSndIsStandbyVoice() != 0) {\n        ATEL_TRACE(g_AtelTraceVoiceAlreadyStandby);",
+         "    if (TkSndIsStandbyVoice() != 0 || port_skipping) {\n        ATEL_TRACE(g_AtelTraceVoiceAlreadyStandby);"),
+        ("int Native_00d6_VoiceStart_Poll(Actor *a, AtelOpState *op)\n{\n    int r = 0;\n    SysVt *cd = GetCD();\n"
+         "    int v = SndSqsIopSoundSystemStatus();\n\n#ifdef FFX_TARGET_JP\n"
+         "    if (!(v & 0x10000) && cd->f8(1) == 0 && TkSndReportStatus() == 0 && MovieIsActive() == 0) {\n"
+         "        r = ATEL_POLL_DONE | ATEL_POLL_CONTINUE;\n    }\n#else\n",
+         "int Native_00d6_VoiceStart_Poll(Actor *a, AtelOpState *op)\n{\n    int r = 0;\n    SysVt *cd = GetCD();\n"
+         "    int v = SndSqsIopSoundSystemStatus();\n\n    if (port_skipping) {\n        return ATEL_POLL_DONE | ATEL_POLL_CONTINUE;\n    }\n"
+         "#ifdef FFX_TARGET_JP\n    if (!(v & 0x10000) && cd->f8(1) == 0 && TkSndReportStatus() == 0 && MovieIsActive() == 0) {\n"
+         "        r = ATEL_POLL_DONE | ATEL_POLL_CONTINUE;\n    }\n#else\n"),
         ("    s32 v = AtelGetVoicePan();\n\n", "    s32 v = AtelGetVoicePan();\n\n    if (port_skipping) {\n        return 0;\n    }\n"),
         ("void Native_00d5_VoiceStandby(Actor *a,", "extern volatile int port_skipping;\n\nvoid Native_00d5_VoiceStandby(Actor *a,"),
     ],
     # half of a room's loading was unpacking (game/include/ffx/port_lz.h)
-    "src/game/sqs/sa_lz_c.h": [
+    "src/game/sa/sa_lz_c.h": [
         ("/* distanceBits: bits of the distance", "#include \"ffx/port_lz.h\"\n\n/* distanceBits: bits of the distance"),
         ("        int code = saLzByte(in);\n        int count;\n", "        int code, count;\n\n        if (port_lz(in, &out, start, distanceBits)) {\n"
          "            return out;\n        }\n        code = saLzByte(in);\n"),
@@ -1086,20 +1207,25 @@ PATCHES = {
         # start of a voice while a file waited was an error that stopped the game. With the speed booster the game comes to that point: the file is
         # read now, and the voice starts after it
         ("    while (TkSndIsRead_thunk() != 0) {\n", "    while (TkSndIsRead_thunk() != 0 && (g_SndStandbyBusy | g_SndDataSendingFlag | g_SndStreamBusyFlags) != 0) {\n"),
-        ("            if (TkSndIsStandbyVoice() != 0) {\n                movie_err(g_CdAssertZeroStr, (char *)g_CdSrcFileName, 0x642);\n            }\n            break;\n",
+        ("            if (TkSndIsStandbyVoice() != 0) {\n"
+         "                movie_err(g_CdAssertZeroStr, (char *)g_CdSrcFileName, 0x642 + CD_READ_LINE);\n            }\n            break;\n",
          "            break;\n"),
-        ("                if (TkSndIsStandbyVoice() != 0) {\n                    movie_err(g_CdAssertZeroStr, (char *)g_CdSrcFileName, 0x67E);\n                }\n                return 1;\n",
+        ("                if (TkSndIsStandbyVoice() != 0) {\n"
+         "                    movie_err(g_CdAssertZeroStr, (char *)g_CdSrcFileName, 0x67E + CD_READ_LINE);\n                }\n"
+         "                return 1;\n",
          "                return 1;\n"),
     ],
-    "src/game/atel/atel_14D940.c": [
+    "src/game/atel/atel_event.c": [
         ("    if (gs->activeFrames < 3) {\n        on = 0;\n    }\n", "    if (gs->activeFrames < 3 || !boost_map) {\n        on = 0;\n    }\n"),
         ("void AtelDrawSemiTrans(void)\n{\n", "extern int boost_map;\n\nvoid AtelDrawSemiTrans(void)\n{\n"),
     ],
-    "src/game/movie/movie_157798.c": [
+    "src/game/movie/moviefunc.c": [
         ("    MovieGetBuildDateString();\n    printf_write();\n    BREAK();\n", "    host_fatal(\"a check of the game failed: libmscd.c or movie.c, line %d\", line);\n"),
         ("void movie_err(void *a, void *b, int line)\n", "void host_fatal(const char *format, ...) __attribute__((noreturn));\n\nvoid movie_err(void *a, void *b, int line)\n"),
-        ("int Native_b003_MovieGetFrame(void)\n{\n    if (!FFXGetVideoMode()) {\n        return g_MovieFrameNo;\n    }\n    return g_MovieFrameNo * 30 / 25;\n}\n",
-         "int port_movie_picture(int number);\n\nint Native_b003_MovieGetFrame(void)\n{\n    return port_movie_picture(g_MovieFrameNo) * 30 / 25;\n}\n"),
+        ("int Native_b003_MovieGetFrame(void)\n{\n#ifdef FFX_TARGET_JP\n    return g_MovieFrameNo;\n#else\n    if (!FFXGetVideoMode()) {\n"
+         "        return g_MovieFrameNo;\n    }\n    return g_MovieFrameNo * 30 / 25;\n#endif\n}\n",
+         "int port_movie_picture(int number);\n\nint Native_b003_MovieGetFrame(void)\n{\n#ifdef FFX_TARGET_JP\n    return g_MovieFrameNo;\n#else\n"
+         "    return port_movie_picture(g_MovieFrameNo) * 30 / 25;\n#endif\n}\n"),
         # a skipped movie ends where the script waits for that, too, and not only where it asks for the picture's number
         ("        if (*p == 0) {\n            if (g_MovieWork->w505C0 & 0x8000) {",
          "        if (*p == 0) {\n            if (port_skipping && g_MovieReady != 0) {\n                MovieSetFlags(8);\n            }\n"

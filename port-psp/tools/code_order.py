@@ -32,7 +32,7 @@ def tool(name, *arguments):
 
 def object_name(path):
     """port/gfx.o, libc.a:memset.o"""
-    path = path.split("/obj/")[-1]
+    path = re.split(r"/obj(?:-usa|-jp-intl)?/", path)[-1]
     if path.startswith("/"):
         path = os.path.basename(path)
     return re.sub(r"\((.*)\)$", r":\1", re.sub(r"^cc\w+\.(ltrans)", r"\1", path))

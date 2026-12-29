@@ -5,7 +5,9 @@
 
 #define PATH_PROGRAM "OpenSpira.prx"
 #define PATH_MODULE(name) "modules/" name ".prx"
+#ifndef PATH_OVERLAYS                         /* the program for another release than PAL has its own, see the Makefile */
 #define PATH_OVERLAYS "data/overlays.bin"
+#endif
 #define PATH_TOOLS "tools/"                   /* programs for measurements and tests, which this one starts and which start it again */
 #define PATH_LOGS "logs/"
 

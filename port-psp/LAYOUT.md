@@ -11,9 +11,9 @@ OPENSPIRA/
   config/       settings.ini  [debug.cfg]            dazu die Marken saving, clock.txt und die Testeingaben casts.txt, loops.bin, draw.bin
   logs/         openspira.log crash.log hang.log startup.log benchmark.log test.log record_<n>.log profile_<n>.csv
   modules/      clock.prx crash.prx freecam.prx iopsound.prx meboot.prx mefirm.prx profiler.prx usblink.prx
-  data/         overlays.bin
+  data/         overlays.bin  usa.prx usa.bin  international.prx international.bin
   tools/        [benchmark.pbp benchk.prx test.pbp]  nur für Entwickler, nicht im Release
-  gamedata/     SCES-50490/ ...                      vom Nutzer (ffxprep)
+  gamedata/     SCES-50490/ SLUS-20312/ SLPS-25088/ ...                      vom Nutzer (ffxprep)
   saves/        SCES-50490/ ...                      vom Nutzer
   memorycards/  Mcd001.ps2 ...                       vom Nutzer
   MOVIES/       PS2/ HD/ *.CAM                       vom Nutzer (ffxprep), unverändert

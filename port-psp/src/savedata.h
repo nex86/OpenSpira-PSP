@@ -5,6 +5,12 @@
  * used; 1 = goes on; 2 = done: saved, or the save is at file; 3 = left without. */
 int savedata_step(int save, void *file, int *slot);
 
+/* for the launcher, together with mc_tool_folders */
+enum { PLACE_SIZE = 60 };
+extern const void *savedata_given;  /* saving: this file instead of the game as it is now; the cursor is on the new save */
+extern char savedata_folder[20];    /* the one that the player chose, e.g. SCES50490007 */
+extern char port_save_place[PLACE_SIZE]; /* the place, for port_save_text while the game's names are not loaded; after savedata_step that of the chosen save */
+
 /* the game's side (game/src/game/port_dialogs.c) */
 void port_save_pack(void *file);                                    /* the game as it is now, for slot 0 */
 #define SAVE_TITLE "FINAL FANTASY X"

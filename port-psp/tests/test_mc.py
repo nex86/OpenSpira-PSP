@@ -1,6 +1,6 @@
 """Tests of the port's memory card library on Linux or WSL, with cuts at every write.
    python3 test_mc.py [--card <a copy of a real card image>] [--empty <a card formatted by a PS2 or PCSX2>] [--quick]
-   --part card, raw, psp, lists, rest, new or layout: only this part, in a folder of its own, so that they can run at the same time"""
+   --part card, raw, psp, lists, rest, new, layout, tools or real: only this part, in a folder of its own, so that they can run at the same time"""
 import argparse
 import concurrent.futures
 import os
@@ -10,7 +10,7 @@ import shutil
 import struct
 import subprocess
 import sys
-from ps2card import Bad, Card
+from ps2card import Bad, Card, RAW, ecc
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = '/dev/shm/osp-mc-test'
@@ -764,6 +764,171 @@ def layout():
     print(f'layout: older folders, settings and {count} cuts good')
 
 
+def wide(text):
+    """as the game writes a title for the PS2's browser"""
+    return ''.join(chr(0x3000) if c == ' ' else chr(ord(c) + 0xFEE0) for c in text).encode('cp932')
+
+
+TOOL_SAVE = 'BESCES-50490FF090606'
+
+
+def tools():
+    """The launcher's page TOOLS: saves from and to the PSP's savedata, copies between cards, deleting."""
+    p = Place('card', 'tools')
+    summary = struct.pack('<IB7BIIIHHBBBB', 4321, 9, 0, 1, 2, 255, 255, 255, 255, 0, 45 * 3600 + 67, 1000, 5, 0, 0, 1, 0, 0)
+    head = bytearray(summary[:0x20].ljust(0x20, b'\0'))
+    struct.pack_into('<I', head, 0x10, 45 * 3600 + 7 * 60)
+    head[0x1D] = 1
+    save = bytes(head) + make(5)[0x20:]
+    open(p.top + '/save.bin', 'wb').write(save)
+    equal(p.run('tools', 'saves', 'Mcd001.ps2'), ['-11 '], 'a card that is not there')
+    check(not os.listdir(p.dir + 'memorycards'), 'no card is made')
+    for n in (1, 2):
+        equal(p.run('newcard')[0], f'0 Mcd00{n}.ps2', 'new cards')
+    put = lambda t, number, card='Mcd001.ps2', region='90', place='Vergessene H\u00f6hle', icon=33688, **k: \
+        t.run('tools', 'import', card, region, number, './save.bin', place, icon, **k)
+    equal(put(p, 7), ['7 '], 'the wanted number')
+    equal(put(p, 7), ['1 '], 'it is taken: the lowest one')
+    equal(put(p, 0, region='92'), ['1 '], 'the autosave of another release')
+    equal(put(p, 250, icon=0), ['2 '], 'a number that no card has, without an icon')
+    c = p.card()
+    name = TOOL_SAVE
+    got = {f.split('/')[-1]: e for f, e in c.files.items() if f.startswith('/' + name + '/')}
+    equal(sorted(got), sorted(['01090606.ico', name, 'icon.sys']), 'the files')
+    check(got[name].data == save[:4] + b'\6' + save[5:], 'the save, with its slot')
+    sys_ = got['icon.sys'].data
+    check(len(sys_) == 0x3C4 and sys_[:0x10] == b'PS2D' + bytes([0, 0, 32, 0, 0, 0, 0, 0, 0x60, 0, 0, 0]) and sys_[0x10:0xC0] == bytes(range(1, 177)), 'icon.sys')
+    check(sys_[0xC0:0x104].rstrip(b'\0') == wide('FF10 [07]  45:07Vergessene Hoehl'), 'the title ' + sys_[0xC0:0x104].decode('cp932'))
+    check(all(sys_[at:at + 13] == b'01090606.ico\0' for at in (0x104, 0x144, 0x184)), 'the names of the icon')
+    check(got['01090606.ico'].length == 33688, 'the icon')
+    out = p.run('tools', 'saves', 'Mcd001.ps2')
+    equal(out[0], f'4 saves, {c.free} free', 'the list')
+    equal([l.split('|')[1:4] + l.split('|')[5:] for l in out[1:]], [[str(n), '1', str(45 * 3600 + 420), 'Vergessene Hoehl'] for n in (1, 2, 7, 1)], 'the saves')
+    equal(p.run('load', 6), ['-4'], 'not a save of the German disc')
+    os.environ['REGION'] = '90'
+    check(p.run('load', 6)[0] in ('-1001', '4321'), 'the game reads it')
+    del os.environ['REGION']
+
+    # from card to card
+    equal(p.run('tools', 'copy', 'Mcd001.ps2', name, 'Mcd002.ps2'), ['0 ' + name], 'a copy')
+    second = p.card(2)
+    check({f: e.data for f, e in second.files.items()} == {f: e.data for f, e in c.files.items() if name in f}, 'the same files')
+    check(all(second.files[f].modified == c.files[f].modified for f in second.files), 'and times')
+    equal(p.run('tools', 'copy', 'Mcd001.ps2', name, 'Mcd002.ps2'), ['0 ' + name[:-2] + '00'], 'once more: a free number')
+    got = {f.split('/')[-1]: e.data for f, e in p.card(2).files.items() if name[:-2] + '00' in f}
+    equal(sorted(got), sorted(['01090600.ico', name[:-2] + '00', 'icon.sys']), 'its files')
+    check(got[name[:-2] + '00'][4] == 0 and got['icon.sys'][0xC0:0xDE] == wide('FF10 [01]  45:0') and got['icon.sys'][0x104:0x111] == b'01090600.ico\0', 'its number')
+    check(open(p.image(1), 'rb').read() == c.image, 'the first card is as it was')
+    before = p.card(2).free
+    equal(p.run('tools', 'delete', 'Mcd002.ps2', name), ['0 '], 'deleting')
+    d = p.card(2)
+    check(not [f for f in d.files if name in f] and '/' + name not in d.folders and d.free > before + 58, 'it is gone')
+    equal(p.run('tools', 'delete', 'Mcd002.ps2', name), ['-4 '], 'it is not there')
+    small = p.copy('tools-small')
+    # a hidden file, which no list of the PS2's library has
+    image = bytearray(open(p.image(1), 'rb').read())
+    at = [n for n in range(len(image) // RAW) if image[n * RAW + 64:n * RAW + 96].rstrip(b'\0') == b'01090606.ico' and image[n * RAW + 1] & 0x80]
+    check(len(at) == 1, f'the entry of the icon {at}')
+    image[at[0] * RAW + 1] |= 0x20
+    for k in range(4):
+        image[at[0] * RAW + 512 + k * 3:at[0] * RAW + 515 + k * 3] = ecc(image[at[0] * RAW + k * 128:at[0] * RAW + k * 128 + 128])
+    h = p.copy('tools-hidden')
+    open(h.image(1), 'wb').write(image)
+    equal(h.run('tools', 'copy', 'Mcd001.ps2', name, 'Mcd002.ps2', 'delete', 'Mcd001.ps2', name), ['0 ' + name, '0 '], 'a hidden file')
+    e = h.card(2).files[f'/{name}/01090606.ico']
+    check(e.mode & 0x2000 and e.length == 33688 and '/' + name not in h.card(1).folders, 'it is copied and deleted, too')
+    p.run('info', 0, 'mkdir', '/BIG', 'write', '/BIG/0', 100000, 0, 'save', 50, 1) # a save makes valid what was written before it
+    for k in (1, 2):
+        equal(p.run('info', 0, 'write', f'/BIG/{k}', 100000, k, 'save', 50, 1)[1:], ['0', '0'], 'a large save')
+    equal(p.run('tools', 'copy', 'Mcd001.ps2', 'BIG', 'Mcd002.ps2'), ['-300 '], 'too large for one go')
+    equal(p.run('info', 0, 'mkdir', '/MID', 'write', '/MID/a', 150000, 1, 'save', 50, 1)[1:], ['0', '0', '0'], 'a save of another game')
+    equal(p.run('tools', 'copy', 'Mcd001.ps2', 'MID', 'Mcd002.ps2', 'copy', 'Mcd001.ps2', 'MID', 'Mcd002.ps2'), ['0 MID', '-299 '], 'another game: never over one')
+    equal(p.run('tools', 'delete', 'Mcd001.ps2', 'BIG'), ['0 '], 'a large one can be deleted')
+    f = p.copy('tools-full')
+    n = 0
+    while put(f, 0)[0][0] != '-':
+        n += 1
+    state = open(f.image(), 'rb').read()
+    equal(put(f, 0), ['-3 ' if f.card().free < 70 else '-298 '], 'a full card')
+    check(open(f.image(), 'rb').read() == state and n > 60, f'{n} saves, then nothing changes')
+
+    # the PSP's side
+    q = p.copy('tools-psp')
+    out = q.run('tools', 'psp', './save.bin', 6, '91', 'psp', 'load', 0, '91', 'psp', 'load', 0, '90')
+    check(out[0].startswith('2 SCES50491001') and out[1] == out[0] and out[2] == out[0], f'exported, and found from each disc {out}')
+    data = open(q.top + '/PSP/SAVEDATA/OPSP00001SCES50491001/BESCES-50491FF090600', 'rb').read()
+    check(data == save[:4] + b'\0' + save[5:], 'the PSP save')
+    q.run('tools', 'psp', './save.bin', 7, '91')
+    check(sorted(os.listdir(q.top + '/PSP/SAVEDATA')) == ['OPSP00001SCES50491001', 'OPSP00001SCES50491002'], 'the next one')
+    print('tools: import, export, copies and deleting good')
+    return small
+
+
+def tool_job(t, what, **k):
+    if what == 'import':
+        return t.run('tools', 'import', 'Mcd002.ps2', '90', 7, './save.bin', 'Somewhere', 33688, **k)
+    if what == 'copy':
+        return t.run('tools', 'copy', 'Mcd001.ps2', TOOL_SAVE, 'Mcd002.ps2', **k)
+    return t.run('tools', 'delete', 'Mcd002.ps2', TOOL_SAVE[:-2] + '00', **k)
+
+
+def tool_cuts(p, what, kind):
+    done = 0
+    data = lambda t: {f: e.data for f, e in t.card(2).files.items()}
+    first = open(p.image(1), 'rb').read()
+    whole = p.copy(f'tools-{what}-{kind}')
+    tool_job(whole, what)
+    old, new = data(p), data(whole)
+    check(new != old, what)
+    for cut in range(1, 400):
+        t = p.copy(f'tools-{what}-{kind}')
+        if tool_job(t, what, cut=cut, kind=kind) is not None:
+            break
+        out = t.run('tools', 'saves', 'Mcd002.ps2')
+        check(' saves, ' in out[0], f'{what} {cut}/{kind}: {out}')
+        check(data(t) in (old, new), f'{what} {cut}/{kind}: the card is the old or the new one')
+        check(open(t.image(1), 'rb').read() == first, f'{what} {cut}/{kind}: the other card')
+        done += 1
+    shutil.rmtree(whole.top)
+    return done
+
+
+def tools_cut(p):
+    """the power fails at every change of the image and of its journal"""
+    with concurrent.futures.ProcessPoolExecutor(8) as pool:
+        jobs = [pool.submit(tool_cuts, p, what, kind) for what in ('import', 'copy', 'delete') for kind in range(7)]
+        count = sum(j.result() for j in jobs)
+    check(count > 60, f'{count} cuts')
+    print(f'tools: {count} cuts good')
+
+
+def tools_real(real):
+    """a copy of a card with saves of many games: each one is copied and deleted"""
+    r = Place('card', 'tools-real')
+    shutil.copy(real, r.image(1))
+    first = open(r.image(1), 'rb').read()
+    r.run('newcard')
+    source, moved = r.card(1), 0
+    for folder in source.folders:
+        if not folder.strip('/'):
+            continue
+        out = r.run('tools', 'copy', 'Mcd001.ps2', folder[1:], 'Mcd002.ps2')
+        if out[0].startswith('-'):
+            check(out[0] == '-300 ', f'{folder}: {out}')
+            continue
+        to = r.card(2)
+        check({f: e.data for f, e in to.files.items() if f.startswith(folder + '/')} == {f: e.data for f, e in source.files.items() if f.startswith(folder + '/')}, folder)
+        same = lambda c: [c.folders[folder].mode] + [(f, e.mode, e.created, e.modified) for f, e in sorted(c.files.items()) if f.startswith(folder + '/')]
+        equal(same(to), same(source), folder + ': attributes and times')
+        equal(r.run('tools', 'delete', 'Mcd002.ps2', folder[1:]), ['0 '], folder)
+        moved += 1
+    check(r.card(2).free >= 7999, 'the second card is empty again') # the root may keep a second cluster
+    check(open(r.image(1), 'rb').read() == first, 'the real card is as it was')
+    print(f'tools: {moved} saves of a real card with {len(source.folders)} folders copied and deleted')
+    for line in r.run('tools', 'saves', 'Mcd001.ps2'):
+        print('   ', line)
+
+
 def main():
     global WORK, BIN
     a = argparse.ArgumentParser()
@@ -771,7 +936,7 @@ def main():
     a.add_argument('--empty')
     a.add_argument('--regions')
     a.add_argument('--quick', action='store_true')
-    a.add_argument('--part', choices=('card', 'raw', 'psp', 'lists', 'rest', 'new', 'layout'))
+    a.add_argument('--part', choices=('card', 'raw', 'psp', 'lists', 'rest', 'new', 'layout', 'tools', 'real'))
     a = a.parse_args()
     if a.part:
         WORK += '-' + a.part
@@ -796,6 +961,14 @@ def main():
         bad_bits()
         full_card()
         real_card(a.card, a.empty)
+    if a.part in (None, 'tools'):
+        small = tools()
+        if a.quick:
+            print('tools: without the cuts')
+        else:
+            tools_cut(small)
+    if a.part in (None, 'real') and a.card:
+        tools_real(a.card)
     if a.part in (None, 'new'):
         format_cuts()
         new_cards()

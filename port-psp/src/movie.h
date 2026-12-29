@@ -41,7 +41,7 @@ void movie_draw_planes(const uint8_t *planes, int width, int height, int wide); 
 /* --- movie_file.c: the movies that ffxprep.exe converted. movie.c passes on what the game asks of it while one plays */
 extern int movie_file_original;             /* config/debug.cfg: the disc's own movies and nothing else */
 extern int movie_file_set;                  /* the player's choice: 0 = the disc's own (IPU), 1 = the PS2's as MP4, 2 = the HD Remaster's as MP4 */
-int movie_file_count(int set, int disc);    /* converted movies on the memory stick; disc: 0x90 or 0x92 */
+int movie_file_count(int set, int disc);    /* converted movies on the memory stick; disc: region.h */
 int movie_file_begin(int movie, uint32_t sector); /* number of the game, the place of the disc's; 1 = there is a converted one: it plays instead */
 int movie_file_on(void);
 int movie_file_again(void);                 /* 1 = the firmware could not decode it: the next file was chosen, or the disc's (movie_file_on) */

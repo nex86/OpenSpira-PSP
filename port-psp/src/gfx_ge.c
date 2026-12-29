@@ -2,6 +2,7 @@
 #include "gfx_int.h"
 #include "crash.h"
 #include "dialog.h"
+#include "ge_dump.h"
 #include "picture.h"
 #include "ui.h"
 #include <math.h>
@@ -103,6 +104,9 @@ void ge_kick(void)
     if (s_vertexPos > s_vertexKicked) {
         cache_out(s_vertices + s_vertexKicked, s_vertexPos - s_vertexKicked);
         s_vertexKicked = s_vertexPos;
+    }
+    if (ge_dump_on) {
+        ge_dump_list(s_kicked, ge_at);
     }
     if (s_id < 0) {
         s_id = sceGeListEnQueue(s_list, ge_at, -1, NULL);
@@ -375,8 +379,12 @@ static Picture *find_picture(int block)
     return 0;
 }
 
+static uint32_t s_tuned; /* a bit for each place of the shown pictures: it has the player's brightness already */
+static uint32_t tuned_bit(uint32_t place) { return place == s_first[0] ? 1 : place == s_first[1] ? 2 : place == s_third ? 4 : 0; }
+
 static void target_at(uint32_t place, int width, int format)
 {
+    s_tuned &= ~tuned_bit(place);
     ge_set(G_FRAME, place);
     ge_set(G_FRAME_WIDTH, width);
     ge_set(G_FRAME_FORMAT, format);
@@ -859,15 +867,149 @@ static void draw_picture(uint32_t place, int format, uint32_t color)
     ge_draw(GU_SPRITES, V_FLAT, sizeof *v, n, v, 0);
 }
 
-/* The menus are drawn over the picture that was shown last. The PS2 takes it to main memory and back in 13 strips, which go through the
- * texture memory; here it stays in the GE's, with 16 bits. */
-void gfx_keep_screen(void)
+/* ---------------------------------------------------------------- brightness, contrast, gamma */
+
+/* They are put onto the finished picture, before what the port writes over it: out = a * in + o, then in + k * in * (1 - in), which is close to a gamma
+ * curve and one drawing for the GE. Nothing is drawn for those that are in the middle. */
+int gfx_tune[3] = { TUNE_MIDDLE, TUNE_MIDDLE, TUNE_MIDDLE };
+
+int gfx_tunes(void) { return gfx_tune[0] != TUNE_MIDDLE || gfx_tune[1] != TUNE_MIDDLE || gfx_tune[2] != TUNE_MIDDLE; }
+
+static uint32_t grey(float v) { return (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v + 0.5f) * 0x10101; }
+
+static void tune_blend(int from, int to, int less, uint32_t times)
+{
+    ge_set(G_BLEND, 1);
+    ge_set(G_BLEND_FUNC, from | to << 4 | (less ? GU_REVERSE_SUBTRACT : GU_ADD) << 8);
+    ge_set(G_BLEND_FUNC + 1, 0xFFFFFF);
+    ge_set(G_BLEND_FUNC + 2, times);
+}
+
+/* the picture's colors times "times", and a grey more or less */
+static void tune_flat(float times, float more)
+{
+    const int less = more < 0;
+    Vertex *v = ge_vertices(2 * sizeof *v);
+
+    if (times >= 1 && more < 0.5f && more > -0.5f) {
+        return;
+    }
+    tune_blend(GU_FIX, GU_FIX, less, grey(times * 255));
+    ge_set(G_TEXTURE, 0);
+    v[0] = (Vertex){ 0, 0, 0xFF000000 | grey(less ? -more : more), 0, 0, 0 }, v[1] = v[0];
+    v[1].x = SCREEN_W, v[1].y = SCREEN_H;
+    ge_draw(GU_SPRITES, V_FLAT, sizeof *v, 2, v, 0);
+}
+
+static void tune_linear(uint32_t place, int format, float a, float o)
+{
+    if (a <= 1) {
+        tune_flat(a, o);
+        return;
+    }
+    tune_flat(1, o / a); /* first, or what is bright would be cut off */
+    tune_blend(GU_FIX, GU_FIX, 0, 0xFFFFFF);
+    draw_picture(place, format, 0xFF000000 | grey((a - 1) * 255));
+}
+
+static void tune_gamma(uint32_t place, int format, float k)
+{
+    if (k != 0) {
+        tune_blend(1 /* 1 - what is there */, GU_FIX, k < 0, 0xFFFFFF);
+        draw_picture(place, format, 0xFF000000 | grey((k < 0 ? -k : k) * 255));
+    }
+}
+
+/* back: a picture that has it loses it, as far as that is possible */
+static void tune(uint32_t place, int format, int back)
+{
+    const float a = 1 + (gfx_tune[1] - TUNE_MIDDLE) * 0.05f, o = 128 * (1 - a) + (gfx_tune[0] - TUNE_MIDDLE) * 6, k = (gfx_tune[2] - TUNE_MIDDLE) * 0.07f;
+
+    plain_state();
+    set_target(place, format);
+    if (back) {
+        tune_gamma(place, format, -k);
+        tune_linear(place, format, 1 / a, -o / a);
+    } else {
+        tune_linear(place, format, a, o);
+        tune_gamma(place, format, k);
+    }
+    ge_set(G_BLEND, 0);
+}
+
+static int s_keptMenu;          /* a menu of the game lies over the picture that is kept */
+static uint32_t s_keptRaw;      /* the picture (ge_frame) that was kept as the game has drawn it, for the port's menu; 0 = none */
+
+static void keep(uint32_t place)
 {
     ge_flush();
     plain_state();
     set_target(KEPT_PLACE, GU_PSM_5650);
     ge_set(G_DITHER, 1);
-    draw_picture(s_shown->place, GU_PSM_8888, 0xFFFFFFFF);
+    draw_picture(place, GU_PSM_8888, 0xFFFFFFFF);
+}
+
+static const Picture *hidden(void);
+static void drain(void);
+int port_in_menu(void);
+
+/* the picture is complete */
+static void tune_done(void)
+{
+    const uint32_t place = hidden()->place, bit = tuned_bit(place);
+
+    s_keptMenu = s_keptMenu && port_in_menu();
+    if (!gfx_tunes() || s_tuned & bit) {
+        return;
+    }
+    if (pad_menu_waits() && !s_keptMenu) {
+        keep(place);
+        s_keptRaw = ge_frame;
+    }
+    ge_flush();
+    tune(place, GU_PSM_8888, 0);
+    s_tuned |= bit;
+}
+
+/* For the port's menu, before it opens: the picture behind it stays there without brightness, contrast and gamma. 0 = with the next picture. If a menu of the
+ * game is open, that is the one that this menu keeps already. */
+int gfx_preview_keep(void)
+{
+    if (!s_keptMenu && (!s_keptRaw || ge_frame - s_keptRaw > 1)) {
+        if (gfx_tunes()) {
+            return 0;
+        }
+        keep(s_shown->place);
+    }
+    s_keptRaw = 0;
+    return 1;
+}
+
+/* that picture with the settings as they are now, as the ground for gfx_menu_begin(2) */
+void gfx_preview(void)
+{
+    const uint32_t place = hidden()->place;
+
+    ge_flush();
+    drain();
+    plain_state();
+    set_target(place, GU_PSM_8888);
+    draw_picture(KEPT_PLACE, GU_PSM_5650, 0xFFFFFFFF);
+    if (gfx_tunes()) {
+        tune(place, GU_PSM_8888, 0);
+    }
+    ge_flush();
+}
+
+/* The menus are drawn over the picture that was shown last. The PS2 takes it to main memory and back in 13 strips, which go through the
+ * texture memory; here it stays in the GE's, with 16 bits. */
+void gfx_keep_screen(void)
+{
+    keep(s_shown->place);
+    if (s_tuned & tuned_bit(s_shown->place)) {
+        tune(KEPT_PLACE, GU_PSM_5650, 1); /* it gets it again together with the menu */
+    }
+    s_keptMenu = 1;
 }
 
 void gfx_draw_kept(int alpha, int gray)
@@ -933,6 +1075,9 @@ void gfx_fill(int block, uint32_t value, int depth)
         return;
     }
     ge_flush();
+    if (depth && ge_dump_on) {
+        ge_sync(); /* the next list begins with the depths that go now */
+    }
     plain_state();
     set_target(to->place, to->format);
     ge_set(G_TEXTURE, 0);
@@ -1105,6 +1250,7 @@ static const Picture *hidden(void) { return &s_pictures[s_shown == &s_pictures[0
  * the picture before the blank that the game waits for: however late the game's thread runs after it, nothing tears. */
 static void over_all(void) /* what the port shows over the game's picture */
 {
+    tune_done();
     osd_draw();
     drain();
     dialog_draw();
@@ -1281,6 +1427,10 @@ void gfx_scene(void) /* the scene is drawn, nothing over it yet */
     }
     ge_flush();
     depth_look();
+    if (ge_dump_on) {
+        ge_sync(); /* the next list begins with the picture of the scene alone */
+        ge_dump_scene();
+    }
     if (picture_wanted) {
         ge_sync();
         picture_keep((const void *)VRAM(hidden()->place));
@@ -1299,6 +1449,7 @@ void gfx_ready(void)
     ge_flush();
     s_fits = (int)(s_vertexPos + s_late) <= VERTEX_SIZE / 2 && ge_at <= s_list + LIST_WORDS / 2 - 8192;
     pace_ready();
+    tune_done();
     if (pace_goes_on && !dialog_open && !prof_hold_ge && !s_flip) {
         osd_draw();
         if (end_list(hidden()->place)) {
@@ -1513,9 +1664,14 @@ void gfx_menu_leave(void) /* the drawing is done, but not shown yet */
 
 void gfx_menu_show(int kind)
 {
+    gfx_menu_leave();
+    gfx_menu_flip(kind);
+}
+
+void gfx_menu_flip(int kind) /* after gfx_menu_leave */
+{
     const Picture *p = hidden();
 
-    gfx_menu_leave();
     host_blank();
     display(p, PSP_DISPLAY_SETBUF_IMMEDIATE);
     if (kind == 0) {
@@ -1537,6 +1693,31 @@ void gfx_over(void (*draw)(void))
     draw();
     sceGeDrawSync(0);
     ge_guest(0);
+}
+
+void ge_dump_pictures(GeDumpSay *say)
+{
+    static const char *const names[5] = { "game 1", "game 2", "effects", "depth", "small" };
+    int i;
+
+    for (i = 0; i < 5; i++) {
+        const Picture *p = &s_pictures[i];
+
+        say("place %s: GS blocks %04x to %04x, GE %06x, format %d, GS format %02x, drawn %d%s%s\n", names[i], p->base, p->end, (unsigned)p->place, p->format, p->psm, p->drawn,
+            p == s_shown ? ", shown" : "", p == s_target ? ", drawn to" : "");
+    }
+    for (i = 0; i < 8; i++) {
+        const Side *s = &s_sides[i];
+
+        if (s->end) {
+            say("place side %d: GS blocks %04x to %04x, %d pixels in a row, GE %06x, there %d, %d x %d, alpha %d\n", i, s->base, s->end, s->width, (unsigned)s->place, s->there, s->w, s->h, s->alpha);
+        }
+    }
+    say("place kept: GE %06x; third %06x; display %06x\n", KEPT_PLACE, (unsigned)s_third, (unsigned)s_seen);
+    say("depth: GS * %g / 256 = GE, fits %g, steady %d, lost %d\n", (double)s_depthScale, (double)s_eye.fits, s_eye.steady, s_eye.lost);
+    say("ge: picture %u, round %u, vertices %u of %d bytes at most, list %u of %d words, full %u; small %d\n", (unsigned)ge_frame, (unsigned)ge_round, (unsigned)ge_vertexPeak, VERTEX_SIZE,
+        (unsigned)ge_listPeak, LIST_WORDS, (unsigned)ge_full, ge_small);
+    say("ge: lists at %08x, vertices at %08x\n", (unsigned)s_lists, (unsigned)s_vertexMemory);
 }
 
 void ge_init(void)
@@ -1862,6 +2043,9 @@ int ge_state(int ctx, int prim)
     if (s_version == gs_version && prim == s_prim && s_passes != 2 && s_opaque == (ge_alpha >= 0x80)) {
         return s_passes;
     }
+    if (ge_dump_on) {
+        ge_dump_state(ge_at, 0, ctx, prim);
+    }
     if (s_version && s_others == gs_version - gs_textures - gs_blends && !((prim ^ s_prim) & ~0x10) && s_passes == 1 && s_opaque == (ge_alpha >= 0x80) && s_target <= &s_pictures[1]) {
         if (s_blends != gs_blends) {
             set_blend(prim >> 6 & 1, gs[R_ALPHA + ctx]);
@@ -2024,6 +2208,9 @@ int ge_again(const GeMade *m, const void *of)
     const uint32_t *w = m->command, *const textures = w + m->textures, *const colors = w + m->colors, *const end = w + m->count;
     int changed = 0;
 
+    if (ge_dump_on) {
+        ge_dump_state(ge_at, 1, m->prim & 1, m->prim);
+    }
     if (m->of != of || m->stamp != texture_stamp() || !s_version || s_others != gs_version - gs_textures - gs_blends || m->others != s_others || s_passes != 1
         || ((s_prim ^ m->prim) & (1 | 1 << 12))) {
         return 0;
@@ -2053,6 +2240,9 @@ int ge_again(const GeMade *m, const void *of)
  * nothing to draw, 1 = as long as ge_map_stays() the commands for the texture and the blending can be sent again, 2 = only with ge_state */
 int ge_map(int prim)
 {
+    if (ge_dump_on) {
+        ge_dump_state(ge_at, 2, 1, prim);
+    }
     ge_distant = 1;
     if (ge_map_stays()) {
         set_blend(prim >> 6 & 1, gs[R_ALPHA + 1]);

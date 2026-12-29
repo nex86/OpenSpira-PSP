@@ -3,7 +3,7 @@
 #                        OpenSpira.prx (the game), data/overlays.bin (battle effects) and in modules/ (see LAYOUT.md): iopsound.prx (sound),
 #                        meboot.prx (starts the second CPU), mefirm.prx (settles who has it, the firmware or the sound), profiler.prx (measurements),
 #                        crash.prx (reports about faults), clock.prx (clocks above 333 MHz), freecam.prx (the free camera), usblink.prx (the debugging connection over the USB cable)
-#   make gen ELF_UK=... ELF_DE=...   gen/ again after an update of the decomp (addresses only, no game data)
+#   make gen ELF_UK=... ELF_DE=... [TARGET=usa ELF=...]   gen/ again after an update of the decomp (addresses only, no game data)
 PSPDEV ?= $(HOME)/pspdev-v20261203/pspdev
 DECOMP ?= $(HOME)/osp/decomp
 PLAYER ?= iopsound/player# the music player that the sound module is built from: the files it needs, without tables of a disc
@@ -12,18 +12,32 @@ export PATH := $(PSPDEV)/bin:$(PATH)
 export PSPDEV
 
 SHELL := /bin/bash -o pipefail
+# The discs differ in their code and in the addresses of their data, so each release has a program of its own: pal (SCES_504.90 and .92), usa
+# (SLUS_203.12) and jp-intl (SLPS_250.88, International). "make" builds the one for PAL and then the others (RELEASES)
+TARGET ?= pal
+RELEASES ?= usa jp-intl
 STAGE := $(BUILD)/stage
-OBJ   := $(BUILD)/obj
+OBJ   := $(BUILD)/obj$(if $(filter-out pal,$(TARGET)),-$(TARGET))
+LINK  := $(BUILD)$(if $(filter-out pal,$(TARGET)),/$(TARGET))
+GEN   := gen$(if $(filter-out pal,$(TARGET)),/$(TARGET))
+# the names of the program and of its battle effects' code in OPENSPIRA/, as in src/region.c
+FILE_pal     := OpenSpira.prx data/overlays.bin
+FILE_usa     := data/usa.prx data/usa.bin
+FILE_jp-intl := data/international.prx data/international.bin
+FILES  := $(FILE_$(TARGET))
+# the decomp's switches for the release (config/targets/<release>.json)
+TARGET_D := $(if $(filter-out pal,$(TARGET)),$(shell python3 -B tools/release.py defines "$(DECOMP)" $(TARGET)))
 SDK   := $(PSPDEV)/psp/sdk
 CC    := psp-gcc
-VERSION := 0.1.3
+VERSION := 0.1.4
 # shown by the launcher; a + behind it: with changes that are not committed
 COMMIT ?= $(or $(shell git rev-parse --short=8 HEAD 2>/dev/null),unknown)
 
 BASE  := -G0 -O2 -fno-strict-aliasing -fwrapv -fno-pic -MMD -MP
 # the game's sources: another printf and rand than the PSP's C library, and its results for arguments out of range. An access to address 0
 # stays one, as on the PS2: without the option the compiler puts a break behind it, which ends the program
-GAME  := $(BASE) $(if $(EDGE_CHECK),-DEDGE_CHECK) -fno-math-errno -fpeel-loops -fno-isolate-erroneous-paths-dereference -std=gnu11 -w -I$(STAGE)/include -I$(STAGE)/src -Wa,-I$(STAGE) -Wno-incompatible-pointer-types -Wno-int-conversion \
+# FFX_PARTIAL_EE: the decomp's C files leave out the tables that the user's disc has (see gen/)
+GAME  := $(BASE) $(TARGET_D) -DFFX_PARTIAL_EE $(if $(EDGE_CHECK),-DEDGE_CHECK) -fno-math-errno -fpeel-loops -fno-isolate-erroneous-paths-dereference -std=gnu11 -w -I$(STAGE)/include -I$(GEN) -I$(STAGE)/src -Wa,-I$(STAGE) -Wno-incompatible-pointer-types -Wno-int-conversion \
          -Dprintf=ee_printf -Drand=ee_rand -Dsrand=ee_srand -D_impure_ptr=ee_impure_ptr \
          -Dacosf=ee_acosf -Dacos=ee_acos -Datan2f=ee_atan2f -Datan2=ee_atan2
 TRACE ?=
@@ -34,7 +48,7 @@ GE_CHECK ?=# 1 = every command for the GE is looked at (gfx_ge_check.h)
 CALLS := $(if $(CALL_TRACE),-pg -DCALL_TRACE)
 EDGE_CHECK ?=# 1 = looks for triangles that are missing at the edges of the picture (gfx_edge_check.h), slow
 
-PORT  := $(BASE) $(if $(TRACE),-DGFX_TRACE=$(TRACE)) $(if $(SND_TRACE),-DSND_TRACE) $(if $(MEM_TRACE),-DMEM_TRACE) $(if $(GE_CHECK),-DGE_CHECK) $(if $(EDGE_CHECK),-DEDGE_CHECK) -std=gnu11 -Wall -Wextra -Isrc -I$(SDK)/include -D_PSP_FW_VERSION=660 -DVERSION='"$(VERSION)"'
+PORT  := $(BASE) $(if $(TRACE),-DGFX_TRACE=$(TRACE)) $(if $(SND_TRACE),-DSND_TRACE) $(if $(MEM_TRACE),-DMEM_TRACE) $(if $(GE_CHECK),-DGE_CHECK) $(if $(EDGE_CHECK),-DEDGE_CHECK) -std=gnu11 -Wall -Wextra -Isrc -I$(GEN) -I$(SDK)/include -D_PSP_FW_VERSION=660 -DVERSION='"$(VERSION)"' -DPROGRAM_FILE='"$(word 1,$(FILES))"' -DPATH_OVERLAYS='"$(word 2,$(FILES))"'
 FAST  := -O2
 # most of the game: small code. These parts take nearly all of its time in a step, and -O2 is faster there on the PSP
 GAME_FAST := $(foreach d,chr main op particle platform,$(OBJ)/src/game/$(d)/%)
@@ -51,7 +65,7 @@ LIBS  := -lpspgum_vfpu -lpspvfpu -lpspgu -lpspge -lpspdebug -lpspdisplay -lpspct
 OUT    := $(BUILD)/OPENSPIRA
 MODS   := $(OUT)/modules
 
-$(shell mkdir -p $(OBJ)/port $(MODS) $(OUT)/data)
+$(shell mkdir -p $(OBJ)/port $(MODS) $(OUT)/data $(LINK))
 ifneq ($(MAKECMDGOALS),clean)
 STAGED := $(shell python3 tools/prepare_decomp.py "$(DECOMP)" "$(STAGE)" 2>&1 >/dev/null)
 ifneq ($(STAGED),)
@@ -62,25 +76,43 @@ endif
 GAME_C := $(shell cd $(STAGE) && find src/game src/sdk -name '*.c')
 GAME_O := $(addprefix $(OBJ)/,$(GAME_C:.c=.o))
 # the battle effects' programs (overlays). Undeclared functions: 21 calls, all with pointers and integers
-OVL_C  := $(shell cd $(STAGE) && find overlays/group11 -name '*.c')
+OVL_C  := $(shell cd $(STAGE) && find overlays -name '*.c' ! -name '*.inc.c' ! -path '*/jp_060/*') # *.inc.c: parts of others; jp_060: an effect of the first Japanese disc only
 OVL_O  := $(addprefix $(OBJ)/,$(OVL_C:.c=.o))
-OVL    := $(GAME) -I$(STAGE)/overlays -Wno-implicit-function-declaration -fno-toplevel-reorder
+OVL    := $(filter-out $(TARGET_D),$(GAME)) -I$(STAGE)/overlays -Wno-implicit-function-declaration -fno-toplevel-reorder
+ifneq ($(TARGET),pal) # some units in another form (tools/overlays.py variants): <unit>@<form>.o
+OVL_V  := $(shell python3 -B tools/overlays.py variants "$(DECOMP)" $(TARGET))
+OVL_O  += $(addprefix $(OBJ)/overlays/,$(addsuffix .o,$(OVL_V)))
+OVL_F  := $(shell python3 -B tools/overlays.py flags "$(DECOMP)" $(TARGET) | tr ' \n' ':;') # form:switch;
+define VARIANT
+$(OBJ)/overlays/%@$(word 1,$(subst :, ,$1)).o: $(STAGE)/overlays/%.c
+	@mkdir -p $$(@D)
+	@$(CC) $(OVL) $(wordlist 2,9,$(subst :, ,$1)) -mno-branch-likely -MF $$(@:.o=.d) -MT $$@ -S $$< -o - | awk -f tools/ps2_fpu.awk | $(CC) $(OVL) -MF /dev/null -x assembler -c - -o $$@
+endef
+endif
 EE_C   := $(wildcard src/ee_sdk.c)
 PORT_C := $(filter-out $(EE_C),$(wildcard src/*.c))
 PORT_O := $(patsubst src/%.c,$(OBJ)/port/%.o,$(PORT_C) $(EE_C)) $(OBJ)/port/ee_relocs.o $(OBJ)/port/ee_syms.o $(OBJ)/port/ee_dead.o $(OBJ)/port/mpeg_stubs.o
 MAIN_O := $(GAME_O) $(PORT_O) $(OBJ)/port/overlay_imports.o
 
-all: $(OUT)/EBOOT.PBP $(addprefix $(MODS)/,iopsound.prx meboot.prx mefirm.prx crash.prx clock.prx freecam.prx profiler.prx usblink.prx)
+all: $(OUT)/EBOOT.PBP $(addprefix $(MODS)/,iopsound.prx meboot.prx mefirm.prx crash.prx clock.prx freecam.prx profiler.prx usblink.prx) $(RELEASES)
 	@rm -f $(addprefix $(OUT)/,OVERLAYS.BIN IOPSOUND.PRX meboot.prx MEFIRM.PRX CRASH.PRX CLOCK.PRX PROFILER.PRX USBLINK.PRX) # where builds before December 2026 put them
+# the programs for the other releases, one after the other: each uses all of the computer's cores
+program: $(OUT)/$(word 1,$(FILES))
+$(RELEASES): $(OUT)/EBOOT.PBP
+	+$(MAKE) TARGET=$@ program
+.PHONY: program $(RELEASES)
 $(GAME_O) $(OVL_O) $(PORT_O): Makefile
 $(GAME_O) $(OVL_O): tools/ps2_fpu.awk
 
+# our own Japanese words: in the letters of the disc's table
+$(foreach f,words config colors,$(OBJ)/src/game/port_$f.o): GAME += -fexec-charset=CP932
 $(OBJ)/src/%.o: $(STAGE)/src/%.c
 	@mkdir -p $(@D)
 	@$(CC) $(GAME) $(CALLS) $(SECTIONS) $(if $(filter %/main/mem.o,$@),,$(if $(filter $(GAME_FAST),$@),$(FAST),-Os) -mno-memcpy) -mno-branch-likely -MF $(@:.o=.d) -MT $@ -S $< -o - | awk -f tools/ps2_fpu.awk | $(CC) $(GAME) -MF /dev/null -x assembler -c - -o $@
 $(OBJ)/overlays/%.o: $(STAGE)/overlays/%.c
 	@mkdir -p $(@D)
 	@$(CC) $(OVL) -mno-branch-likely -MF $(@:.o=.d) -MT $@ -S $< -o - | awk -f tools/ps2_fpu.awk | $(CC) $(OVL) -MF /dev/null -x assembler -c - -o $@
+$(foreach f,$(subst ;, ,$(OVL_F)),$(eval $(call VARIANT,$f)))
 $(OBJ)/port/ee_sdk.o: src/ee_sdk.c
 	@mkdir -p $(@D)
 	$(CC) $(GAME) -Isrc -c $< -o $@
@@ -95,45 +127,45 @@ $(OBJ)/port/%.o: src/%.c
 $(OBJ)/port/%.o: src/%.S
 	@mkdir -p $(@D)
 	$(CC) $(PORT) -c $< -o $@
-$(OBJ)/port/%.o: gen/%.c
+$(OBJ)/port/%.o: $(GEN)/%.c
 	@mkdir -p $(@D)
 	@$(CC) $(PORT) -w -c $< -o $@
-$(OBJ)/port/%.o: gen/%.S
+$(OBJ)/port/%.o: $(GEN)/%.S
 	@mkdir -p $(@D)
 	@$(CC) $(BASE) -c $< -o $@
 
 # the effects' code goes to one file next to the program, its imports into the program
-$(BUILD)/overlay_imports.S: $(GAME_O) $(PORT_O) $(OVL_O) gen/overlay_addrs.txt tools/overlays.py
-	@printf '%s\n' $(GAME_O) $(PORT_O) > $(BUILD)/main.txt
-	python3 -B tools/overlays.py link "$(DECOMP)" $(OBJ) $(BUILD)/main.txt gen/overlay_addrs.txt $(OUT)/data/overlays.bin $@
-$(OBJ)/port/overlay_imports.o: $(BUILD)/overlay_imports.S
+$(LINK)/overlay_imports.S: $(GAME_O) $(PORT_O) $(OVL_O) gen/overlay_addrs.txt $(GEN)/overlay_addrs.txt tools/overlays.py tools/release.py
+	@printf '%s\n' $(GAME_O) $(PORT_O) > $(LINK)/main.txt
+	python3 -B tools/overlays.py link "$(DECOMP)" $(OBJ) $(LINK)/main.txt gen/overlay_addrs.txt $(OUT)/$(word 2,$(FILES)) $@ $(if $(filter-out pal,$(TARGET)),$(TARGET) $(GEN)/overlay_addrs.txt)
+$(OBJ)/port/overlay_imports.o: $(LINK)/overlay_imports.S
 	$(CC) $(BASE) -c $< -o $@
 
 # The functions that run in every step lie so that they do not push each other out of the CPU's cache for code (hot.txt). After larger changes of
 # the code hot.txt is made again: tools/code_order.py says how. Nothing breaks when it is old, only the time gets longer.
-$(BUILD)/linkfile.prx: $(MAIN_O) hot.txt tools/code_order.py
-	@printf '%s\n' $(MAIN_O) > $(BUILD)/objects.txt
-	python3 -B tools/code_order.py link hot.txt $(BUILD)/objects.txt > $(BUILD)/hot.ld
-	sed "/^ *_ftext = /r $(BUILD)/hot.ld" $(SDK)/lib/linkfile.prx > $@
+$(LINK)/linkfile.prx: $(MAIN_O) hot.txt tools/code_order.py
+	@printf '%s\n' $(MAIN_O) > $(LINK)/objects.txt
+	python3 -B tools/code_order.py link hot.txt $(LINK)/objects.txt > $(LINK)/hot.ld
+	sed "/^ *_ftext = /r $(LINK)/hot.ld" $(SDK)/lib/linkfile.prx > $@
 	@grep -q "text.vif" $@
 
 # with the version the launcher shows, and the time of this link
-$(BUILD)/commit.txt: always
+$(LINK)/commit.txt: always
 	@echo '$(COMMIT)' | cmp -s - $@ || echo '$(COMMIT)' > $@
 .PHONY: always
-$(BUILD)/OpenSpira.elf: $(BUILD)/linkfile.prx $(BUILD)/commit.txt
+$(LINK)/OpenSpira.elf: $(LINK)/linkfile.prx $(LINK)/commit.txt
 	echo "const char build_commit[] = \"$(COMMIT)\", build_time[] = \"$$(date '+%Y-%m-%d %H:%M')\";" | $(CC) $(PORT) -MF /dev/null -x c -c - -o $(OBJ)/port/stamp.o
-	$(CC) -G0 -specs=$(SDK)/lib/prxspecs -Wl,-q,-T$(BUILD)/linkfile.prx -Wl,-zmax-page-size=128 -Wl,-Map=$(BUILD)/OpenSpira.map \
-	  -L$(SDK)/lib $(SDK)/lib/prxexports.o @$(BUILD)/objects.txt $(OBJ)/port/stamp.o $(LIBS) -o $@
+	$(CC) -G0 -specs=$(SDK)/lib/prxspecs -Wl,-q,-T$(LINK)/linkfile.prx -Wl,-zmax-page-size=128 -Wl,-Map=$(LINK)/OpenSpira.map \
+	  -L$(SDK)/lib $(SDK)/lib/prxexports.o @$(LINK)/objects.txt $(OBJ)/port/stamp.o $(LIBS) -o $@
 	psp-fixup-imports $@
 	python3 tools/check_imports.py $@ || (rm $@; false)
 	python3 tools/check_imports.py $@
 	@psp-size $@
 
-$(OUT)/OpenSpira.prx: $(BUILD)/OpenSpira.elf
+$(OUT)/$(word 1,$(FILES)): $(LINK)/OpenSpira.elf
 	psp-prxgen $< $@
 	python3 tools/prx_rules.py $@
-	psp-nm -n $< | grep -iE " t | ee_mem$$" > $(@D)/symbols.txt
+	psp-nm -n $< | grep -iE " t | ee_mem$$" > $(OUT)/symbols$(if $(filter-out pal,$(TARGET)),-$(TARGET)).txt
 
 # the EBOOT only looks for enough memory and loads OpenSpira.prx: a program that is too large would end with the system's error number
 $(BUILD)/boot.prx: boot/boot.c src/paths.h Makefile
@@ -145,7 +177,7 @@ $(BUILD)/boot.prx: boot/boot.c src/paths.h Makefile
 	psp-prxgen $(BUILD)/boot.elf $@
 	python3 tools/prx_rules.py $@
 
-$(OUT)/EBOOT.PBP: $(BUILD)/boot.prx assets/ICON0.PNG assets/PIC1.PNG $(OUT)/OpenSpira.prx
+$(OUT)/EBOOT.PBP: $(BUILD)/boot.prx assets/ICON0.PNG assets/PIC1.PNG $(OUT)/$(word 1,$(FILES))
 	mksfoex -d MEMSIZE=1 'OpenSpira' $(BUILD)/PARAM.SFO # no DISC_ID of its own: the XMB called the program's data corrupted with it (PSP, 6.61)
 	pack-pbp $@ $(BUILD)/PARAM.SFO assets/ICON0.PNG NULL NULL assets/PIC1.PNG NULL $(BUILD)/boot.prx NULL
 
@@ -323,11 +355,16 @@ $(MODS)/usblink.prx: usblink/usblink.c usblink/usblink.h usblink/exports.exp Mak
 	python3 tools/prx_rules.py $@
 
 # every global and function that the game's sources want or define, then the addresses
+objects: $(GAME_O)
+.PHONY: objects
+gen-effects: $(OVL_O) # EFFECTS_UK=, EFFECTS=: folders with the files of group 0x11, NNNNN.bin
+	python3 -B tools/overlays.py release "$(DECOMP)" $(OBJ) gen/overlay_addrs.txt gen/ee_relocs.c $(GEN)/ee_relocs.c $(TARGET) "$(EFFECTS_UK)" "$(EFFECTS)" > $(BUILD)/overlay_addrs.txt
+	cp $(BUILD)/overlay_addrs.txt $(GEN)/
 gen: $(GAME_O) $(OBJ)/port/ee_sdk.o
 	psp-nm $(GAME_O) 2>/dev/null | awk '$$1=="U"{print $$2}' | sort -u > $(BUILD)/undefined
 	psp-nm $(GAME_O) 2>/dev/null | awk 'NF==3 && $$2 ~ /[TDBRC]/{print $$3}' | sort -u > $(BUILD)/defined
-	python3 tools/gen_ee_data.py "$(DECOMP)" gen/types.tsv $(BUILD)/undefined $(BUILD)/defined "$(ELF_UK)" "$(ELF_DE)" $(BUILD)/gen
-	mkdir -p gen && cp $(BUILD)/gen/ee_syms.S $(BUILD)/gen/ee_relocs.c $(BUILD)/gen/ee_dead.c gen/
+	python3 -B tools/gen_ee_data.py "$(DECOMP)" gen/types.tsv $(BUILD)/undefined $(BUILD)/defined "$(ELF_UK)" "$(ELF_DE)" $(BUILD)/gen $(if $(filter-out pal,$(TARGET)),$(TARGET) "$(ELF)")
+	mkdir -p $(GEN) && cp $(BUILD)/gen/ee_layout.h $(BUILD)/gen/ee_syms.S $(BUILD)/gen/ee_relocs.c $(BUILD)/gen/ee_dead.c $(GEN)/
 
 # the vector unit against plain C, a program of its own: $(BUILD)/VFPUTEST/EBOOT.PBP
 T := $(BUILD)/VFPUTEST

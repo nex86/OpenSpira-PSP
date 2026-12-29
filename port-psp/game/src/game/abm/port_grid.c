@@ -393,7 +393,7 @@ void port_grid_nodes(void)
         if (n->parameterId < ICONS && w->visibleCells[n->cell] != 0) {
             s16 *first = s_first[n->parameterId];
 
-            k = (n->flags & player) != 0;
+            k = (n->activatedBy & player) != 0;
             s_next[0][i] = first[k], first[k] = i;
             if (shown && (n->selectionFlags & 2)) {
                 s_next[1][i] = first[2], first[2] = i;
@@ -564,7 +564,7 @@ static void dots(int lit, int alpha)
             continue;
         }
         icon = &w->icons[n->parameterId];
-        mask = n->flags & w->joinedMask;
+        mask = n->activatedBy & w->joinedMask;
         if (icon->offsets[0].x == 0x1000 || (lit ? mask == 0 : (mask & 0x7F) == 0x7F)) {
             continue;
         }

@@ -290,7 +290,7 @@ int dialog_save(DialogSave *d)
     s_save.mode = d->kind == DIALOG_LOAD ? PSP_UTILITY_SAVEDATA_LISTLOAD : d->kind == DIALOG_SAVE ? PSP_UTILITY_SAVEDATA_LISTSAVE
                 : d->kind == DIALOG_READ ? SCE_UTILITY_SAVEDATA_READDATASECURE : SCE_UTILITY_SAVEDATA_MAKEDATASECURE;
     s_save.overwrite = 1;
-    s_save.focus = d->kind == DIALOG_SAVE && !d->names[1][0] ? PSP_UTILITY_SAVEDATA_FOCUS_FIRSTEMPTY : PSP_UTILITY_SAVEDATA_FOCUS_LATEST;
+    s_save.focus = d->kind == DIALOG_SAVE && (d->fresh || !d->names[1][0]) ? PSP_UTILITY_SAVEDATA_FOCUS_FIRSTEMPTY : PSP_UTILITY_SAVEDATA_FOCUS_LATEST;
     strcpy(s_save.gameName, "OPSP00001");
     strcpy(s_save.saveName, d->names[0]);
     s_save.saveNameList = d->names;

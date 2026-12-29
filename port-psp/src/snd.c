@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+extern int g_SqsShoutPlayState, g_SqsVoicePlayFlag; /* the game's */
+
 static IopsLink s_link;
 
 /* the request of server 0x1001; the game has one at a time */
@@ -173,7 +175,7 @@ void snd_rpc(uint32_t server, int function, const void *send, int sendSize, void
         s_link.rpc(function, send, sendSize, receive, receiveSize);
     } else {
         if (!function) /* the game waits for the ends of shouts and voices */
-            memset(ee_mem + 0x69BF94 - EE_LO, 0, 8);
+            g_SqsShoutPlayState = g_SqsVoicePlayFlag = 0;
         if (receive && receiveSize > 0)
             memset(receive, 0, receiveSize);
     }
@@ -188,6 +190,18 @@ void snd_transfer(const void *data, uint32_t iopAddress, int size)
     if (s_link.transfer)
         s_link.transfer(data, iopAddress, size);
 }
+
+/* The driver's own commands, past the queue in which the game collects its own: that one and its counters stay as the game left them. */
+static void command(uint32_t what, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e)
+{
+    const uint32_t packet[8] = { what, a, b, c, d, e };
+
+    if (s_link.rpc)
+        s_link.rpc(0, packet, sizeof packet, 0, 0);
+}
+
+void snd_hush(int on) { command(9, 2 + 4 /* 1 = the music */, on, 0, 0, 0); }
+void snd_click(int n) { command(0x29, 0 /* the bank that is always there */, 0, n, 0x3F, 0x7F); }
 
 static int s_onSecond;
 

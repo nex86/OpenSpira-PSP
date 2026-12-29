@@ -18,6 +18,8 @@
 #include "record.h"
 #include "snd.h"
 #include "ui.h"
+#include "dialog.h"
+#include "savedata.h"
 #include "../game/include/ffx/port_keys.h"
 #include "paths.h"
 #include <pspdisplay.h>
@@ -33,7 +35,7 @@ extern volatile uint8_t g_FFXVideoMode; /* the game's: 0 = 60 Hz, 1 = 50 Hz */
 
 /* ---------------------------------------------------------------- buttons */
 
-enum { SELECT = 0x0100, START = 0x0800, UP = 0x1000, RIGHT = 0x2000, DOWN = 0x4000, LEFT = 0x8000, CIRCLE = 0x20, CROSS = 0x40, L = 4, R = 8, CHORD = SELECT | START };
+enum { SELECT = 0x0100, START = 0x0800, UP = 0x1000, RIGHT = 0x2000, DOWN = 0x4000, LEFT = 0x8000, CIRCLE = 0x20, CROSS = 0x40, TRIANGLE = 0x10, L = 4, R = 8, CHORD = SELECT | START };
 
 static uint16_t s_last;
 
@@ -56,22 +58,24 @@ static uint16_t keys(void)
 
 /* ---------------------------------------------------------------- the game stands still; standby and the end */
 
-enum { HOLD_MENU = 1, HOLD_STANDBY = 2, HOLD_END = 4 };
+enum { HOLD_MENU = 1, HOLD_STANDBY = 2, HOLD_END = 4, HOLD_DUMP = 8, HOLD_PAGE = 16 /* a menu, but the sound goes on */ };
 static int s_holds, s_holdSema;
 
 static void hold(int reason, int on)
 {
-    int before;
+    int before, quiet;
 
     host_sema_wait(s_holdSema); /* the callback thread comes at any time */
     before = s_holds;
     s_holds = on ? before | reason : before & ~reason;
+    quiet = (s_holds & ~HOLD_PAGE) != 0;
     if (!before && s_holds) {
         host_vsync_hold(1);
         movie_pause(1);
-        snd_pause(1);
-    } else if (before && !s_holds) {
-        snd_pause(0);
+    }
+    if (quiet != ((before & ~HOLD_PAGE) != 0))
+        snd_pause(quiet);
+    if (before && !s_holds) {
         movie_pause(0);
         host_vsync_hold(0);
     }
@@ -79,6 +83,7 @@ static void hold(int reason, int on)
 }
 
 int launcher_holds(void) { return s_holds; }
+void launcher_pause(int on) { hold(HOLD_DUMP, on); }
 
 /* Before standby all accesses end; after it the files are opened again when they are used next (host_pread), and the clock is set again.
  * The firmware waits until this callback has begun, not until it is done, and a scePowerLock in here would wait until the standby is over. The Media
@@ -124,7 +129,7 @@ void launcher_watch(void)
 }
 
 /* the program is started anew with a word for its launcher: "launcher" opens it, "start" goes straight into the game */
-static char s_arguments[256 + 16];
+static char s_arguments[256 + 24];
 static const char *s_word = "launcher", *s_told, *s_other;
 
 /* the program's path, and behind it the other arguments; returns only if it cannot be started */
@@ -188,32 +193,34 @@ void launcher_restart(void)
 /* ---------------------------------------------------------------- the pages: rows with a setting, or with something that they do */
 
 enum { ROW_START = OPTIONS, ROW_GAME, ROW_LOOK, ROW_NEXT, ROW_BACK, ROW_RESUME, ROW_DEFAULTS, ROW_RESET, ROW_LAUNCHER, ROW_EXIT, ROW_RETRY, ROW_CARD1, ROW_CARD2, ROW_NEW_CARD,
+       ROW_TOOL_CARD, ROW_TOOL_IMPORT, ROW_TOOL_MANAGE, ROW_TOOL_NEW,
        ROW_GIVE /* the first of the rows that give something, in the order of GIVE_... */, MOST_ROWS = 28 };
 typedef struct { const char *name; signed char rows[MOST_ROWS]; /* the last one is END */ } Page;
 #define END -1
 
 #define PAGE_SOUND { "SOUND", { OPT_MUSIC, OPT_EFFECTS, OPT_VOICES, OPT_FILMS, OPT_OUTPUT, END } }
-#define PAGE_DEBUG { "DEBUG", { OPT_CLOCK, OPT_SHOW, OPT_RECORD, OPT_REGIONS, OPT_DEBUG, OPT_NETWORK, END } }
+#define PAGE_DEBUG { "DEBUG", { OPT_CLOCK, OPT_SHOW, OPT_RECORD, OPT_DUMP, OPT_REGIONS, OPT_DEBUG, OPT_NETWORK, END } }
 #define ON(cheat) OPT_CHEATS + CHEAT_##cheat
 #define BOOSTERS OPT_SPEED, OPT_CHARGE, OPT_ENCOUNTERS, OPT_AUTO, OPT_MAP
 static const Page s_startPages[] = {
-    { "GAME", { ROW_START, ROW_GAME, OPT_SAVES, OPT_AUTOSAVE, ROW_CARD1, ROW_CARD2, ROW_NEW_CARD, OPT_PROMPTS, OPT_HOTKEYS, ROW_EXIT, END } },
+    { "GAME", { ROW_START, ROW_GAME, OPT_LANGUAGE, OPT_SAVES, OPT_AUTOSAVE, ROW_CARD1, ROW_CARD2, ROW_NEW_CARD, OPT_PROMPTS, OPT_HOTKEYS, OPT_MENU, ROW_EXIT, END } },
     { "GRAPHICS", { OPT_RATE, OPT_SKIP, OPT_SKIP_BELOW, OPT_LOD_MESH, OPT_LOD_VEGETATION, OPT_LOD_FIGURES, OPT_LOD_GRID, OPT_SIGHT_VEGETATION, OPT_SIGHT_FIGURES, OPT_ASSETS, OPT_MOVIES, END } },
-    PAGE_SOUND, { "BOOST", { BOOSTERS, END } }, PAGE_DEBUG };
+    PAGE_SOUND, { "BOOST", { BOOSTERS, END } },
+    { "TOOLS", { ROW_TOOL_CARD, ROW_TOOL_IMPORT, ROW_TOOL_MANAGE, ROW_TOOL_NEW, END } }, PAGE_DEBUG };
 static const Page s_playPages[] = {
     { "GAME", { ROW_RESUME, OPT_AUTOSAVE, OPT_PROMPTS, OPT_HOTKEYS, ROW_DEFAULTS, ROW_RESET, ROW_LAUNCHER, ROW_EXIT, END } },
-    { "GRAPHICS", { OPT_SKIP, OPT_SKIP_BELOW, OPT_LOD_MESH, OPT_LOD_VEGETATION, OPT_LOD_FIGURES, OPT_LOD_GRID, OPT_SIGHT_VEGETATION, OPT_SIGHT_FIGURES, OPT_ASSETS, OPT_MOVIES, END } },
+    { "GRAPHICS", { OPT_BRIGHTNESS, OPT_CONTRAST, OPT_GAMMA, OPT_SKIP, OPT_SKIP_BELOW, OPT_LOD_MESH, OPT_LOD_VEGETATION, OPT_LOD_FIGURES, OPT_LOD_GRID, OPT_SIGHT_VEGETATION, OPT_SIGHT_FIGURES, OPT_ASSETS, OPT_MOVIES, END } },
     PAGE_SOUND, { "BOOST", { BOOSTERS, END } },
     { "CHEATS", { ROW_GIVE + GIVE_WIN, ROW_GIVE + GIVE_LIFE, ON(LIFE), ON(DAMAGE), ON(MP), ON(OVERDRIVE), ON(FIRST), ON(AP3), ON(SHARE), ON(GIL), ON(THIEF), ON(DROP), ON(DROP_GEAR),
         ON(TEN), ON(ITEMS), ON(QUARTER), ROW_GIVE + GIVE_HPMP, ROW_GIVE + GIVE_STATS, ROW_GIVE + GIVE_LEVELS, ROW_GIVE + GIVE_ABILITIES, ROW_GIVE + GIVE_MODES,
         ROW_GIVE + GIVE_AEONS, ROW_GIVE + GIVE_ITEMS, ROW_GIVE + GIVE_GEAR, ROW_GIVE + GIVE_PRIMERS, ROW_GIVE + GIVE_GIL, END } },
     PAGE_DEBUG };
 static const Page s_setupPages[] = {
-    { "Game", { ROW_GAME, ROW_LOOK, ROW_NEXT, END } },
+    { "Game", { ROW_GAME, OPT_LANGUAGE, ROW_LOOK, ROW_NEXT, END } },
     { "Save format", { OPT_SAVES, OPT_AUTOSAVE, ROW_CARD1, ROW_CARD2, ROW_NEW_CARD, ROW_NEXT, ROW_BACK, END } },
     { "Movies", { OPT_MOVIES, ROW_NEXT, ROW_BACK, END } },
     { "Basic settings", { OPT_CLOCK, OPT_RATE, OPT_SKIP, OPT_PROMPTS, OPT_HOTKEYS, ROW_NEXT, ROW_BACK, END } },
-    { "Review", { ROW_START, ROW_GAME, OPT_SAVES, OPT_MOVIES, OPT_CLOCK, OPT_RATE, OPT_SKIP, OPT_PROMPTS, OPT_HOTKEYS, ROW_BACK, END } } };
+    { "Review", { ROW_START, ROW_GAME, OPT_LANGUAGE, OPT_SAVES, OPT_MOVIES, OPT_CLOCK, OPT_RATE, OPT_SKIP, OPT_PROMPTS, OPT_HOTKEYS, ROW_BACK, END } } };
 #define COUNT(array) ((int)(sizeof(array) / sizeof *(array)))
 
 typedef struct {
@@ -228,12 +235,14 @@ static char s_game[GAMES][64];      /* folders in gamedata/, "" = gamedata/ itse
 static int s_games, s_chosen, s_lost; /* lost: the chosen one is not there */
 static int s_usable;                /* the chosen disc */
 static char s_name[40], s_note[240], s_missing[160], s_serial[16]; /* SCES-50490 */
+static int s_region;
 
 /* ---------------------------------------------------------------- the memory cards, only before the game starts */
 
 enum { CARDS = 64 };
 static char s_cards[CARDS][MC_CARD_NAME]; /* the images in memorycards/ */
 static int s_cardCount;
+static int s_toolCard;              /* the one that the page TOOLS works with */
 
 static void find_cards(void) { s_cardCount = mc_cards(s_cards, CARDS); }
 
@@ -323,7 +332,8 @@ static const char *const s_gives[GIVES][3] = {
 static const char *label(const Menu *m, int row)
 {
     static const char *const names[] = { "Start Game", "Game", "Look again", "Next", "Back", "Resume", "Default settings", "Soft Reset", "Return to Launcher", "Exit",
-        "Retry", "Memory card 1", "Memory card 2", "New memory card" };
+        "Retry", "Memory card 1", "Memory card 2", "New memory card",
+        "Memory card", "Import PSP save", "Manage saves", "New memory card" };
 
     if (row == ROW_START)
         return !s_usable ? "Look again" : m->kind == SETUP ? "Save & Start Game" : "Start Game";
@@ -347,6 +357,10 @@ static const char *help(const Menu *m, int row)
     case ROW_CARD1: return card_in(0) < 0 ? "This card is not in memorycards/ yet. The game makes and formats it when it looks for saves." : "The card image in the first slot, from memorycards/.";
     case ROW_CARD2: return "The card image in the second slot, from memorycards/.";
     case ROW_NEW_CARD: return "Makes a formatted card of 8 MB in memorycards/ and puts it into a slot. Cards that are there are never changed by this.";
+    case ROW_TOOL_CARD: return s_cardCount ? "The card image from memorycards/ that the tools below work with." : "There is no card in memorycards/ yet. 'New memory card' makes one.";
+    case ROW_TOOL_IMPORT: return "Copies a save of the PSP's own savedata onto this memory card. The PSP save stays.";
+    case ROW_TOOL_MANAGE: return "The saves on this card: copy them to another card, delete them, or make PSP saves of them.";
+    case ROW_TOOL_NEW: return "Makes a formatted card of 8 MB in memorycards/. The slots of the game stay as they are.";
     }
     return "";
 }
@@ -354,6 +368,17 @@ static const char *help(const Menu *m, int row)
 static int row_at(const Menu *m, int place) { return m->pages[m->page].rows[place]; }
 
 extern const char build_commit[], build_time[]; /* made by the Makefile */
+
+static void draw_head(int x)
+{
+    char title[60];
+
+    ui_rect(0, 0, W, H, BACK);
+    ui_text_part(x, 6, 3, GOLD, "OpenSpira-PSP", 13);
+    snprintf(title, sizeof title, "%s, commit %s", VERSION, build_commit);
+    ui_text(W - x - ui_text_width(title, -1), 3, DIM, title);
+    ui_text(W - x - ui_text_width(build_time, -1), 17, DIM, build_time);
+}
 
 static void draw(const Menu *m)
 {
@@ -365,11 +390,7 @@ static void draw(const Menu *m)
     char title[60];
 
     gfx_menu_begin(m->kind == PLAYING ? 1 : 0);
-    ui_rect(0, 0, W, H, BACK);
-    ui_text_part(X, 6, 3, GOLD, "OpenSpira-PSP", 13);
-    snprintf(title, sizeof title, "%s, commit %s", VERSION, build_commit);
-    ui_text(W - X - ui_text_width(title, -1), 3, DIM, title);
-    ui_text(W - X - ui_text_width(build_time, -1), 17, DIM, build_time);
+    draw_head(X);
     if (m->kind == SETUP) {
         snprintf(title, sizeof title, "Setup %d of %d: %s", m->page + 1, m->count, p->name);
         ui_text(X, 36, WHITE, title);
@@ -398,7 +419,7 @@ static void draw(const Menu *m)
             if (i == m->row[m->page])
                 top = rows - MOST_SHOWN / 2;
             rows++;
-            if ((p->rows[i] < OPTIONS || p->rows[i] == ROW_CARD1) && ui_text_width(text, -1) + 38 > at)
+            if ((p->rows[i] < OPTIONS || p->rows[i] == ROW_CARD1 || p->rows[i] == ROW_TOOL_CARD) && ui_text_width(text, -1) + 38 > at)
                 at = ui_text_width(text, -1) + 38;
         }
     step = rows > 10 ? 14 : rows > 8 ? 16 : 19;
@@ -425,6 +446,9 @@ static void draw(const Menu *m)
         } else if (id == ROW_GAME) {
             value = s_name;
             choices = s_games;
+        } else if (id == ROW_TOOL_CARD) {
+            value = s_cardCount ? s_cards[s_toolCard] : "None";
+            choices = s_cardCount;
         } else if (id == ROW_CARD1 || id == ROW_CARD2) {
             value = card_text(id - ROW_CARD1);
             choices = s_cardCount + (id == ROW_CARD2);
@@ -475,6 +499,11 @@ static int menu_keys(Menu *m, uint16_t hit)
             card_step(id - ROW_CARD1, step ? step : 1);
         return END;
     }
+    if (id == ROW_TOOL_CARD) {
+        if (s_cardCount && (step || hit & CROSS))
+            s_toolCard = (s_toolCard + (step < 0 ? s_cardCount - 1 : 1)) % s_cardCount;
+        return END;
+    }
     return hit & CROSS || (step && id == ROW_GAME) ? id : END;
 }
 
@@ -486,6 +515,8 @@ static int alive(const Menu *m)
 
     return id < OPTIONS && option_alive(id) && ++count % 30 == 0;
 }
+
+#include "tools.h"
 
 /* ---------------------------------------------------------------- the menu while playing */
 
@@ -516,10 +547,52 @@ static volatile int s_black;
 
 void launcher_skip_picture(void) { s_black = 1; }
 
+#include "launcher_ffx.h"
+
+/* the menu in this program's own look; returns as ffx_menu */
+static int simple_menu(Menu *m)
+{
+    int act, asked = 0;
+
+    draw(m);
+    for (;;) {
+        uint16_t hit = keys();
+        int id = row_at(m, m->row[m->page]);
+
+        if (hit & CIRCLE || (hit & CHORD && (s_last & CHORD) == CHORD))
+            return ROW_RESUME;
+        if (!hit) {
+            if (alive(m))
+                draw(m);
+            continue;
+        }
+        if (id < OPTIONS && is_tune(id) && hit & (LEFT | RIGHT)) {
+            preview(id, hit & RIGHT ? 1 : -1, 0);
+            draw(m);
+            continue;
+        }
+        act = menu_keys(m, hit);
+        if (act >= ROW_GIVE)
+            m->message = give(act);
+        if (act == ROW_RESUME || act == ROW_RESET || act == ROW_LAUNCHER || act == ROW_EXIT)
+            return act;
+        if (act == ROW_DEFAULTS) {
+            m->message = asked ? "Done: all settings of this menu are the usual ones." : "Press X again to set back all settings of this menu.";
+            if (asked)
+                menu_defaults(m);
+            asked = !asked;
+        } else {
+            asked = 0;
+        }
+        draw(m);
+    }
+}
+
 void launcher_frame(void)
 {
     static Menu m = { s_playPages, COUNT(s_playPages), .footer = "X: choose    Left / Right: change    L / R: page    O: back", .kind = PLAYING };
-    int leave = -1, open = 1, act, asked = 0, i, k;
+    static int waited;
+    int act, ffx;
 
     if ((uint32_t)(sceKernelGetSystemTimeWide() / 1000000) - pad_used < 900)
         scePowerTick(PSP_POWER_TICK_ALL); /* no dark display or standby in the long scenes without buttons, but still when nobody plays */
@@ -528,56 +601,39 @@ void launcher_frame(void)
         gfx_menu_begin(0);
         gfx_menu_show(0);
     }
-    if (!pad_menu_requested())
+    if (!pad_menu_waits() || (!gfx_preview_keep() && ++waited < 30)) /* the picture behind it comes with the next one */
         return;
-    hold(HOLD_MENU, 1);
+    waited = 0;
+    pad_menu_requested();
+    ffx = option_menu && look_open();
+    s_music = ffx && pace_goes_on; /* a movie stands still with its sound */
+    if (s_music && !port_quiet)
+        snd_hush(1);
+    hold(s_music ? HOLD_PAGE : HOLD_MENU, 1);
     s_last = 0xFFFF; /* what is held now does nothing here */
     host_memory_report("in the menu");
     prof_save();
     m.message = 0;
-    m.page = 0;
-    memset(m.row, 0, sizeof m.row);
-    draw(&m);
-    while (open) {
-        uint16_t hit = keys();
-
-        if (hit & CIRCLE || (hit & CHORD && (s_last & CHORD) == CHORD))
-            break;
-        if (!hit) {
-            if (alive(&m))
-                draw(&m);
-            continue;
-        }
-        act = menu_keys(&m, hit);
-        if (act >= ROW_GIVE)
-            m.message = !port_give(act - ROW_GIVE) ? s_gives[act - ROW_GIVE][2] : act == ROW_GIVE + GIVE_WIN ? "Not here: only during a battle." : "Not here: only in the field.";
-        switch (act) {
-        case ROW_RESUME: open = 0; break;
-        case ROW_DEFAULTS:
-            m.message = asked ? "Done: all settings of this menu are the usual ones." : "Press X again to set back all settings of this menu.";
-            for (i = 0; asked && i < m.count; i++)
-                for (k = 0; m.pages[i].rows[k] != END; k++)
-                    if (m.pages[i].rows[k] < OPTIONS && there(m.pages[i].rows[k]))
-                        option_reset(m.pages[i].rows[k]);
-            options_save();
-            asked = !asked;
-            break;
-        case ROW_RESET: port_reset = 1; open = 0; break;
-        case ROW_LAUNCHER: leave = 1; open = 0; break;
-        case ROW_EXIT: leave = 0; open = 0; break;
-        }
-        asked &= act == ROW_DEFAULTS;
-        if (open)
-            draw(&m);
+    if (!ffx) {
+        m.page = 0;
+        memset(m.row, 0, sizeof m.row);
     }
+    act = ffx ? ffx_menu(&m) : simple_menu(&m);
     options_save();
-    if (leave >= 0)
-        launcher_leave(leave);
-    if (port_reset && port_in_menu())
-        launcher_restart(); /* the game's menus have a loop of their own: the field would take the reset up after them only */
-    gfx_menu_end();
+    if (act == ROW_LAUNCHER || act == ROW_EXIT)
+        launcher_leave(act == ROW_LAUNCHER);
+    if (act == ROW_RESET) {
+        port_reset = 1;
+        if (port_in_menu())
+            launcher_restart(); /* the game's menus have a loop of their own: the field would take the reset up after them only */
+    }
+    if (!ffx)
+        gfx_menu_end();
     pad_flush();
-    hold(HOLD_MENU, 0);
+    port_menu_closed++;
+    hold(s_music ? HOLD_PAGE : HOLD_MENU, 0);
+    if (s_music && !port_quiet) /* else the game's own pause lets them go on */
+        snd_hush(0);
 }
 
 /* ---------------------------------------------------------------- the games in gamedata/ */
@@ -662,13 +718,8 @@ static int read_serial(char *name, int size)
 
 static void open_game(void)
 {
-    static const struct { const char *program, *serial, *name; } known[] = {
-        { "SCES_504.90", "SCES-50490", "Final Fantasy X (PAL, UK)" },
-        { "SCES_504.92", "SCES-50492", "Final Fantasy X (PAL, German)" },
-    };
     const char *folder = game_folder(s_chosen) + strlen(host_dir());
     char program[24];
-    unsigned i;
 
     s_usable = 0;
     options_disc(0);
@@ -681,15 +732,15 @@ static void open_game(void)
         snprintf(s_note, sizeof s_note, "The image in %s is not a PlayStation 2 game disc.", folder);
         return;
     }
-    for (i = 0; i < sizeof known / sizeof *known && strcmp(known[i].program, program); i++) {}
-    if (i == sizeof known / sizeof *known) {
-        snprintf(s_note, sizeof s_note, "%s (folder %s) is not supported. OpenSpira needs Final Fantasy X as SCES_504.90 (UK) or SCES_504.92 "
-                 "(German).", program, folder);
+    s_region = region_file(program);
+    if (!s_region) {
+        snprintf(s_note, sizeof s_note, "%s (folder %s) is not supported. OpenSpira needs Final Fantasy X as SCES_504.90 (UK), SCES_504.92 (German), "
+                 "SLUS_203.12 (USA) or SLPS_250.88 (International).", program, folder);
         return;
     }
     s_usable = 1;
-    strcpy(s_name, known[i].name);
-    strcpy(s_serial, known[i].serial);
+    strcpy(s_name, region_info(s_region)->name);
+    strcpy(s_serial, region_info(s_region)->serial);
     options_disc(s_serial);
     psp_bin_open(game_folder(s_chosen));
     snprintf(s_note, sizeof s_note, "%s in %s", program, folder);
@@ -704,21 +755,39 @@ static void look_again(Menu *m) /* the player put files on the memory stick */
     open_game();
 }
 
+/* so that the next start needs no menu; another disc in the same place does */
+static void save_choice(void)
+{
+    setting("game", s_game[s_chosen]);
+    setting("disc", s_serial);
+    setting("setup", "done");
+    options_save();
+}
+
 /* 0 = the game's data are there */
 static int start_game(void)
 {
-    if (!debug_start) { /* so that the next start needs no menu; another disc in the same place does */
-        setting("game", s_game[s_chosen]);
-        setting("disc", s_serial);
-        setting("setup", "done");
-    }
+    if (!debug_start)
+        save_choice();
     options_save();
+    if (!region_here(s_region)) { /* another program is for this disc: boot/boot.c loads it */
+        static char word[24];
+
+        if (s_told && strchr(s_told, '=')) { /* it was to do so already */
+            s_usable = 0;
+            snprintf(s_note, sizeof s_note, "The file %s is missing or damaged. Copy the whole folder OPENSPIRA again.", region_info(s_region)->program);
+            return -1;
+        }
+        snprintf(word, sizeof word, "start=%s", s_serial);
+        s_word = word;
+        launcher_leave(1);
+    }
     if (ee_load()) {
         s_usable = 0;
         snprintf(s_note, sizeof s_note, "The game's program on the disc is damaged or changed. Copy the disc image again.");
         return -1;
     }
-    g_FFXVideoMode = option_rate;
+    g_FFXVideoMode = region_pal(s_region) ? option_rate : 0;
     if (psp_bin_on && !psp_bin_count())
         osd_note("Title, logos and map are stretched: PSP.BIN is missing.", "Start ffxprep.exe again with your disc image, it adds the file.");
     host_log("launcher: %s, %s pictures a second, frameskip %s, saves %s, movies %s, clock %s, hotkeys %s\n", s_note, option_value(OPT_RATE), option_value(OPT_SKIP),
@@ -730,19 +799,37 @@ static int start_game(void)
 
 static void start_menu(int setup)
 {
+    static const Menu launcher = { s_startPages, COUNT(s_startPages), .footer = "X: choose   Left/Right: change   L/R: page   Triangle: defaults   START: play", .kind = STARTING };
     static Menu m;
+    int asked = 0;
 
-    m = setup ? (Menu){ s_setupPages, COUNT(s_setupPages), .footer = "X: choose     Left / Right: change     O: back", .kind = SETUP }
-              : (Menu){ s_startPages, COUNT(s_startPages), .footer = "X: choose    Left / Right: change    L / R: page    START: play", .kind = STARTING };
+    m = setup ? (Menu){ s_setupPages, COUNT(s_setupPages), .kind = SETUP } : launcher;
     for (;;) {
         uint16_t hit;
         int act;
 
+        if (setup)
+            m.footer = m.page == m.count - 1 ? "X: choose   O: back   SELECT: save, open the launcher   START: play" : "X: choose     Left / Right: change     O: back";
         draw(&m);
         while (!(hit = keys()) && !alive(&m)) {}
         if (!hit)
             continue;
+        if (setup && hit & SELECT && m.page == m.count - 1 && s_usable) {
+            save_choice();
+            setup = 0;
+            m = launcher;
+            m.message = "Your settings are saved.";
+            continue;
+        }
         act = menu_keys(&m, hit);
+        if (!setup && hit & TRIANGLE) {
+            m.message = asked ? "Done: all settings are the usual ones." : "Press Triangle again to set back all settings on all pages, also cheats and the save mode. Saves and memory cards stay.";
+            if (asked)
+                options_reset();
+            asked = !asked;
+            continue;
+        }
+        asked = 0;
         if (setup && hit & CIRCLE)
             act = ROW_BACK;
         if (hit & START)
@@ -770,6 +857,13 @@ static void start_menu(int setup)
             draw(&m);
             m.message = card_new();
             options_save();
+        } else if (act >= ROW_TOOL_IMPORT && act <= ROW_TOOL_NEW) {
+            if (act == ROW_TOOL_NEW) {
+                m.message = "Making and formatting a memory card...";
+                draw(&m);
+            }
+            m.message = tool_run(act);
+            s_last = 0xFFFF;
         } else if (act == ROW_EXIT) {
             launcher_leave(0);
         }
@@ -794,7 +888,7 @@ void launcher_run(void)
         s_lost = 1;
     }
     held |= host_buttons() & L; /* L held at the start opens the launcher; keys() counts it only after it was let go */
-    direct = !setup && s_usable && !s_lost && (!strcmp(word, "start") || (strcmp(word, "launcher") && !held));
+    direct = !setup && s_usable && !s_lost && (!strncmp(word, "start", 5) || (strcmp(word, "launcher") && !held));
     s_last = 0xFFFF;
     if (!direct || start_game()) {
         find_cards();

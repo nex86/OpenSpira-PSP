@@ -7,10 +7,13 @@
  *     L + SELECT skips a movie or scene, R + SELECT loads a save, R + START a Save Sphere; SELECT + START the port's menu, too
  *     L, R and SELECT together, in any order: a screenshot (shot.c). So SELECT waits a moment for the second shoulder button
  *     L + UP + TRIANGLE the free camera on and off; while it is on it has all the buttons but SELECT and START (freecam/freecam.c)
+ *   With "Save GE framedump" on, whatever "Hotkeys" is: L, R and START together, in any order: a file with all of the GE's picture (ge_dump.c). Then
+ *     START waits a moment for the second shoulder button, too
  * The PSP's program needs more than the two vertical blanks of a PS2 frame, so the buttons are collected 50 times a second and given to
  * the game once a frame: a short press between two frames is not lost, and none counts twice. */
 #include "dialog.h"
 #include "freecam.h"
+#include "ge_dump.h"
 #include "host.h"
 #include "pace.h"
 #include "shot.h"
@@ -30,7 +33,7 @@ static uint16_t s_now, s_given;            /* held at the last poll, held as the
 static uint16_t s_on = 0, s_off = 0xFFFF;  /* seen pressed, seen released since the game last looked */
 static unsigned s_ignore;                  /* PSP buttons that do not count until they are let go */
 static int s_select, s_start, s_l, s_r, s_combo;
-static int s_wait, s_waits; /* polls since L or R + SELECT, and which key that is */
+static int s_wait, s_waits; /* polls since L or R + SELECT or START, and which key that is, 0 = the menu */
 static volatile int s_menu, s_keys;
 int pad_keys_on;
 volatile uint32_t pad_used;
@@ -92,10 +95,22 @@ uint16_t host_buttons(void)
     return mapped(pad.Buttons) | debug_buttons();
 }
 
+static void combine(int key)
+{
+    if (key) {
+        s_keys |= key;
+    } else {
+        s_menu = 1;
+    }
+    s_ignore |= PSP_CTRL_SELECT | PSP_CTRL_START | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER;
+    s_wait = 0;
+}
+
 /* at each vertical blank of the PS2, in its thread */
 void pad_poll(void)
 {
-    const unsigned both = PSP_CTRL_SELECT | PSP_CTRL_START, view = PSP_CTRL_UP | PSP_CTRL_TRIANGLE, shot = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT;
+    const unsigned both = PSP_CTRL_SELECT | PSP_CTRL_START, view = PSP_CTRL_UP | PSP_CTRL_TRIANGLE, shot = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT,
+                   dump = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_START;
     SceCtrlData pad;
     unsigned b, i;
     uint16_t held = 0, tap = 0;
@@ -116,25 +131,23 @@ void pad_poll(void)
         b &= ~s_ignore;
         s_select = s_wait = 0;
     }
+    if (ge_dump_keys && (b & dump) == dump) {
+        ge_dump_wanted = 1;
+        s_ignore |= dump;
+        b &= ~s_ignore;
+        s_start = s_wait = 0;
+    }
     if ((b & both) && !s_select && !s_start && !s_combo && (pad_keys_on ? s_l == 4 || s_r == 8 : s_l == 4 && (b & PSP_CTRL_START))) {
-        if (!(b & PSP_CTRL_START) && ++s_wait < START_WAIT) {
-            s_waits = s_l == 4 ? KEY_SKIP : KEY_LOAD;
-            b &= ~PSP_CTRL_SELECT;
+        s_waits = s_l == 4 ? (b & PSP_CTRL_START ? 0 : KEY_SKIP) : b & PSP_CTRL_START ? KEY_SPHERE : KEY_LOAD;
+        if ((ge_dump_keys || !(b & PSP_CTRL_START)) && ++s_wait < START_WAIT) {
+            b &= ~both;
         } else {
-            if (s_l == 4 && (b & PSP_CTRL_START)) {
-                s_menu = 1;
-            } else {
-                s_keys |= s_l == 4 ? KEY_SKIP : b & PSP_CTRL_START ? KEY_SPHERE : KEY_LOAD;
-            }
-            s_ignore |= both | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER;
+            combine(s_waits);
             b &= ~s_ignore;
-            s_wait = 0;
         }
     } else if (s_wait) { /* let go before that */
-        s_keys |= s_waits;
-        s_ignore |= both | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER;
+        combine(s_waits);
         b &= ~s_ignore;
-        s_wait = 0;
     }
     if (pad_keys_on && (s_l == 4 || (!s_l && !s_select && (b & PSP_CTRL_LTRIGGER))) && (b & view) == view) {
         s_keys |= KEY_FREECAM;
@@ -225,6 +238,9 @@ int pad_menu_requested(void)
     return wanted;
 }
 
+int pad_menu_waits(void) { return s_menu; }
+void pad_menu_request(void) { s_menu = 1; } /* from the game's page Config */
+
 /* after a menu of the port: buttons that are still held are not the game's */
 void pad_flush(void)
 {
@@ -235,6 +251,6 @@ void pad_flush(void)
     s_ignore = pad.Buttons;
     s_now = s_on = 0;
     s_off = 0xFFFF;
-    s_select = s_start = s_l = s_r = s_combo = s_menu = s_keys = s_wait = shot_wanted = 0;
+    s_select = s_start = s_l = s_r = s_combo = s_menu = s_keys = s_wait = shot_wanted = ge_dump_wanted = 0;
     sceKernelCpuResumeIntr(intr);
 }

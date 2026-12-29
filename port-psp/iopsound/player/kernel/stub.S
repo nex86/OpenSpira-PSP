@@ -42,7 +42,8 @@ start:
     lw    $9, 20($8)
     bne   $9, $0, tags
     li    $9, 8192
-    // variant 0: write back and forget what the firmware's ME program left in the caches
+    // variant 0: write back and forget what the firmware's ME program left in the caches. Never after a standby: the caches had no power then,
+    // their tags are whatever they came up with, and such lines would be written anywhere into the main memory
 2:  addiu $9, $9, -64
     cache 0x14, 0($9)           // D-cache index write back + invalidate, both ways
     cache 0x14, 0($9)
@@ -51,16 +52,21 @@ start:
     cache 0x04, 0($9)
     b     cached
     nop
-tags:                           // variant 1: clear the cache tags
-    mtc0  $0, $28               // TagLo
-    mtc0  $0, $29               // TagHi
-    li    $9, 16384
+tags:                           // variant 1: clear the cache tags, as the firmware does for its own program
+    mtc0  $0, $28               // TagLo: one way
+    mtc0  $0, $29               // TagHi: the other one
+    mfc0  $10, $16              // Config: the caches' sizes
+    li    $11, 2048
+    ext   $9, $10, 9, 3
+    sllv  $9, $11, $9
 3:  addiu $9, $9, -64
-    cache 0x01, 0($9)           // I-cache index store tag
-    cache 0x03, 0($9)
-    cache 0x11, 0($9)           // D-cache index store tag
     bne   $9, $0, 3b
-    cache 0x13, 0($9)
+    cache 0x01, 0($9)           // I-cache index store tag
+    ext   $9, $10, 6, 3
+    sllv  $9, $11, $9
+4:  addiu $9, $9, -64
+    bne   $9, $0, 4b
+    cache 0x11, 0($9)           // D-cache index store tag
 cached:
     sync
     li    $9, 3

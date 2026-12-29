@@ -20,5 +20,7 @@ void snd_report(char *text, int size); /* what the sound cost since the last cal
 void snd_load(int *cpu, int *second);  /* the same in microseconds of the CPU and of the Media Engine */
 void snd_levels(void);      /* they have changed */
 void snd_quiet(int on);     /* nothing is heard, but all goes on */
+void snd_hush(int on);      /* the effects and the speech wait, the music goes on: as in the game's own pause */
+void snd_click(int n);      /* a click of the game's menus */
 void snd_pause(int on);     /* 1 before standby: no sound, no disc access, Media Engine in reset; 0 = go on */
 void snd_stop(void);        /* before every end of the program */

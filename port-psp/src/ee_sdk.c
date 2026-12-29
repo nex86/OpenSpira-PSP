@@ -89,6 +89,7 @@ int DisableIntc(int irq) { return 1; }
 void FlushCache(int mode) {}
 
 void func_002EA328(int code) { host_fatal("the game stopped (exit %d)", code); } /* exit */
+void Sg_HostShell(char *command, ...) {} /* a command for the developers' PC */
 
 /* ---------------------------------------------------------------- disc drive */
 
@@ -327,13 +328,22 @@ void sceDmaRecvN(DmaChannel *channel, void *data, int count)
     }
 }
 
+/* Both are for what is sent at once, between two pictures: the game waits for the end (sceGsSyncPath) and then uses the memory again. The colors of the
+ * rooms' effects come this way, once for a room: were they lost, the splashes of water had wrong ones until the next room. */
 void eeGifKick(void)
 {
+    gfx_upload_now = 1;
     gfx_data(2, PHYS(DMA_GIF_MADR), DMA_GIF_QWC);
+    gfx_upload_now = 0;
     DMA_GIF_QWC = 0;
 }
 
-void eeGifChain(void) { gfx_chain(2, PHYS(DMA_GIF_CHANNEL->tadr), 0); }
+void eeGifChain(void)
+{
+    gfx_upload_now = 1;
+    gfx_chain(2, PHYS(DMA_GIF_CHANNEL->tadr), 0);
+    gfx_upload_now = 0;
+}
 
 void eeFromSpr(void)
 {

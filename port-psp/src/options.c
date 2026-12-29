@@ -2,6 +2,7 @@
 #include "options.h"
 #include "config.h"
 #include "dialog.h"
+#include "ge_dump.h"
 #include "gfx.h"
 #include "host.h"
 #include "mc.h"
@@ -20,7 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-int option_show, option_rate;
+int option_show, option_rate, option_menu = 1, port_english;
 static int s_save, s_clock, s_record, s_changed, s_disc;
 
 /* ---------------------------------------------------------------- the file */
@@ -276,6 +277,8 @@ static const char *below_help(void)
     return s_text;
 }
 
+static void rate_changed(void);
+
 /* ---------------------------------------------------------------- the list */
 
 typedef struct {
@@ -295,6 +298,7 @@ static const char *const s_onoff[] = { "Off", "On" }, *const s_offon[] = { "off"
 #define SIGHT 11, NAMES("25 m", "50 m", "75 m", "100 m", "125 m", "150 m", "175 m", "200 m", "300 m", "400 m", "Unlimited"), \
     NAMES("25", "50", "75", "100", "125", "150", "175", "200", "300", "400", "unlimited"), .ends = 1
 #define CHEAT(id, label, key, text) [OPT_CHEATS + CHEAT_##id] = { label, "cheat_" key, &port_cheat[CHEAT_##id], 2, SWITCH, .help = text }
+#define TUNE(i) &gfx_tune[i], TUNES, 0, 0
 #define VOLUME(i) &snd_level[i], 11, 0, 0, .changed = snd_levels
 
 static const Option s_options[OPTIONS] = {
@@ -303,15 +307,23 @@ static const Option s_options[OPTIONS] = {
         .help = "Every 5 minutes, as soon as the player walks around, and after each boss. It has a place of its own and never touches the other saves." },
     [OPT_PROMPTS] = { "Text Prompts", "text_prompts", &dialog_names, 2, NAMES("GAME", "PSP VSH OSK"), NAMES("game", "psp") },
     [OPT_HOTKEYS] = { "Hotkeys", "hotkeys", &pad_keys_on, 2, SWITCH,
-        .help = "L + Select: skip movie or scene, R + Select: load a save, R + Start: Save Sphere, L + Up + Triangle: free camera, L + R + Select: screenshot. L + Start, this menu, always works." },
+        .help = "L + Select: skip, R + Select: load, R + Start: Save Sphere, L + Up + Triangle: free camera, L + R + Select: screenshot. Always: L + Start, this menu." },
     [OPT_CLOCK] = { "CPU clock", "cpu", &s_clock, CLOCKS, NAMES("System Default", "222 MHz", "266 MHz", "333 MHz", "383 MHz (overclock)", "403 MHz (overclock)",
         "423 MHz (overclock)", "443 MHz (overclock)"), NAMES("default", "222", "266", "333", "383", "403", "423", "443"), .text = clock_help, .changed = clock_chosen },
     [OPT_RATE] = { "Frame rate", "fps_", &option_rate, 2, NAMES("30", "25 (PAL, as on the PS2)"), NAMES("30", "25"),
+        .changed = rate_changed,
         .help = "Pictures a second. 30: the speed of the American version. 25: the PAL disc's own, a sixth slower." },
-    [OPT_SKIP] = { "Auto Frameskip (experimental)", "skip_", &pace_on, 2, SWITCH,
-        .help = "Skips drawing some frames when needed to keep the game running at normal speed." },
+    [OPT_MENU] = { "Advanced Settings Style", "menu_design", &option_menu, 2, NAMES("SIMPLE", "FFX"), NAMES("simple", "ffx"),
+        .help = "The look of the menu that L + Start opens while playing. FFX: like the game's own Config menu, with its sounds and the music." },
+    [OPT_LANGUAGE] = { "Language", "international_language", &port_english, 2, NAMES("Japanese", "English"), NAMES("japanese", "english"),
+        .help = "Of the whole game: texts, menus, help and names. A new game does not ask for it any more. The voices are the same in both." },
+    [OPT_SKIP] = { "Auto Frameskip", "skip_", &pace_on, 2, SWITCH,
+        .help = "Leaves out pictures when the game gets too slow, so that it keeps its speed. From when on: see Frameskip below." },
     [OPT_SKIP_BELOW] = { "Frameskip below", "skip_below_", &pace_below, 30, 0, NAMES("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19",
         "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30"), .name = below_name, .ends = 1, .text = below_help },
+    [OPT_BRIGHTNESS] = { "Brightness", "brightness", TUNE(0), .help = "Of the game's picture. 100%: as the game has it. Other values cost a little speed." },
+    [OPT_CONTRAST] = { "Contrast", "contrast", TUNE(1), .help = "Of the game's picture. 100%: as the game has it. Other values cost a little speed." },
+    [OPT_GAMMA] = { "Gamma", "gamma", TUNE(2), .help = "Makes the dark parts of the picture lighter or darker. 100%: as the game has it. Other values cost a little speed." },
     [OPT_LOD_MESH] = { "Mesh LOD", "lod_mesh", &gfx_lod[LOD_MESH], LEVELS,
         .help = "Distant ground, rocks and houses with fewer polygons. Off: all as on the PS2. High: only far away; Low: from near on, the fastest." },
     [OPT_LOD_VEGETATION] = { "Vegetation LOD", "lod_vegetation", &gfx_lod[LOD_VEGETATION], LEVELS,
@@ -348,6 +360,8 @@ static const Option s_options[OPTIONS] = {
         .changed = network_changed, .help = "The PSP's infrastructure connection for debugging over WLAN." },
     [OPT_RECORD] = { "Record speed", 0, &s_record, 2, SWITCH, .changed = record_changed,
         .help = "Notes the time of each part of each step. The next time the menu opens it goes to logs/profile_<n>.csv." },
+    [OPT_DUMP] = { "Save GE framedump L1+R1+START", "framedump", &ge_dump_keys, 2, SWITCH,
+        .help = "L + R + Start saves one picture with all graphics data and memory as logs/frame_<time>.dump, about 30 MB, to find faults. The game stops for that long." },
     [OPT_REGIONS] = { "Saves of all regions", "all_regions", &mc_regions, 2, SWITCH,
         .help = "Lists for loading also show the saves of other versions of the game, such as those in saves/SLPS-25088. They are never changed." },
     CHEAT(LIFE, "Party invincible", "invincible",
@@ -393,18 +407,20 @@ static const char *key_of(const Option *o)
         return o->key;
     if (!s_disc)
         return 0;
-    snprintf(key, sizeof key, "%.20sSCES-504%02x", o->key, s_disc);
+    snprintf(key, sizeof key, "%.20s%s", o->key, region_info(s_disc)->serial);
     return key;
 }
 
 static uint8_t s_usual[OPTIONS]; /* what the program begins with */
 
-/* those that are for each disc: the movies are the MP4s if there are any */
+/* those that are for each disc: the movies are the MP4s if there are any; pictures are left out below 25 a second of 30, below 20 of 25 */
 static int usual(int id)
 {
     const char *key = s_options[id].key;
 
-    return !key || key[strlen(key) - 1] != '_' ? s_usual[id] : id == OPT_MOVIES && s_disc && movie_file_count(0, s_disc) > 0;
+    if (!key || key[strlen(key) - 1] != '_')
+        return s_usual[id];
+    return id == OPT_SKIP ? 1 : id == OPT_SKIP_BELOW ? (option_rate ? 20 : 25) - 1 : id == OPT_MOVIES && s_disc && movie_file_count(0, s_disc) > 0;
 }
 
 static void read_option(const Option *o)
@@ -452,7 +468,7 @@ void options_disc(const char *serial)
 {
     int i;
 
-    s_disc = serial ? strtol(serial + strlen(serial) - 2, 0, 16) : 0;
+    s_disc = serial ? region_find(serial) : 0;
     if (s_disc) { /* the indexes are read now, not from the menu during a movie */
         movie_file_count(0, s_disc);
         movie_file_count(1, s_disc);
@@ -490,9 +506,10 @@ int config_row(int row, int step)
 
 void config_colors(void) { setting("window_colors", port_colors_text()); }
 
-int port_german(void) { return ee_region == 0x92; }
+int port_language(void) { return ee_region == REGION_DE ? LANGUAGE_GERMAN : ee_region == REGION_INT && !port_english ? LANGUAGE_JAPANESE : LANGUAGE_ENGLISH; }
 
-int option_there(int id) { return (!s_options[id].key || key_of(&s_options[id]) != 0) && (id != OPT_AUTOSAVE || s_save == 2 /* PSP saves */); }
+int option_there(int id) { return (!s_options[id].key || key_of(&s_options[id]) != 0) && (id != OPT_AUTOSAVE || s_save == 2 /* PSP saves */)
+        && (id != OPT_RATE || region_pal(s_disc)) && (id != OPT_LANGUAGE || s_disc == REGION_INT); }
 const char *option_label(int id) { return s_options[id].label; }
 int option_choices(int id) { return s_options[id].choices; }
 int option_slider(int id)
@@ -501,6 +518,15 @@ int option_slider(int id)
 
     return o->ends || (!o->names && !o->name) ? 1 + *o->value * 99 / (o->choices - 1) : 0;
 }
+
+const char *option_choice(int id, int i)
+{
+    const Option *o = &s_options[id];
+
+    return o->names && !o->ends && o->choices <= 4 ? o->names[i] : 0;
+}
+
+int option_at(int id) { return *s_options[id].value; }
 
 int option_alive(int id) { return id == OPT_DEBUG; }
 
@@ -541,6 +567,25 @@ static void option_set(int id, int v)
         setting(key, o->words ? o->words[v] : number);
     if (o->changed)
         o->changed();
+}
+
+/* its usual limit goes with it, one that the player has chosen stays */
+static void rate_changed(void)
+{
+    if (s_disc && pace_below == (option_rate ? 25 : 20) - 1)
+        option_reset(OPT_SKIP_BELOW);
+}
+
+void options_reset(void)
+{
+    int i;
+
+    for (i = 0; i < OPTIONS; i++)
+        if (option_there(i))
+            option_reset(i);
+    port_colors_reset();
+    config_colors();
+    options_save();
 }
 
 void option_reset(int id)

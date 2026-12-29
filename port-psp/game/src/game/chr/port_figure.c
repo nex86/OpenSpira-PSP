@@ -192,7 +192,7 @@ static s32 reflects(Chr *chr)
 /* Bit 21: one of its models has cloth. If the script switched it off (bit 22), its points stay where they are, also those of the last step */
 static s32 moves_cloth(Chr *chr, const ChrEnt *ent)
 {
-    return FLAGS_BIT(chr, 21) && ent->data->h18 != 0 && !(chr->ents[0].form & STIFF);
+    return FLAGS_BIT(chr, 21) && ent->data->groupCount != 0 && !(chr->ents[0].form & STIFF);
 }
 
 /* For Apply_Envelope: the GE moves the vertices of those models that nobody else reads (src/gfx_skin.c). Returns 1 if these are all. */

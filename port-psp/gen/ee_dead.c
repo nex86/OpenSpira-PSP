@@ -9,7 +9,6 @@ void func_2026AC0(void) { host_dead("func_2026AC0"); }
 void func_20271A0(void) { host_dead("func_20271A0"); }
 void func_202A528(void) { host_dead("func_202A528"); }
 void func_202C7C8(void) { host_dead("func_202C7C8"); }
-void func_202CF08(void) { host_dead("func_202CF08"); }
 void func_202EEE0(void) { host_dead("func_202EEE0"); }
 void func_202F3A8(void) { host_dead("func_202F3A8"); }
 void func_202F3B0(void) { host_dead("func_202F3B0"); }

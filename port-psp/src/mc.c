@@ -255,14 +255,16 @@ static int image_write(Card *card, uint32_t cluster, const void *data)
     return host_pwrite(card->fd, (int64_t)cluster * RAW_CLUSTER, s_raw, RAW_CLUSTER) == RAW_CLUSTER ? 0 : -1;
 }
 
-static const char *s_making; /* the name of a card that the launcher makes: it is in slot 1 for the time */
+static int s_hiddenToo; /* lists have the hidden files, for mc_tools.h */
+static const char *s_image[2]; /* the names of cards that the launcher makes or shows: they are in the slots for the time */
+static char s_tools[2][MC_CARD_NAME];
 
 const char *mc_card_name(int slot) { return config_get(slot ? "card2" : "card1", slot ? "Mcd002.ps2" : "Mcd001.ps2"); }
 
 /* s_line = the image, with an ending */
 static const char *image_path(int port, const char *ending)
 {
-    snprintf(s_line, sizeof s_line, "%s%s%s%s", host_dir(), path_dir(DIR_CARDS), s_making ? s_making : mc_card_name(port), ending);
+    snprintf(s_line, sizeof s_line, "%s%s%s%s", host_dir(), path_dir(DIR_CARDS), s_image[port] ? s_image[port] : mc_card_name(port), ending);
     return s_line;
 }
 
@@ -976,7 +978,7 @@ static int card_list(int port, const char *folder, int *index, McDir *out)
     if (dir == 0 && *index < 2)
         *index = 2; /* the root is listed without "." and ".." */
     while ((uint32_t)*index < count && (e = dir_entry(port, dir, (*index)++, 0)) != NULL) {
-        if (!(e->mode & ATTR_USED) || e->mode & ATTR_HIDDEN)
+        if (!(e->mode & ATTR_USED) || (e->mode & ATTR_HIDDEN && !s_hiddenToo))
             continue;
         memcpy(out->name, e->name, sizeof out->name);
         if (*index <= 2) /* "." and ".." stand for the folder and the root */
@@ -1237,7 +1239,7 @@ static char s_place[PLACES][12]; /* the folders in saves/, the first is the disc
 static int slot_limit(void) { return s_saves.psp ? FOLDER_LIMIT : SLOT_LIMIT; }
 
 /* the name of a save file on a card */
-static const char *card_name(char *out, int region, int number) { sprintf(out, "BESCES-504%02xFF%06d", region, 90600 + number); return out; }
+static const char *card_name(char *out, int region, int number) { sprintf(out, "%sFF%06d", region_info(region)->card, 90600 + number); return out; }
 
 /* the folder of all saves, with / at the end */
 static int saves_folder(char *path, int place)
@@ -1249,7 +1251,7 @@ static int saves_folder(char *path, int place)
         return snprintf(path, PATH_SIZE, "%.*s/PSP/SAVEDATA/", device, dir);
     if (place)
         return snprintf(path, PATH_SIZE, "%s%s%s/", dir, path_dir(DIR_SAVES), s_place[place]);
-    return snprintf(path, PATH_SIZE, "%s%sSCES-504%02x/", dir, path_dir(DIR_SAVES), ee_region);
+    return snprintf(path, PATH_SIZE, "%s%s%s/", dir, path_dir(DIR_SAVES), region_info(ee_region)->serial);
 }
 
 /* s_line = the save file, or with 'file' another one beside it */
@@ -1292,14 +1294,13 @@ static int parse_save(Save *save, const char *name, int place)
     save->place = place;
     save->rank = place ? FOREIGN : NUMBERED;
     if (s_saves.psp) {
-        if (strncasecmp(name, "OPSP00001SCES504", 16) || digits(name + 16) < 5)
+        if (strncasecmp(name, "OPSP00001", 9) || !(save->place = region_find(name + 9)) || !digits(name + 18))
             return 0;
-        save->place = (name[16] - '0') << 4 | (name[17] - '0');
         if (save->place != ee_region)
             save->rank = FOREIGN;
         number = name + 18;
     } else if (is_card_name(name)) {
-        sprintf(own, "BESCES-504%02xFF", ee_region);
+        sprintf(own, "%sFF", region_info(ee_region)->card);
         if (place || strncasecmp(name, own, 14))
             save->rank = FOREIGN;
         else
@@ -1558,7 +1559,7 @@ static void find_places(void)
     s_saves.places = 1;
     if (s_saves.psp || !mc_regions || s_saving)
         return;
-    sprintf(s_place[0], "SCES-504%02x", ee_region);
+    strcpy(s_place[0], region_info(ee_region)->serial);
     snprintf(folder, sizeof folder, "%s%s", host_dir(), path_dir(DIR_SAVES));
     d = host_dir_open(folder);
     if (d < 0)
@@ -1663,7 +1664,7 @@ static Save *save_own(int slot)
 static int parse_path(const char *path, const char **file)
 {
     char folder[32];
-    int n = sprintf(folder, "/BESCES-504%02xFF0906", ee_region), count;
+    int n = sprintf(folder, "/%sFF0906", region_info(ee_region)->card), count;
 
     count = strspn(path + n, "0123456789");
     if (strncmp(path, folder, n) || count < 2 || count > 6 || (path[n + count] && path[n + count] != '/'))
@@ -1712,7 +1713,7 @@ static Save new_save(int slot)
     Save save = { .number = slot, .slot = slot, .kind = s_saves.psp ? SAVEDATA : PLAIN, .place = s_saves.psp ? ee_region : 0 };
 
     if (s_saves.psp)
-        snprintf(save.name, sizeof save.name, "OPSP00001SCES504%02x%03d", ee_region, slot + 1);
+        snprintf(save.name, sizeof save.name, "OPSP00001%s%03d", region_info(ee_region)->id, slot + 1);
     else
         snprintf(save.name, sizeof save.name, "ffx_%03d", slot + 1);
     return save;
@@ -1827,7 +1828,7 @@ static int autosave(const void *data)
     char target[PATH_SIZE];
     int fd, good;
 
-    snprintf(save.name, sizeof save.name, "OPSP00001SCES504%02x000", ee_region);
+    snprintf(save.name, sizeof save.name, "OPSP00001%s000", region_info(ee_region)->id);
     saves_folder(target, 0);
     target[strlen(target) - 1] = 0;
     host_mkdir(target);
@@ -1892,7 +1893,7 @@ static int saves_list(int port, const char *folder, int *index, McDir *out)
         if (*index >= s_saves.count)
             return 0; /* saves_scan has made them all rows below the limit */
         out->mode = NEW_DIR;
-        sprintf(out->name, "BESCES-504%02xFF0906%02d", ee_region, s_saves.list[(*index)++].slot);
+        sprintf(out->name, "%sFF0906%02d", region_info(ee_region)->card, s_saves.list[(*index)++].slot);
         return 1;
     }
     slot = parse_path(folder, &file);
@@ -1980,7 +1981,7 @@ static void guests_find(int port)
         return;
     s_guests->port = port;
     s_guests->count = 0;
-    sprintf(own, "BESCES-504%02xFF", ee_region);
+    sprintf(own, "%sFF", region_info(ee_region)->card);
     while (memset(&e, 0, sizeof e), card_list(port, "/", &index, &e) > 0) {
         e.name[31] = 0;
         if (!(e.mode & ATTR_DIR) || !is_card_name(e.name) || strncmp(e.name + 14, "0906", 4))
@@ -2311,7 +2312,7 @@ int mc_card_new(char *name)
 
     if (s_storage)
         return -1; /* the game has its cards already */
-    s_making = name;
+    s_image[0] = name;
     for (n = 1; n < 1000 && there; n++) {
         snprintf(name, MC_CARD_NAME, "Mcd%03d.ps2", n);
         there = host_changed(image_path(0, "")) != -1 || host_changed(image_path(0, "~journal")) != -1; /* a journal alone: of a card that was moved */
@@ -2326,7 +2327,7 @@ int mc_card_new(char *name)
         host_remove(image_path(0, "~journal"));
         host_remove(image_path(0, ""));
     }
-    s_making = 0;
+    s_image[0] = NULL;
     s_error = 0;
     return done ? 0 : -1;
 }
@@ -2755,3 +2756,5 @@ int mc_folder_write(const McFolder *f, const void *data, int size)
     s_saves.scanned = s_saves.free = 0;
     return good ? 0 : -1;
 }
+
+#include "mc_tools.h"

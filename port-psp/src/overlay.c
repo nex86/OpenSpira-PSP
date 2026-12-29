@@ -10,7 +10,6 @@
 #include <stdio.h>
 
 #define PLACE 0x01B00000u
-#define DATA_LO 0x300500u /* below: the main program's code */
 
 /* overlay_imports.S, made together with overlays.bin */
 extern const uint32_t overlay_build, overlay_imports[], overlay_func_count, overlay_code_max;
@@ -39,7 +38,7 @@ static void *main_function(uint32_t a)
 {
     int lo = 0, hi = overlay_func_count;
 
-    if (ee_region == 0x92)
+    if (ee_region == REGION_DE)
         a -= a >= 0x2F7FC0 + 64 ? 64 : a >= 0x1CEB28 + 8 ? 8 : 0;
     while (lo < hi) {
         int m = (lo + hi) / 2;
@@ -127,7 +126,7 @@ void overlay_loaded(int index, int size)
             functions += host != 0;
             if (!host)
                 host = v + ((uint32_t)ee_mem - EE_LO);
-        } else if (v >= 0x1CEB28 && v < DATA_LO + 64) {
+        } else if (v >= overlay_funcs[0].ee && v < DATA_LO + 64) { /* below DATA_LO: the main program's code, in SCES_504.92 a bit further */
             host = (uint32_t)main_function(v);
         }
         if (host) {

@@ -3,9 +3,9 @@
  * the GE can do all of this with the vertices that the renderer has of it: port_ice in src/game/chr/port_figure.c. The original leaves out triangles
  * that touch the picture's edge.
  * The including file defines DRAW_TWO_PASS_MESH, TEXTURE_TABLE, GET_PROJECTION_MATRICES and LIGHT_MATRIX. */
-#include "gs_packet.h"
+#include "shared/draw/packet/gs_packet.h"
 #include "vu0.h"
-#include "vu0_overlay.h"
+#include "shared/draw/vu0_overlay.h"
 #include "ffx/oef2.h"
 #include "ffx/mdc_model.h"
 
@@ -17,7 +17,7 @@ extern void GET_PROJECTION_MATRICES(Matrix, Matrix);
 extern void LIGHT_MATRIX(Matrix);
 void port_ice(const MdcHdr *mesh, float (*screen)[4], float (*light)[4], float (*colors)[4], float (*turn)[4], u64 texture, s32 alpha, s32 iceAlpha, s32 front);
 
-#include "textured_mesh_matrix.h"
+#include "shared/draw/mesh/textured_mesh_matrix.h"
 
 /* winding: 1 = the front of the triangles, 0 = their back */
 void DRAW_TWO_PASS_MESH(int unused, MdcHdr *mesh, Matrix model, Matrix normalMatrix, Matrix light, Matrix texture, int litAlpha, int secondAlpha, int winding)

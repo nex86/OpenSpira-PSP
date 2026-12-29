@@ -1,6 +1,6 @@
 # OpenSpira für die PSP – Dokumentation
 
-Stand: 28.12.2026, Version 0.1.3 (Entwicklungsstand)
+Stand: 29.12.2026, Version 0.1.4 (Entwicklungsstand)
 
 Diese Datei erklärt den Port als Ganzes: was er ist, was läuft, wie er aufgebaut ist, wie man ihn baut und testet und womit es weitergeht.
 Einzelheiten und Prüfergebnisse stehen in `STATUS.md`, der Testplan für die echte PSP in `HARDWARE_TEST.md`.
@@ -12,7 +12,12 @@ OpenSpira für die PSP ist ein nativer Port von Final Fantasy X (PlayStation 2) 
 - Der Spielcode kommt aus dem quelloffenen Projekt `final-fantasy-x-decomp` (MIT). Er wird direkt für die PSP übersetzt; es läuft kein PS2-Emulator.
 - Der Port ersetzt nur, was an der PS2-Hardware hängt: Grafik, Ton, Filme, Eingabe, Dateien, Threads, Speicherkarten.
 - Die Spieldaten kommen immer von der eigenen Disc des Spielers. Weder der Quellcode noch ein Paket enthält Spieldaten.
-- Unterstützte Discs: SCES-50490 (UK, zuerst) und SCES-50492 (Deutschland).
+- Unterstützte Discs: SCES-50490 (UK, zuerst), SCES-50492 (Deutschland), SLUS-20312 (USA, Kanada) und SLPS-25088 (International, Japan). Alles, was je Disc
+  verschieden ist, steht in der Tabelle in `src/region.c`.
+- Die beiden europäischen Discs teilen sich ein Programm, USA und International haben je ein eigenes, weil Adressen, Tabellen und Teile des Spielcodes anders sind.
+  `boot/boot.c` lädt das zur gewählten Disc passende; der Launcher startet bei einem Wechsel neu.
+- International hat alle Texte zweimal. Welche Sprache gilt, legt der Launcher fest (GAME > „Language“, `port_english`); die Frage beim neuen Spiel entfällt
+  (`game/src/game/port_language.c`), geladene Saves bekommen die gewählte Sprache.
 
 ## 2. Stand auf einen Blick
 
@@ -23,7 +28,7 @@ OpenSpira für die PSP ist ein nativer Port von Final Fantasy X (PlayStation 2) 
 | Räume | alle Räume mit Daten auf der Disc von 16 bis 401 im Emulator besucht |
 | Kämpfe | alle Kampfszenen 0–449 laufen im Emulator, dazu Beschwörungen und die Overdrives aller sieben Figuren |
 | Filme | Originalfilme der Disc mit Ton; umgewandelte Filme bisher nur im Emulator |
-| Spielstände | Memory Card (99 Plätze), Raw (500), PSP-Savedata (999) mit Autosave; byte-gleich mit PS2, PCSX2 und OpenSpira für Windows |
+| Spielstände | Memory Card (99 Plätze), Raw (500), PSP-Savedata (999) mit Autosave; byte-gleich mit PS2, PCSX2 und OpenSpira für Windows. Im Launcher, Seite TOOLS: Umwandeln zwischen PSP-Saves und Memory Cards, Kopieren zwischen Karten, Löschen |
 | Vollständigkeit | alle Funktionen des Spiels und alle 584 Programme der Kampfeffekte sind übersetzt oder ersetzt (`tools/check_complete.sh`) |
 | Nicht auf der PSP geprüft | Speichern und Autosave, umgewandelte Filme, Standby, Takte über 333 MHz |
 
@@ -78,7 +83,7 @@ Die PS2 rechnet Positionen, Richtungen und Farben auf VU0 und VU1. Auf der PSP �
 eigene Disc (ISO) ── ffxprep.exe (PC) ──> Memory Stick: gamedata/, MOVIES/
                                                │
 Decomp (MIT) ── prepare_decomp.py ──> angepasster Spielcode ─┐
-game/ (Änderungen des Ports) ────────────────┘              ├─ psp-gcc ──> OpenSpira.prx, data/overlays.bin
+game/ (Änderungen des Ports) ────────────────┘              ├─ psp-gcc ──> OpenSpira.prx, data/overlays.bin (UK, Deutschland)
 src/ (ersetzt die PS2-Hardware) ─────────────────────────────┘
 ```
 
@@ -110,14 +115,18 @@ src/ (ersetzt die PS2-Hardware) ────────────────
 | `gfx_vu1.c` | die beiden VU1-Programme: Figuren und Landschaften |
 | `gfx_mem.c` | Grafikspeicher der PS2, Übertragungen, Texturen |
 | `gfx_ge.c` | die Grafikeinheit der PSP |
-| `overlay.c` | Programme der Kampfeffekte aus `data/overlays.bin` |
+| `region.c` | die unterstützten Discs und was bei ihnen verschieden ist |
+| `overlay.c` | Programme der Kampfeffekte aus `data/overlays.bin` (`usa.bin`, `international.bin`) |
 | `snd.c` | Verbindung zum Klangmodul; holt ihm beim Start zwei Tabellen von der Disc |
 | `movie*.c` | Originalfilme (IPU) und umgewandelte Filme (MP4) |
 | `disc.c` | liest die aufbereiteten Spieldaten |
 | `mc.c`, `savedata.c`, `picture.c` | Memory Cards, PSP-Spielstände, Vorschaubild |
 | `launcher.c`, `options.c`, `ui.c`, `dialog.c` | Launcher, Einstellungen, Menüs, Systemdialoge |
+| `launcher_ffx.h`, `look.c` | das Menü beim Spielen im Aussehen der Seite Config, gezeichnet mit den Grafiken der Disc (`game/src/game/port_menu.c` gibt sie heraus) |
+| `tools.h`, `mc_tools.h` | Seite TOOLS des Launchers: Saves umwandeln und verwalten |
 | `pad.c`, `pace.c` | Tasten; Bildtakt und Auto Frameskip |
 | `debug*.c`, `record.c`, `profile.c`, `crash.c` | Testhilfen, Mitschnitt, Zeitmessung, Absturzbericht |
+| `shot.c`, `ge_dump.c` | Screenshot; GE-Framedump: ein Bild mit allen Grafikdaten und Speichern |
 
 Die ersten Zeilen jeder Datei erklären, was sie tut. Kommentare im Code sind englisch.
 
@@ -127,6 +136,7 @@ Die ersten Zeilen jeder Datei erklären, was sie tut. Kommentare im Code sind en
 |---|---|
 | `EBOOT.PBP`, `OpenSpira.prx` | Startprogramm und Spiel |
 | `data/overlays.bin` | Programme der Kampfeffekte. **Muss vom selben Bau sein wie `OpenSpira.prx`**; das Programm prüft das jetzt gleich beim Start |
+| `data/usa.prx`, `usa.bin`, `data/international.prx`, `international.bin` | dasselbe für SLUS-20312 und SLPS-25088; nur nötig, wenn die Disc benutzt wird |
 | `modules/iopsound.prx`, `meboot.prx`, `mefirm.prx` | Ton und Media Engine |
 | `modules/crash.prx`, `profiler.prx`, `usblink.prx`, `clock.prx` | Absturzbericht, Zeitmessung, USB, Takt |
 | `modules/freecam.prx` | freie Kamera (nur geladen, solange sie an ist) |
@@ -181,7 +191,7 @@ Ein vollständiges Paket macht `tools/package.py`, diese Quellcode-ZIP macht `to
 1. `ffxprep.exe` starten, eigenes ISO und Memory Stick wählen, „Start“. Der Ordner `OPENSPIRA` muss neben `ffxprep.exe` liegen.
 2. Auf der PSP: Spiel > Memory Stick > OpenSpira. Beim ersten Start fragt eine Einrichtung in fünf Schritten nach dem Nötigsten.
 
-Steuerung: Nub oder Steuerkreuz bewegen, L/R = L1/R1, Select + L/R = L2/R2, **L halten + Start = Menü von OpenSpira**. L beim Start halten öffnet den Launcher.
+Steuerung: Nub oder Steuerkreuz bewegen, L/R = L1/R1, Select + L/R = L2/R2, **L halten + Start = Menü von OpenSpira** (auch: Hauptmenü > Config, letzte Zeile). L beim Start halten öffnet den Launcher.
 Alle weiteren Tasten, Booster und Einstellungen: `STATUS.md`, Abschnitt „Einstellungen, Tasten, Booster“.
 
 ## 7. Testen und messen
@@ -198,7 +208,12 @@ py -3 tools/psp_debug.py "measure messung 349,243"
 py -3 tools/psp_debug.py "put data/overlays.bin data/overlays.bin" "put OpenSpira.prx" restart
 ```
 
-Neue Programmdateien immer zusammen mit der passenden `overlays.bin` schicken. Testzeilen für `config/debug.cfg` stehen am Anfang von `src/debug.c`.
+Neue Programmdateien immer zusammen mit der passenden `overlays.bin` schicken (USA: `usa.prx` und `usa.bin`, International: `international.prx` und
+`international.bin`). Die Werkzeuge nehmen die Symbole der Fassung aus der Umgebungsvariable `TARGET` (`usa`, `jp-intl`). Testzeilen für `config/debug.cfg` stehen am Anfang von `src/debug.c`.
+
+**Grafikfehler:** auf der Seite DEBUG „Save GE framedump L1+R1+START“ einschalten, am Fehler L + R + Start drücken, `logs/frame_….dump` auf den PC kopieren und
+`py -3 tools/ge_dump.py <Datei>` starten (Python mit numpy und Pillow; `frame.ppdmp` erst ab Python 3.14). Was herauskommt, steht am Anfang des Werkzeugs, der Aufbau der Datei am Anfang von
+`src/ge_dump.c`. Dumps enthalten Spieldaten und gehören nicht in Repo oder Paket.
 
 ### „Details + Perfmon“ (DEBUG > Show, `src/load.c`)
 

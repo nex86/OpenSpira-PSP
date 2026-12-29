@@ -130,12 +130,24 @@ class Names:
         return re.sub(r"\bpc: ([0-9a-f]{8})", lambda m: "pc: " + self(int(m[1], 16)), s)
 
 
+# the release the disc in config/settings.ini is of: TARGET=usa or TARGET=jp-intl, else the European ones
+TARGET = os.environ.get("TARGET", "pal")
+GEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gen", "" if TARGET == "pal" else TARGET)
+EE_LO = int(re.search(r"EE_LO (0x[0-9a-fA-F]+)", open(os.path.join(GEN, "ee_layout.h")).read())[1], 16)
+
+
+def places(*names):
+    """PS2 addresses of the game's data"""
+    text = open(os.path.join(GEN, "ee_syms.S")).read()
+    return [EE_LO + int(re.search(r"\.set %s, ee_mem \+ (0x[0-9a-f]+)" % n, text)[1], 16) for n in names]
+
+
 class Field:
     """the characters of a room, read from the game's memory, and a walk to one of them"""
-    PLAYER, POOL, COUNT = 0x57F650, 0x300664, 0x300668  # g_SgPlayerChr, g_ChrPool, g_ChrPoolCount of SCES-50490
+    PLAYER, POOL, COUNT = places("g_SgPlayerChr", "g_ChrPool", "g_ChrPoolCount")
 
     def __init__(self, d, name):
-        self.d, self.base = d, name.base + name.a[name.n.index("ee_mem")] - 0x300000
+        self.d, self.base = d, name.base + name.a[name.n.index("ee_mem")] - EE_LO
 
     def read(self, at, form):
         m = self.d.send("memory.read", address=at, size=struct.calcsize(form))
@@ -200,7 +212,7 @@ def main():
     there = os.environ.get("THERE")  # goes on with the emulator that another ppsspp.py has started with this folder, and leaves it running
     category = os.environ.get("CATEGORY", "")  # a folder of the plugin Game Categories Lite: PSP/GAME/<category>/OPENSPIRA
     eboot = os.path.join(folder, "memstick", "PSP", "GAME", category, os.environ.get("PROGRAM", "OPENSPIRA"), "EBOOT.PBP")
-    name = Names(os.path.join(os.path.dirname(eboot), "symbols.txt"))
+    name = Names(os.path.join(os.path.dirname(eboot), "symbols%s.txt" % ("" if TARGET == "pal" else "-" + TARGET)))
     # first of all: jump:<map>[:<entry>[:<trace frame>]] starts in that room, battle:<field>:<scene>[:<frames after the jump>], full (party, commands, items),
     # auto:<n> presses X every n-th frame, watch logs the battle, fast does not wait for the picture rate,
     # effects:<first>:<last>[:<caster>:<target>], commands,
@@ -293,6 +305,10 @@ def main():
                     d.send("input.analog.send", x=math.cos(i * math.pi / 8), y=math.sin(i * math.pi / 8), stick="left")
                     d.pump(float(t) / 16)
                 d.send("input.analog.send", x=0.0, y=0.0, stick="left")
+            elif k == "ram":  # ram:<file>: the PSP's whole memory, from 0x08800000 on
+                with open(v, "wb") as f:
+                    for at in range(0x08800000, 0x0C000000, 0x100000):
+                        f.write(base64.b64decode(d.send("memory.read", address=at, size=0x100000).get("base64", "")).ljust(0x100000, b"\0"))
             elif k == "who":  # the characters of the room: id, distance, place
                 f = Field(d, name)
                 print("player", f.player())
@@ -409,7 +425,7 @@ def main():
                 d.send("cpu.resume", "cpu.resume")
                 if "uri" in m:
                     open(v, "wb").write(base64.b64decode(m["uri"].split(",", 1)[1]))
-                print("shot", v, m.get("message", "ok"))
+                print("shot", v, "ok" if "uri" in m else m)
             elif k == "threads":
                 for t in d.send("hle.thread.list").get("threads", []):
                     print(" ".join("%s=%s" % (n, name(x) if n in ("pc", "entry") else x) for n, x in t.items() if n not in ("initialPriority", "stackSize")))
@@ -426,8 +442,8 @@ def main():
                 while time.time() < end and who != int(n):
                     if name.base == BASE:
                         name.find_base(d)
-                    base = name.base + name.a[name.n.index("ee_mem")] - 0x300000
-                    m = [int.from_bytes(base64.b64decode(d.send("memory.read", address=base + x, size=y).get("base64", "")), "little") for x, y in ((0x692038, 4), (0x3252A4, 2))]
+                    base = name.base + name.a[name.n.index("ee_mem")] - EE_LO
+                    m = [int.from_bytes(base64.b64decode(d.send("memory.read", address=base + x, size=y).get("base64", "")), "little") for x, y in zip(places("g_TOBtlActiveChrMask", "g_TOBtlActiveChrIdx"), (4, 2))]
                     who = m[1] if m[0] else -1  # as in "chooses"
                     if who >= 0 and who != int(n):
                         for down in (True, False):
@@ -442,9 +458,9 @@ def main():
                 while time.time() < end:
                     if name.base == BASE:  # the program is not there yet
                         name.find_base(d)
-                    base = name.base + name.a[name.n.index("ee_mem")] - 0x300000
-                    m = [int.from_bytes(base64.b64decode(d.send("memory.read", address=base + x, size=y).get("base64", "")), "little") for x, y in ((0x692038, 4), (0x3252A4, 2))]
-                    who = m[1] if m[0] else -1  # g_TOBtlActiveChrMask, g_TOBtlActiveChrIdx of SCES-50490
+                    base = name.base + name.a[name.n.index("ee_mem")] - EE_LO
+                    m = [int.from_bytes(base64.b64decode(d.send("memory.read", address=base + x, size=y).get("base64", "")), "little") for x, y in zip(places("g_TOBtlActiveChrMask", "g_TOBtlActiveChrIdx"), (4, 2))]
+                    who = m[1] if m[0] else -1
                     if who >= 0 and n in (-1, who):
                         break
                     d.pump(0.2)
@@ -453,7 +469,7 @@ def main():
             elif k in ("ee", "poke"):  # ee:<PS2 address>:<n>, or poke:<PS2 address>:<bytes>[:<count>:<stride>]: writes them so many times
                 at, _, n = v.partition(":")
                 put, n = (n.split(":") + ["1", "0"][n.count(":"):], 64) if k == "poke" else (None, n)
-                base = name.base + name.a[name.n.index("ee_mem")] - 0x300000
+                base = name.base + name.a[name.n.index("ee_mem")] - EE_LO
                 if at[0] == "*":  # *<PS2 address of a pointer>+<offset>
                     x, _, plus = at[1:].partition("+")
                     m = d.send("memory.read", address=base + int(x, 16), size=4)
@@ -469,8 +485,8 @@ def main():
                 m = d.send("memory.read", address=base + int(at, 16), size=int(n or 64))
                 print(at, base64.b64decode(m.get("base64", "")).hex(" ", 4) or m)
             elif k == "pages":  # how much of the game's memory was ever written: 4-KB pages that are not all zero, of the 256 in each MB
-                base, used = name.base + name.a[name.n.index("ee_mem")] - 0x300000, []
-                for at in range(0x300000, 0x2000000, 0x100000):
+                base, used = name.base + name.a[name.n.index("ee_mem")] - EE_LO, []
+                for at in range(EE_LO, 0x2000000, 0x100000):
                     m = b"".join(base64.b64decode(d.send("memory.read", address=base + at + i, size=0x40000)["base64"]) for i in range(0, 0x100000, 0x40000))
                     used.append(sum(1 for i in range(0, 0x100000, 4096) if m[i:i + 4096].count(0) != 4096))
                 print("pages: %d KB of %d KB" % (sum(used) * 4, len(used) * 1024), " ".join("%x:%d" % (3 + i, n) for i, n in enumerate(used)))

@@ -6,7 +6,8 @@ OpenSpira runs Final Fantasy X (PlayStation 2) on the PSP from your own disc. Th
 YOU NEED
   - a PSP-2000 or PSP-3000 (64 MB) with firmware 6.61 and the custom firmware ARK-5
   - a memory stick with 5 GB of free space, or 2.5 GB without the original movies
-  - a disc image (ISO) that you made from your own disc: SCES-50490 (UK) or SCES-50492 (Germany)
+  - a disc image (ISO) that you made from your own disc: SCES-50490 (UK), SCES-50492 (Germany), SLUS-20312 (USA, Canada) or
+    SLPS-25088 (Final Fantasy X International, Japan)
   - a PC with 64-bit Windows 10 or 11
 
 INSTALL
@@ -43,26 +44,45 @@ OPENSPIRA DOES NOT START
   Copy the folder debug/OSCHECK to PSP/GAME/ on the memory stick and start "OpenSpira Check". It looks for the reason, and with X it starts OpenSpira
   in another way. If that fails too, start the check once more and send back its file PSP/GAME/OSCHECK/REPORT.TXT.
 
+SAVES (the page TOOLS of the launcher)
+  Hold L while OpenSpira starts to open the launcher. "Memory card" chooses a PS2 card image (8 MB, .ps2) from the folder memorycards.
+  Import PSP save: the PSP's list opens, the chosen save is copied onto the card.
+  Manage saves: X on a save copies it to another card, deletes it or exports it as a PSP save.
+  Copying never overwrites a save on a card. Only the PSP's own list can overwrite a PSP save, after it has asked. Saves of more than about 240 KB,
+  which some other games have, cannot be copied.
+
 IN THE GAME
   Analogue nub or directional buttons: move      L, R: L1, R1      Select + L, Select + R: L2, R2
-  Hold L, then press Start: OpenSpira's menu with the pages GAME, GRAPHICS, SOUND, BOOST, CHEATS and DEBUG (L and R change the page)
+  Hold L, then press Start: OpenSpira's menu with the pages GAME, GRAPHICS, SOUND, BOOST, CHEATS and DEBUG (L and R change the page). The last row of the
+    game's own page "Config", "Advanced Port Settings", opens it, too. It looks like that page and takes its pictures, letters and your window colors from
+    your disc; "Advanced Settings Style" in the launcher brings back the simple one.
+  Brightness, Contrast, Gamma (page GRAPHICS): while you change them, you see the game's picture as it was when the menu opened. 100% is as the game has it.
   With "Hotkeys" switched on (page GAME), hold the first button, then press the second:
     L, Select: skip the movie or scene, again to stop skipping
     R, Select: load a save                R, Start: the Save Sphere's choice, anywhere in the field
     L, Up + Triangle: free camera on and off
     L + R + Select together, in any order: a screenshot, saved as PICTURE/OPENSPIRA/screen_DD-MM-HH-MM-SS.png; the XMB shows it under Photo
+  With "Save GE framedump" switched on (page DEBUG), L + R + Start together write everything the graphics chip got for one picture to
+    logs/frame_DD-MM-HH-MM-SS.dump, about 30 MB, to find graphics faults. The game stops meanwhile. The file has parts of the game in it: do not publish it.
   Free camera: the game takes no buttons meanwhile. Nub: fly    Square, Circle: look left, right    Triangle, X: look up, down
     R, L: higher, lower    Up, Down: faster, slower. It does not work in menus and movies.
   The game's own page "Config" also has the volumes, Autosave, hotkeys and boosters. Its first row is "Window Color": Left / Right switch your own
   colors on and off, X opens the editor with the four corners and the sets FFX, FF7 and XMAS.
-  Default settings: the last row of "Config" sets back that page only; the row in OpenSpira's menu (page GAME) sets back the pages of that menu and
+  Default settings: the last row but one of "Config" sets back that page only; the row in OpenSpira's menu (page GAME) sets back the pages of that menu and
   switches all cheats off.
   Soft Reset (page GAME) goes back to the first screen, without what was not saved.
   With "PSP saves" the PSP's own list, also the one of its main menu, shows a picture of the scene, the place, time, gil and party of each save.
 
 THE LAUNCHER
   The first start asks for the game, the save format, the movies and the basic settings. After that OpenSpira goes straight into the game.
+  On the last page of these questions, SELECT saves the settings and opens the launcher instead.
   Hold L while starting OpenSpira to reopen the launcher, or choose Return to Launcher in the menu. Its pages are those of the menu, without CHEATS.
+  Triangle, pressed twice, sets back all settings on all pages, also cheats and the save mode. Saves and memory cards stay.
+  Advanced Settings Style  The look of the menu in the game: FFX, like the game's page "Config", or SIMPLE
+  Auto Frameskip  On as usual: it leaves out pictures only below 25 a second (below 20 with a frame rate of 25). If you had switched it off in an
+                 older version, it stays off
+  Language       Only for Final Fantasy X International: Japanese or English for the whole game. A new game does not ask for it any more, and your
+                 saves work in both languages. The voices are English in both
   Save mode      Memory card (an image as PCSX2 uses it), raw files, or PSP saves with the PSP's own lists for loading and saving
                  Memory cards have 99 places, raw files up to 500, PSP saves up to 999. Raw files lie in saves/<serial>/, as in OpenSpira for
                  Windows: saves/SCES-50490/ffx_001 or with the name on a card, BESCES-50490FF090600
@@ -87,7 +107,9 @@ THIS VERSION
   This is a development version. It runs only on the PSP-2000 and PSP-3000.
   Measured on a real PSP-3000 at 333 MHz: about 35 rooms, three battles and six summons. Most of them reach 27 to 30 pictures a second, the camp fire at the
   beginning 25; some summons and heavy battles drop to about 20 for a moment. All other rooms and battles were tried only in an emulator.
-  Not yet tried on a real PSP: saving and Autosave, standby, clocks above 333 MHz and converted movies. Leave "Include the original PS2 movies"
+  Standby: up to version 0.1.3 the game sometimes stopped with a fault after it. The likely cause is removed, but that is not confirmed on a PSP yet: save
+  before you use it.
+  Not yet tried on a real PSP: saving and Autosave, clocks above 333 MHz and converted movies. Leave "Include the original PS2 movies"
   switched on until then: OpenSpira takes the original where a converted movie does not play.
 
 FILES
@@ -98,7 +120,7 @@ FILES
   debug            only for the developers; HARDWARE_TEST.md lists what still has to be tried on a real PSP (in German)
 
 ON THE MEMORY STICK (PSP/GAME/OPENSPIRA)
-  EBOOT.PBP, OpenSpira.prx     starts OpenSpira; OpenSpira
+  EBOOT.PBP, OpenSpira.prx     starts OpenSpira; OpenSpira for the European discs. Those for the USA and International are in data
   modules, data                parts of OpenSpira; they belong to exactly this version
   config                       your settings (settings.ini)
   gamedata, MOVIES             the game's files and movies, made from your disc by ffxprep.exe

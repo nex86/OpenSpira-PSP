@@ -13,7 +13,7 @@ void host_fatal(const char *format, ...) __attribute__((format(printf, 1, 2), no
 
 /* --- memory of the PS2 program (ee_mem.c) */
 int ee_load(void);              /* the executable's data from the disc; 0 = done */
-extern int ee_region;           /* 0x90 = SCES_504.90 (UK), 0x92 = SCES_504.92 (DE) */
+#include "region.h"
 
 /* --- threads (psp_thread.c). Priorities: the EE's, 0..127, lower runs first */
 int host_sema_create(int initial, int max);
@@ -43,6 +43,7 @@ void pad_free(HostPad *pad);    /* what the free camera has instead of the game 
 uint16_t host_buttons(void);    /* as they are, for the launcher */
 void pad_poll(void);            /* at each vertical blank of the PS2 */
 void pad_next(int last);        /* moves on to the next sample for the game */
+int pad_menu_waits(void);       /* the same, but it is still to be asked for */
 int pad_menu_requested(void);   /* L + START were pressed: 1 once */
 void pad_flush(void);           /* buttons that are held now do not reach the game */
 extern volatile uint32_t pad_used; /* s, the last button in the game */

@@ -1,5 +1,5 @@
-/* The first part of the program, small enough for every PSP: looks whether there is enough memory for OpenSpira.prx in the same folder, and
- * loads it. Without the C library. */
+/* The first part of the program, small enough for every PSP: looks whether there is enough memory for the program in the same folder, and
+ * loads it: OpenSpira.prx, or the one for another release than PAL. Without the C library. */
 #include <pspkernel.h>
 #include <pspctrl.h>
 #include <pspdebug.h>
@@ -139,20 +139,62 @@ static int look(char path[256], char program[256])
     return 0;
 }
 
+/* The program for the disc: "start=SLUS-20312" comes from the launcher as the second argument, otherwise the settings have the disc of the last start */
+static const char *program_for(const char *args, int size, const char *folder, int length)
+{
+    static const struct { char serial[11], path[24]; } others[] = { /* as in src/region.c */
+        { "SLUS-20312", "data/usa.prx" }, { "SLPS-25088", "data/international.prx" } };
+    static const char key[] = "\ndisc=", start[] = "start=", config[] = "config/" NAME_SETTINGS;
+    static char text[4096] = "\n", path[256];
+    const char *disc = 0;
+    int i, k, n, fd;
+
+    for (i = 0; i < size && args[i]; i++) {}
+    for (k = 0; ++i < size && start[k] && args[i] == start[k]; k++) {}
+    if (!start[k] && size - i >= 10) {
+        disc = args + i;
+    } else {
+        for (i = 0; i < length; i++)
+            path[i] = folder[i];
+        for (k = 0; (path[i] = config[k]); i++, k++) {}
+        fd = sceIoOpen(path, PSP_O_RDONLY, 0777);
+        n = fd < 0 ? 0 : sceIoRead(fd, text + 1, sizeof text - 1);
+        if (fd >= 0)
+            sceIoClose(fd);
+        for (i = 0; !disc && i + 16 < n; i++) {
+            for (k = 0; key[k] && text[i + k] == key[k]; k++) {}
+            if (!key[k])
+                disc = text + i + k;
+        }
+    }
+    for (i = 0; disc && i < 2; i++) {
+        for (k = 0; others[i].serial[k] && disc[k] == others[i].serial[k]; k++) {}
+        if (!others[i].serial[k])
+            return others[i].path;
+    }
+    return PATH_PROGRAM;
+}
+
 static int boot_main(SceSize size, void *args)
 {
     static char path[256], other[256];
     const char *program = size ? args : "ms0:/PSP/GAME/OPENSPIRA/EBOOT.PBP";
+    const char *file;
     unsigned int need, block;
-    int i, name = 0, id, r;
+    int i, name = 0, folder, id, r;
 
-    for (i = 0; program[i] && i < (int)sizeof path - 16; i++) {
+    for (i = 0; program[i] && i < (int)sizeof path - 32; i++) {
         path[i] = program[i];
         if (program[i] == '/')
             name = i + 1;
     }
-    for (i = 0; (path[name + i] = PATH_PROGRAM[i]); i++) {}
+    folder = name;
+    file = program_for(program, size, path, folder);
+    for (i = 0; (path[folder + i] = file[i]); i++) {}
     need = needed_kb(path);
+    if (!need) /* its launcher says that the other one is missing */
+        for (i = 0; (path[folder + i] = PATH_PROGRAM[i]); i++) {}
+    need = need ? need : needed_kb(path);
     if (!need) { /* the last one, if a new program could not be put in its place */
         for (i = 0; path[i]; i++)
             other[i] = path[i];
@@ -165,14 +207,12 @@ static int boot_main(SceSize size, void *args)
     }
     if (!need && (need = look(path, other)) != 0) {
         args = other;
-        for (size = 1; other[size - 1]; size++) {}
+        for (size = 1; other[size - 1]; size++)
+            folder = other[size - 1] == '/' ? (int)size : folder;
     }
-    for (i = name = 0; path[i]; i++) {
+    for (i = 0; i < folder; i++)
         s_steps[i] = path[i];
-        if (path[i] == '/')
-            name = i + 1;
-    }
-    for (i = 0; (s_steps[name + i] = LOG_START[i]); i++) {}
+    for (i = 0; (s_steps[folder + i] = LOG_START[i]); i++) {}
     block = sceKernelMaxFreeMemSize() / 1024;
     step("boot: KB needed", need);
     step("boot: KB free", block);

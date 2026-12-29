@@ -1,7 +1,6 @@
 /* The PS2 program's memory in this process (see tools/gen_ee_data.py). */
 #pragma once
-#define EE_LO 0x00300000u
-#define EE_HI 0x02000000u
+#include "ee_layout.h" /* EE_LO, EE_HI; DATA_LO, DATA_HI: the program's initialized data */
 
 struct EeFuncRef { unsigned int at, value; void *host; };
 extern const struct EeFuncRef ee_func_refs[];

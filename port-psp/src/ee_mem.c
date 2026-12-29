@@ -5,33 +5,32 @@
 #include <stdio.h>
 #include <string.h>
 
-#define DATA_LO 0x300500u
-#define DATA_HI 0x57CB0Cu
-
 unsigned char ee_hw[0x12000] __attribute__((aligned(64))); /* more is not kept: the firmware loads OpenSpira.prx anywhere */
-int ee_region;
 
 /* The German executable has the code moved by 8 bytes from 0x1CEB28 on and by 64 from 0x2F7FC0 on; its data is at the same addresses. */
 static unsigned int moved(unsigned int a)
 {
-    return ee_region != 0x92 ? a : a >= 0x2F7FC0 ? a + 64 : a >= 0x1CEB28 ? a + 8 : a;
+    return ee_region != REGION_DE ? a : a >= 0x2F7FC0 ? a + 64 : a >= 0x1CEB28 ? a + 8 : a;
 }
 
 int ee_load(void)
 {
     unsigned char head[0x60];
+    char name[20];
     uint32_t sector, size;
     unsigned int off, i, *w, wrong = 0;
 
     memset(ee_spr, 0, 0x4000);
-    if (!disc_find("\\SCES_504.90;1", &sector, &size))
-        ee_region = 0x90;
-    else if (!disc_find("\\SCES_504.92;1", &sector, &size))
-        ee_region = 0x92;
-    else {
-        host_log("disc: neither SCES_504.90 nor SCES_504.92\n");
+    for (i = 0; i < (unsigned)game_region_count; i++) {
+        snprintf(name, sizeof name, "\\%s;1", game_regions[i].file);
+        if (region_here(game_regions[i].region) && !disc_find(name, &sector, &size))
+            break;
+    }
+    if (i == (unsigned)game_region_count) {
+        host_log("disc: not one for this program, " PROGRAM_FILE "\n");
         return -1;
     }
+    ee_region = game_regions[i].region;
     if (disc_pread((int64_t)sector * 2048, head, sizeof head) != sizeof head || memcmp(head, "\177ELF", 4))
         return -1;
     memcpy(&off, head + 0x1c, 4);
@@ -54,7 +53,7 @@ int ee_load(void)
     }
     for (i = 0; i < (unsigned)ee_data_ref_count; i++)
         *(unsigned int *)(ee_mem + (ee_data_refs[i] - EE_LO)) += (unsigned int)ee_mem - EE_LO;
-    host_log("SCES_504.%x: %d function and %d data addresses set, %u unexpected\n", ee_region, ee_func_ref_count - wrong,
+    host_log("%s: %d function and %d data addresses set, %u unexpected\n", region_info(ee_region)->file, ee_func_ref_count - wrong,
              ee_data_ref_count, wrong);
     return wrong ? -1 : 0;
 }

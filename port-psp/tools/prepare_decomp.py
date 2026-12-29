@@ -35,6 +35,9 @@ SDK_KEEP = {
     "src/sdk/libgraph/libgraph.c": ("sceGsGetGParam", "sceGsSetDefDispEnv", "sceGszbufaddr", "sceGsSetDefDrawEnv",
                                     "sceGsSetDefDrawEnv2", "sceGsSetDefLoadImage", "sceGsSetDefStoreImage"),
 }
+# only on the demo discs, the Korean disc or the earliest Japanese one
+OTHER_DISCS = {"src/game/tk/demo_disc.c", "src/game/main/sg_gs_stub.c", "src/game/op/op_deferred.c", "src/game/op/op_filter_color.c",
+               "src/game/op/op_filter_light.c", "src/game/op/op_filter_overlay.c"}
 SPR = re.compile(r'\b0x7000(?:[0-3][0-9A-Fa-f]{3}|4000)\b')
 SPR_LINE = re.compile(r'\*\)\s*0x7000|\(\*\)\[4\]\)0x7000|scratch(pad)? = 0x7000|address\[0\] = 0x7000|\(uptr\)0x7000|\(uptr\)\(g_SgMfifoSide|positionAxes')
 SPR_DMA = re.compile(r'\(void \*\)0xF0000000U')  # the scratchpad for the DMA controller
@@ -104,7 +107,7 @@ def fixed_addresses(text, path):
         code = HW.sub(lambda m: "%sEE_HW(%s)" % (m[1], m[2]), code)
         for kick, call in KICKS:
             code = kick.sub(call, code)
-        if SPR.search(code) and (SPR_LINE.search(code) or path.endswith("sg_10DE98.c")):
+        if SPR.search(code) and (SPR_LINE.search(code) or path.endswith("sg_mfifo.c")):
             code = SPR.sub(lambda m: "EE_SPR(%s)" % m[0], code)
         out.append(code + rest)
     return "\n".join(out)
@@ -247,7 +250,7 @@ def main():
                     continue
                 full = os.path.join(d, f)
                 rel = os.path.relpath(full, src).replace("\\", "/")
-                if base == "src/sdk" and f.endswith(".c") and rel not in SDK_KEEP:
+                if base == "src/sdk" and f.endswith(".c") and rel not in SDK_KEEP or rel in OTHER_DISCS:
                     continue
                 own = os.path.join(HERE, "game", rel)
                 staged.add(rel)
@@ -276,8 +279,14 @@ def main():
         for f in files:
             rel = os.path.relpath(os.path.join(d, f), os.path.join(HERE, "game")).replace("\\", "/")
             if f.endswith((".c", ".h")) and rel not in staged:
+                staged.add(rel)
                 changed += write(os.path.join(stage, rel), open(os.path.join(d, f), encoding="utf-8").read())
                 total += 1
+    for base in ("src", "include", "overlays"):  # what an earlier revision had: the build takes every file that lies here
+        for d, _, files in os.walk(os.path.join(stage, base)):
+            for f in files:
+                if os.path.relpath(os.path.join(d, f), stage).replace("\\", "/") not in staged:
+                    os.remove(os.path.join(d, f))
     if todo:
         sys.exit("patches for missing files: %s" % ", ".join(todo))
     print("staged %d files, %d changed" % (total, changed))

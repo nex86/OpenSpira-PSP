@@ -2,6 +2,7 @@
  * Pages of 8 KB hold 32 blocks of 256 bytes; the formats differ in the order of the blocks in the page and of the pixels in the block.
  * A block is always two of the GE's 16 x 8 byte blocks, so a texture is decoded block by block with one table for each format. */
 #include "gfx_int.h"
+#include "ge_dump.h"
 #include "crash.h"
 #include "ee_mem.h"
 #include <malloc.h>
@@ -1322,6 +1323,9 @@ static void keep(int page)
 static void nearer(void);
 static uint32_t s_nearer; /* textures that went to the GE's memory */
 
+/* Will it come again in the next frame? One that came for the first time after a pause may be a room's, sent once: nobody would send its data again. */
+static inline int goes_on(const Upload *u) { return u->lasting && u->count >= 4 && u->round == s_round && u->piece; }
+
 void mem_frame(void)
 {
     ProfMark start = prof_begin();
@@ -1350,14 +1354,14 @@ void mem_frame(void)
     for (i = 0; i < s_waitingCount; i++) {
         Upload *u = &s_upload[s_waiting[i].upload];
 
-        if (!u->lasting || u->round != s_round || !u->piece) {
+        if (!goes_on(u)) {
             settle_upload(u);
         }
     }
     for (i = 0; i < s_waitingCount; i++) {
         Upload *u = &s_upload[s_waiting[i].upload];
 
-        if (!u->lasting || u->round != s_round || !u->piece) {
+        if (!goes_on(u)) {
             u->listed = -1;
         } else {
             u->listed = left;
@@ -2808,4 +2812,16 @@ int mem_texel4(uint64_t tex0, int x, int y)
     int n = s_pixel4[(y & 15) * 32 + (x & 31)];
 
     return s_mem[block_at(layout(T4), BITS(tex0, 0, 14), BITS(tex0, 14, 6), x >> 5, y >> 4) * 256 + (n >> 1)] >> (n & 1) * 4 & 15;
+}
+
+void mem_dump(GeDumpPut *put)
+{
+    put("gs_memory", s_mem, 4 << 20);           /* without the uploads that still wait in the game's memory: then s_in is another number than that of the block */
+    put("gs_number", s_number, sizeof s_number);
+    put("gs_page", s_page, sizeof s_page);
+    put("gs_in", s_in, sizeof s_in);
+    put("textures", s_textures, sizeof s_textures);
+    put("palettes", s_clut, CLUTS * sizeof *s_clut);
+    put("palette_key", s_clutKey, sizeof s_clutKey);
+    put("palette_used", s_clutNow, sizeof s_clutNow);
 }

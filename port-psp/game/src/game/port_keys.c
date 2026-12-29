@@ -113,7 +113,7 @@ static void reset_step(void)
         return;
     }
     /* in a battle MsBattleProcess ends it (TkCheckSoftWareReset); in the field without the original's look at the script's permission */
-    if (MsBattleCheck() == 0 && (g->flags.u & 1) && !(g->flags.u & 0x83000000) && !(g->f210.w & 2) && (overlay < 1 || overlay > 3)
+    if (MsBattleCheck() == 0 && (g->flags.u & 1) && !(g->flags.u & 0x83000000) && !(g->eventFlags.w & 2) && (overlay < 1 || overlay > 3)
         && AtelGetNowEventJumpId() != 0x15C && AtelGetNowEventJumpId() != 0x15D && g_SgMenuPendingId == -1) {
         host_log("soft reset\n");
         AtelResetForSoftReset();

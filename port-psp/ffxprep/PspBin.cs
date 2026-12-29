@@ -334,10 +334,11 @@ static class Pages
         Lines(index).CopyTo(data, 1024);
         yield return new(0x45474150, 0x121700, data); // "PAGE"
 
+        foreach (int group in disc.Profile.Serial == "SLPS_250.88" ? new[] { 0x30, 3 } : [0x30]) // the International disc's English help is group 3
         foreach (var (file, sheet, keep) in Help)
         {
             job.Stop.ThrowIfCancellationRequested();
-            byte[] f = Read(0x30, file);
+            byte[] f = Read(group, file);
             int at = 16 + sheet * 16;
             if (Int(4) <= sheet || Word(at) != 512 || Word(at + 2) < 416 || f[at + 4] != 8)
                 throw new InvalidDataException("A page of the help was not found on the disc.");
@@ -349,7 +350,7 @@ static class Pages
             var number = Enumerable.Range(0, 256).Where(i => used[i]).ToArray();
             var fit = Palette.Fit(Warp(Points(points, 512, 511, 415, own), 511, 415, keep), Out,
                 [.. number.Select(i => new double[] { own[Pictures.Swizzle(i) * 4], own[Pictures.Swizzle(i) * 4 + 1], own[Pictures.Swizzle(i) * 4 + 2] })], 0.5f);
-            yield return new(0x45474150, (uint)(0x300000 | file << 8 | sheet), Lines([.. fit.Select(i => (byte)number[i])]));
+            yield return new(0x45474150, (uint)(group << 16 | file << 8 | sheet), Lines([.. fit.Select(i => (byte)number[i])]));
 
             int Int(int i) => BinaryPrimitives.ReadInt32LittleEndian(f.AsSpan(i));
             int Word(int i) => BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(i));

@@ -355,7 +355,8 @@ static void watch(void)
 {
     static uint8_t old[31][8];
     static uint32_t oldAll[4];
-    const uint8_t *btl = ee_mem + 0x3172F0 - EE_LO, *chr = ee_mem + 0x662570 - EE_LO;
+    extern const uint8_t state[] __asm__("btl"), figures[] __asm__("g_MsBtlChrMemBase"); /* the game's */
+    const uint8_t *btl = state, *chr = figures;
     uint32_t all[4];
     int i;
 

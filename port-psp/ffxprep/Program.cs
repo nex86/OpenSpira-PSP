@@ -79,8 +79,8 @@ static class Preparer
         if (program == null && !(o.Game || o.Ps2 || o.Vbf != null || o.Graphics && !string.IsNullOrWhiteSpace(o.Iso)))
             throw new InvalidDataException("There is nothing to do: the folder OPENSPIRA is missing next to this program. Unpack OpenSpira's archive again, with all its folders.");
         job.Log($"{(disc == "" ? "OpenSpira" : disc)} -> {to.Root}");
-        if (disc is not ("SCES_504.90" or "SCES_504.92" or ""))
-            job.Log("Note: OpenSpira for the PSP runs SCES_504.90 (UK) and SCES_504.92 (Germany) only.");
+        if (disc is not ("SCES_504.90" or "SCES_504.92" or "SLUS_203.12" or "SLPS_250.88" or ""))
+            job.Log("Note: OpenSpira for the PSP runs SCES_504.90 (UK), SCES_504.92 (Germany), SLUS_203.12 (USA) and SLPS_250.88 (International) only.");
         job.Log(plan.Table(drive));
         if (!plan.Fits)
             throw new IOException($"Not enough space: about {FfxPrep.Plan.Text(plan.Need)} are needed, {FfxPrep.Plan.Text(plan.Free)} are free on {drive}");

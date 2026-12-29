@@ -20,7 +20,7 @@ static class ControlPages
     static readonly int[][] Move = [[8, 93, 39, 93], [8, 125, 42, 125]];
     static readonly int[] Circle = [260, 93, 470, 93], Cross = [240, 114, 240, 120, 470, 120];
 
-    static readonly (int File, Text[] English, Text[] German, int[][] Lines)[] All =
+    static readonly (int File, Text[] Usual, Text[] German, int[][] Lines)[] All =
     [
         (0x13, [new(67, 20, 161, 8, 36), new(70, 212, 498, 0, 172), new(145, 310, 491, 0, 66), new(209, 305, 491, 0, 120), new(272, 238, 491, 0, 93)],
                [new(67, 20, 187, 8, 36), new(70, 212, 498, 0, 172), new(145, 310, 491, 0, 66), new(209, 303, 491, 0, 120), new(272, 210, 491, 0, 93)],
@@ -28,8 +28,8 @@ static class ControlPages
         (0x1D, [new(53, 20, 161, 8, 36), new(96, 300, 493, 0, 53, "SELECT+L/R"), new(184, 305, 485, 0, 93), new(215, 300, 485, 0, 120), new(272, 20, 139, 8, 178)],
                [new(53, 20, 192, 8, 36), new(96, 280, 489, 0, 53, "SELECT+L/R"), new(184, 305, 485, 0, 93), new(215, 300, 485, 0, 120), new(272, 20, 176, 8, 178)],
                [[8, 36, 239, 36, 239, 48], [49, 36, 49, 48], [256, 53, 470, 53], [8, 93, 8, 178], .. Move, Circle, Cross]),
-        (0x1E, [new(53, 18, 376, 8, 24), new(76, 176, 376, 49, 40, "SELECT+L"), new(102, 315, 485, 0, 53, "R/SELECT+R"), new(145, 290, 485, 0, 68),
-                new(184, 305, 485, 0, 93), new(215, 300, 485, 0, 120), new(242, 285, 485, 0, 170), new(272, 20, 363, 8, 188)],
+        (0x1E, [new(53, 18, 376, 8, 24), new(76, 176, 376, 49, 40, "SELECT+L"), new(102, 290, 485, 0, 53, "R/SELECT+R"), new(145, 290, 485, 0, 68),
+                new(184, 305, 485, 0, 93), new(215, 300, 485, 0, 120), new(242, 262, 485, 0, 170), new(272, 20, 363, 8, 188)],
                [new(53, 14, 426, 8, 24), new(76, 170, 426, 49, 40, "SELECT+L"), new(102, 315, 501, 0, 53, "R/SELECT+R"), new(145, 290, 504, 0, 68),
                 new(184, 305, 480, 0, 93), new(215, 300, 480, 0, 120), new(242, 238, 480, 0, 170), new(272, 14, 402, 8, 188)],
                [[8, 24, 8, 53, 33, 53], [49, 48, 49, 40], [256, 53, 470, 53], [240, 72, 240, 68, 470, 68], Circle, Cross, [197, 148, 197, 170, 470, 170], [8, 93, 8, 188], .. Move])
@@ -39,23 +39,28 @@ static class ControlPages
     public static IEnumerable<PspBin.Item> Make(IsoGameSource disc, Job job)
     {
         bool german = disc.Profile.Serial.Contains("504.92");
-        if (!german && !disc.Profile.Serial.Contains("504.90"))
-            yield break; // where the texts stand is known for these two; the others keep the disc's pages
+        if (!german && disc.Profile.Serial is not ("SCES_504.90" or "SLUS_203.12" or "SLPS_250.88"))
+            yield break; // where the texts stand is known for these; the others keep the disc's pages
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("controls.png");
         using var own = new Bitmap(stream!);
-        foreach (var (file, en, de, lines) in All)
+        bool international = disc.Profile.Serial == "SLPS_250.88";
+        foreach (int group in international ? new[] { 0x30, 3 } : [0x30]) // the International disc's English ones are in group 3
+        foreach (var (file, usual, de, lines) in All)
         {
             job.Stop.ThrowIfCancellationRequested();
-            byte[] f = disc.Read(new GameFileId(disc.Profile.Modules[0x30] + file));
+            byte[] f = disc.Read(new GameFileId(disc.Profile.Modules[group] + file));
             if (f.Length < 1040 + Wide * 293 || BinaryPrimitives.ReadInt32LittleEndian(f) != Wide)
                 throw new InvalidDataException("A page about the keys was not found on the disc.");
             var data = new byte[1040 + Wide * Down];
             BinaryPrimitives.WriteInt32LittleEndian(data, Wide);
             BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), Down);
-            Colors(Draw(f, own, german ? de : en, lines), data);
-            yield return new(0x45474150, (uint)(0x300000 | file << 8), data); // "PAGE"
+            Colors(Draw(f, own, german ? de : file == 0x13 && international ? Circled(usual, group == 3) : usual, lines), data);
+            yield return new(0x45474150, (uint)(group << 16 | file << 8), data); // "PAGE"
         }
     }
+
+    /// <summary>On the International disc the circle confirms and the cross cancels; on this page the two texts have changed places, on the others the disc's texts are right already.</summary>
+    static Text[] Circled(Text[] texts, bool english) => [.. texts.Select(t => t.Line == 209 ? t with { Y = 93 } : t.Line == 272 ? t with { From = english ? 282 : t.From /* a line of the page stands before it */, Y = 120 } : t)];
 
     /// <summary>red, green, blue (times alpha) and alpha of each point, 0..255</summary>
     static float[] Draw(byte[] f, Bitmap own, Text[] texts, int[][] lines)

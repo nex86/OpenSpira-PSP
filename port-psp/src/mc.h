@@ -1,6 +1,7 @@
 /* Memory cards. The game's own calls are the functions sceMc* of the PS2's library, declared in the game's headers; this is
  * the list of saves that its patched menus use instead of tables for 99 files (game/patches.py). */
 #pragma once
+#include <stdint.h>
 
 extern int mc_regions;                           /* the lists for loading have the saves of all releases of the game */
 extern int mc_slots;                             /* rows: 99 on a card; up to 500 in the mode raw, 999 in psp */
@@ -21,6 +22,20 @@ enum { MC_CARD_NAME = 40 };
 const char *mc_card_name(int slot);              /* the image in slot 0 or 1, valid until the next config_get; it may be missing */
 int mc_cards(char (*names)[MC_CARD_NAME], int most); /* all that are there, in order; returns how many */
 int mc_card_new(char *name);                     /* 0 = a formatted card of 8 MB was made; name: Mcd001.ps2, or the first one that is not there yet */
+
+/* The launcher's page TOOLS (tools.h), also before the game starts: up to two card images are open, port 0 and 1. < 0 = error, the card is as it was. */
+enum { MC_TOOL_LARGE = -300, MC_TOOL_THERE, MC_TOOL_NUMBERS }; /* and those of the library, see mc.c */
+typedef struct { char folder[33], title[36]; int number, good, seconds, kb, files; } McToolSave; /* number: from 1, 0 = of another game; title: of this game the place */
+typedef struct { void *data; int size; uint8_t colors[0xB0]; } McToolIcon; /* from the disc: the icon, and light and colors for icon.sys */
+int mc_tool_open(int port, const char *name);
+void mc_tool_close(void);
+int mc_tool_free(int port);                      /* KB */
+int mc_tool_saves(int port, McToolSave **list);  /* how many; the caller frees the list */
+int mc_tool_read(int port, const char *folder, void *data); /* the save file of this game: 0x64F8 bytes */
+int mc_tool_delete(int port, const char *folder);
+int mc_tool_copy(const char *folder, char *name); /* from port 0 to port 1; name: 33 bytes, how it is called there: a save of this game gets a free number */
+int mc_tool_import(int region, int wanted, const void *save, const char *place, const McToolIcon *icon); /* to port 0; its number there, the wanted one if it is free */
+void mc_tool_folders(int on);                    /* savedata_step works without the game, with the saves of all releases */
 
 /* The savedata folders of the PSP, for savedata.c: the file DATA.BIN in them is the system's copy of the save (dialog.h). */
 typedef struct { int slot, own, sealed; char name[20]; } McFolder; /* name: without OPSP00001; own: with the game's file; sealed: with DATA.BIN */

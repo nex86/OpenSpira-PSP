@@ -3,11 +3,12 @@
 #pragma once
 #include "../game/include/ffx/port_keys.h"
 
-enum { OPT_SAVES, OPT_AUTOSAVE, OPT_PROMPTS, OPT_HOTKEYS, OPT_CLOCK, OPT_RATE, OPT_SKIP, OPT_SKIP_BELOW, OPT_LOD_MESH, OPT_LOD_VEGETATION, OPT_LOD_FIGURES, OPT_LOD_GRID, OPT_SIGHT_VEGETATION, OPT_SIGHT_FIGURES, OPT_ASSETS, OPT_MOVIES, OPT_MUSIC, OPT_EFFECTS, OPT_VOICES, OPT_FILMS, OPT_OUTPUT,
-       OPT_SPEED, OPT_CHARGE, OPT_ENCOUNTERS, OPT_AUTO, OPT_MAP, OPT_SHOW, OPT_DEBUG, OPT_NETWORK, OPT_RECORD, OPT_REGIONS,
+enum { OPT_SAVES, OPT_AUTOSAVE, OPT_PROMPTS, OPT_HOTKEYS, OPT_CLOCK, OPT_RATE, OPT_LANGUAGE, OPT_MENU, OPT_SKIP, OPT_SKIP_BELOW, OPT_BRIGHTNESS, OPT_CONTRAST, OPT_GAMMA, OPT_LOD_MESH, OPT_LOD_VEGETATION, OPT_LOD_FIGURES, OPT_LOD_GRID, OPT_SIGHT_VEGETATION, OPT_SIGHT_FIGURES, OPT_ASSETS, OPT_MOVIES, OPT_MUSIC, OPT_EFFECTS, OPT_VOICES, OPT_FILMS, OPT_OUTPUT,
+       OPT_SPEED, OPT_CHARGE, OPT_ENCOUNTERS, OPT_AUTO, OPT_MAP, OPT_SHOW, OPT_DEBUG, OPT_NETWORK, OPT_RECORD, OPT_DUMP, OPT_REGIONS,
        OPT_CHEATS /* the first of them, in the order of CHEAT_... */, OPTIONS = OPT_CHEATS + CHEATS };
 
 extern int option_show;                     /* over the game's picture: 0 nothing, 1 pictures a second, 2 more, 3 also the load */
+extern int option_menu;                     /* the menu while playing: 0 = this program's own look, 1 = that of the game's Config */
 extern int option_rate;                     /* 0 = 30 pictures a second, 1 = 25 */
 
 void options_first(void);                   /* before a clock is set */
@@ -24,6 +25,9 @@ int option_choices(int id);
 void option_step(int id, int step);         /* 1 or -1 */
 void option_reset(int id);                  /* as it is without a settings file */
 int option_slider(int id);                  /* it has two ends: 0 = no, otherwise where it is, 1 to 100 */
+const char *option_choice(int id, int i);   /* the word for one of its choices; 0 = there are too many, or it is a slider */
+int option_at(int id);
+void options_reset(void);                   /* all of them, and the windows' colors */
 int option_alive(int id);                   /* its help changes by itself */
 
 void clock_apply(void);

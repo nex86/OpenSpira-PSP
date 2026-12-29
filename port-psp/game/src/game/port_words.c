@@ -4,6 +4,8 @@
 #include "common.h"
 #include "ffx/port_keys.h"
 
+extern u8 g_TOSjisConvTable[]; /* from the disc: the letter of each code in Shift-JIS */
+
 /* The PSP has one stick: Lulu's overdrive takes it, or the button X (patches.py, to_218A78.c). */
 
 /* '|' is the end of a line; letters beyond ASCII are in the game's own code: BD ae, CB oe, CF ue, DF the sign (R). The first that fits counts. */
@@ -33,6 +35,44 @@ static const char *const s_words[][2] = {
     { "Rechten Analog-Stick schnell im Uhrzeigersinn drehen!", "Analog-Stick im Uhrzeigersinn drehen oder X dr\xCF" "cken!" },
 };
 
+/* Japanese; this file's strings are compiled as Shift-JIS (Makefile). The first is two lines longer than what it stands for. */
+static char s_japanese[][2][128] = {
+    { "スロット１・２ともにメモリーカード（ＰＳ２）や|コントローラのぬきさしは行わず|ディスクトレイをあけないでください", "メモリースティックを抜いたり|ＰＳＰの電源を切ったりしないでください" },
+    { "メモリーカード（ＰＳ２）", "メモリースティック" },
+    { "右スティックをグルグルまわせ！", "スティックをまわせ！　または×ボタンを連打！" },
+    { "左スティック", "スティック" },
+};
+
+/* From the letters of our sources into the game's code, in place. Japanese: from Shift-JIS, two bytes a letter, by the disc's own table; its codes have one or two. */
+void port_text(char *text, int language)
+{
+    enum { LETTERS = 1040, LINE = 0xD0 };
+    u8 *from = (u8 *)text, *to = from;
+    int i;
+
+    if (language != LANGUAGE_JAPANESE) {
+        for (; *text != 0; text++) {
+            *text = port_code_of(*text);
+        }
+        return;
+    }
+    while (*from != 0) {
+        if (*from < 0x80) {
+            *to++ = 3; /* | */
+            from++;
+            continue;
+        }
+        for (i = 0; i < LETTERS - 1 && (g_TOSjisConvTable[i * 2] != from[0] || g_TOSjisConvTable[i * 2 + 1] != from[1]); i++) {
+        }
+        if (i >= LINE) {
+            *to++ = 0x2B + i / LINE;
+        }
+        *to++ = 0x30 + i % LINE;
+        from += 2;
+    }
+    *to = 0;
+}
+
 int port_code_of(int c) /* the code of an ASCII character in the game's texts */
 {
     static const char signs[] = " !\"#$%&'()*+,-./:;<=>?"; /* from 3A on */
@@ -56,12 +96,12 @@ int port_code_of(int c) /* the code of an ASCII character in the game's texts */
     return 3; /* | */
 }
 
-static int fits(const u8 *text, const char *words)
+static int fits(const u8 *text, const char *words, int japanese)
 {
     int n;
 
     for (n = 0; words[n] != 0; n++) {
-        if (text[n] != port_code_of(words[n])) {
+        if (text[n] != (japanese ? (u8)words[n] : port_code_of(words[n]))) {
             return 0;
         }
     }
@@ -71,17 +111,33 @@ static int fits(const u8 *text, const char *words)
 /* The text itself, or a changed copy that stays until eight others have come: a window keeps the pointer, a menu asks again for each picture. */
 u8 *port_words(u8 *text)
 {
-    enum { TEXTS = 8, LONGEST = 400, WORDS = sizeof s_words / sizeof *s_words };
+    enum { TEXTS = 8, LONGEST = 400, WORDS = sizeof s_words / sizeof *s_words, JAPANESE = sizeof s_japanese / sizeof *s_japanese };
+    const int japanese = port_language() == LANGUAGE_JAPANESE;
     static u8 s_copy[TEXTS][LONGEST];
     static const u8 *s_from[TEXTS];
-    static int s_next;
+    static int s_next, s_ready;
     int i, at, n, found = 0, slot;
     u8 *to;
 
     if (text == 0) {
         return text;
     }
-    for (i = 0; text[i] != 0 && !found; i++) { /* "emory C", "EMORY C" or "emory c" are in all of them */
+    if (japanese && !s_ready) {
+        if (g_TOSjisConvTable[0] == 0) {
+            return text; /* not loaded yet */
+        }
+        s_ready = 1;
+        for (i = 0; i < JAPANESE; i++) {
+            port_text(s_japanese[i][0], LANGUAGE_JAPANESE);
+            port_text(s_japanese[i][1], LANGUAGE_JAPANESE);
+        }
+    }
+    for (i = 0; japanese && text[i] != 0 && !found; i++) {
+        for (n = 1; n < JAPANESE && !found; n++) {
+            found = fits(text + i, s_japanese[n][0], 1);
+        }
+    }
+    for (i = 0; !japanese && text[i] != 0 && !found; i++) { /* "emory C", "EMORY C" or "emory c" are in all of them */
         found = (text[i] == 0x74 && text[i + 1] == 0x7C && text[i + 2] == 0x7E && text[i + 3] == 0x81 && text[i + 4] == 0x88 && text[i + 5] == 0x3A
                  && (text[i + 6] == 0x52 || text[i + 6] == 0x72))
              || (text[i] == 0x7D && text[i + 1] == 0x70 && text[i + 2] == 0x7B && text[i + 3] == 0x7E && text[i + 4] == 0x76) /* "nalog" */
@@ -102,16 +158,17 @@ u8 *port_words(u8 *text)
         const char *with = 0;
         int k;
 
-        for (k = n = 0; k < WORDS && n == 0; k++) {
-            n = fits(text + i, s_words[k][0]);
-            with = s_words[k][1];
+        for (k = n = 0; k < (japanese ? JAPANESE : WORDS) && n == 0; k++) {
+            n = fits(text + i, japanese ? s_japanese[k][0] : s_words[k][0], japanese);
+            with = japanese ? s_japanese[k][1] : s_words[k][1];
         }
         if (at + 100 > LONGEST) {
             return text;
         }
         if (n != 0) {
             while (*with != 0) {
-                to[at++] = port_code_of(*with++);
+                to[at++] = japanese ? (u8)*with : port_code_of(*with);
+                with++;
             }
             i += n;
         } else {
@@ -133,7 +190,7 @@ void port_words_inside(u8 *text)
 
     for (; *text != 0; text++) {
         for (k = 0; k < 2; k++) {
-            n = *text == port_code_of(words[k][0][0]) ? fits(text, words[k][0]) : 0;
+            n = *text == port_code_of(words[k][0][0]) ? fits(text, words[k][0], 0) : 0;
             for (i = 0; i < n; i++) {
                 text[i] = port_code_of(words[k][1][i]);
             }

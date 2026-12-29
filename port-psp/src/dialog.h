@@ -19,6 +19,7 @@ typedef struct {
     char (*names)[20];              /* the last one is empty; SAVE: the first one is new */
     void *data;                     /* on a multiple of 64; LOAD, READ: comes here, with room for a multiple of 16 */
     int size;
+    int fresh;                      /* SAVE: the cursor is on the first one */
     char title[128], detail[384];   /* what is saved */
     const char *icon;               /* MAKE: the path of the picture in the folder, NULL = the program's; SAVE takes that of the game (picture.h) */
 } DialogSave;

@@ -31,8 +31,13 @@ extern int gfx_sight[2];                                     /* vegetation, figu
 extern const short gfx_sights[SIGHTS];                       /* what the numbers mean, in meters: a unit of the map is one, ten units of the figures */
 extern int gfx_lod[LOD_KINDS];                               /* what is far away has fewer details: 0 = never, 1 to 3: from ever nearer on */
 extern int gfx_lod_grid;                                     /* the same for the sphere grid, by its size on the screen */
+enum { TUNE_MIDDLE = 10, TUNES = 21 };
+extern int gfx_tune[3];                                      /* brightness, contrast, gamma, 0 to TUNES - 1 */
+int gfx_preview_keep(void);
+void gfx_preview(void);
 void gfx_menu_begin(int kind);                               /* for launcher.c: 0 = a new picture, 1 = over the game's, 2 = goes on in 1 */
 void gfx_menu_leave(void);
+void gfx_menu_flip(int kind);
 void gfx_menu_show(int kind);
 void gfx_menu_end(void);
 void gfx_over(void (*draw)(void));                           /* the system draws something over the picture that is not shown yet */

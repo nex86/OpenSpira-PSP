@@ -216,18 +216,18 @@ static int me_take(void)
     if (s_me) return 1;
     s_stops = s_firm.stops;
     if (!s_away || s_firm.hold) return 0;
-    for (int variant = 0; variant < 2; variant++) {
+    for (int attempt = 0; attempt < 2; attempt++) {
         MeBox *b = BOX;
         b->done = b->go;
         sceKernelDcacheWritebackInvalidateAll();
         const u32 beat = b->beat;
-        const int r = ffxMeStart(me_main, &s_box, s_meStack + sizeof s_meStack, variant);
+        const int r = ffxMeStart(me_main, &s_box, s_meStack + sizeof s_meStack, 1 /* never 0: see player/kernel/stub.S */);
         for (int i = 0; r >= 0 && i < 40; i++) {
             sceKernelDelayThread(1000 + i * 500);
             if (b->beat - beat > 2) return s_me = 1;
             if (s_firm.stops != s_stops) return 0; /* stopped again: later */
         }
-        stage[variant] = r < 0 ? r : ffxMeStage();
+        stage[attempt] = r < 0 ? r : ffxMeStage();
         ffxMeHalt();
     }
     s_link->host.log("sound: the Media Engine does not answer, steps %x/%x\n", (unsigned)stage[0], (unsigned)stage[1]);

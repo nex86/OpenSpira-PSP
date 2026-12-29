@@ -25,13 +25,17 @@ PATCHES = {
         ("item->box.x0 += glyph->width + 2;", "item->box.x0 = text_pen(item->box.x0, TEXT_W(glyph->width) + 1);"),
         ("item->box.x0 += glyph->width + 4;", "item->box.x0 = text_pen(item->box.x0, TEXT_W(glyph->width) + 3);"),
     ],
-    "src/game/menu/to/to_1EF910.c": [
+    "src/game/menu/to/to_packet.c": [
         ("it->box.x0 += ci->width + 2;", "it->box.x0 = text_pen(it->box.x0, TEXT_W(ci->width) + 1);"),
         ("it->box.x0 += ci->width + 4;", "it->box.x0 = text_pen(it->box.x0, TEXT_W(ci->width) + 3);"),
-        letter("TOGsXYZOffset(it->box.x0, it->box.y0 + ci->offsetY, 1); \\"),
-        letter("TOGsXYZ2Offset(it->box.x0 + ci->width, it->box.y0 + ci->offsetY + ci->height); \\"),
-        letter("TOGsXYZ2Offset(it->box.x0 + tbl.xy[i][0], it->box.y0 + ci->offsetY + tbl.xy[i][1]); \\"),
-        letter("TOGsXYZ2Offset(it->box.x0 + ci->width + tbl.xy[i][0], it->box.y0 + ci->offsetY + ci->height + tbl.xy[i][1]); \\"),
+        ("TOGsXYZOffset(it->box.x0, it->box.y0 + TO_GLYPH_OFFSET_Y(ci), 1); \\",
+         "TOGsLetterXYZ(it->box.x0, it->box.y0 + TO_GLYPH_OFFSET_Y(ci), 1); \\"),
+        ("TOGsXYZ2Offset(it->box.x0 + ci->width, it->box.y0 + TO_GLYPH_OFFSET_Y(ci) + ci->height); \\",
+         "TOGsLetterXYZ(it->box.x0 + ci->width, it->box.y0 + TO_GLYPH_OFFSET_Y(ci) + ci->height); \\"),
+        ("TOGsXYZ2Offset(it->box.x0 + tbl.xy[i][0], it->box.y0 + TO_GLYPH_OFFSET_Y(ci) + tbl.xy[i][1]); \\",
+         "TOGsLetterXYZ(it->box.x0 + tbl.xy[i][0], it->box.y0 + TO_GLYPH_OFFSET_Y(ci) + tbl.xy[i][1]); \\"),
+        ("TOGsXYZ2Offset(it->box.x0 + ci->width + tbl.xy[i][0], it->box.y0 + TO_GLYPH_OFFSET_Y(ci) + ci->height + tbl.xy[i][1]); \\",
+         "TOGsLetterXYZ(it->box.x0 + ci->width + tbl.xy[i][0], it->box.y0 + TO_GLYPH_OFFSET_Y(ci) + ci->height + tbl.xy[i][1]); \\"),
         letter("TOGsXYZOffset(it->box.x0 + 2,"),
         letter("TOGsXYZ2Offset(it->box.x0 + ci->width + 2,"),
         # the slanted ones are no plain letters for src/text.c: pictures, narrower than they are
@@ -42,12 +46,12 @@ PATCHES = {
         SCISSOR,
         ("SCE_GS_SET_SCISSOR(x, x + w, y, y + h)", "SCE_GS_SET_SCISSOR(port_scissor(x, 0), port_scissor(x + w, 1), y, y + h)"),
     ],
-    "src/game/menu/to/to_1F1EB8.c": [
+    "src/game/menu/to/to_prim.c": [
         ("    TOAdpGlyphFill(it, ci);\n    TOAdpGlyphEdge(it, ci);\n    if ((ci->marks", "    int outer = port_group_own(it->box.x0);\n\n    TOAdpGlyphFill(it, ci);\n    TOAdpGlyphEdge(it, ci);\n    if ((ci->marks"),
         ("    it->box.x0 += ci->width + 1;\n", "    port_group_back(outer);\n    it->box.x0 += ((ci->width + 1) * 34 + 22) / 45;\n"),
         ("(quad->x[i] + MENU_ORIGIN_X) << 4;", "(MENU_ORIGIN_X << 4) + port_x16(quad->x[i]);"),
     ],
-    "src/game/menu/to/to_1F5060.c": [
+    "src/game/menu/to/to_text_packet.c": [
         ("(Qword *)TOAdpXYZ2Offset((Quad32 *)p, x", "(Qword *)port_letter(p, x"),
         ("    list = TOAdpSetEnvSubFont(list);\n    while (*text != 0) {", "    list = TOAdpSetEnvSubFont(list);\n    x = port_x(x);\n    while (*text != 0) {"),
         ("x += 12;", "x = text_pen(x, 8);"),
@@ -60,24 +64,24 @@ PATCHES = {
         ("x -= strlen(buf) * 11;", "x = port_back(port_x(x) - (int)strlen(buf) * 8);"),
         ("x - strlen(buf) * 12, y, clut);", "text_left(x, strlen(buf) * 17 / 2), y, clut);"),
     ],
-    "src/game/menu/to/to_1F3280.c": [
+    "src/game/menu/to/to_mes_font.c": [
         ("x -= strlen(buf) * 12;", "x = text_left(x, strlen(buf) * 17 / 2);"),
         ("x -= strlen(buf) * 9;", "x = text_left(x, strlen(buf) * 6);"),
         LINE_START,
         moved("it", "str[1] + 0xFF20", "str[1] - 0xE0"),
         moved("it", "TOGetButtonIconWidth(str[1])", "TOGetButtonIconWidth(str[1])"),
     ],
-    "src/game/menu/to/to_2021E8.c": [
+    "src/game/menu/to/mes_draw.c": [
         moved("out", "text[1] - 0xE0", "text[1] - 0xE0"),
         moved("out", "TOGetButtonIconWidth(text[1])", "TOGetButtonIconWidth(text[1])"),
         ("win->box.x0 + (text[1] - 0x40) * 4;", "win->box.x0 + text_pen(0, (text[1] - 0x40) * 17 / 6);"),
     ],
-    "src/game/menu/to/to_207F50.c": [
+    "src/game/menu/to/mes_plain.c": [
         LINE_START,
         moved("item", "text[1] + 0xFF20", "text[1] - 0xE0"),
         moved("item", "TOGetButtonIconWidth(text[1])", "TOGetButtonIconWidth(text[1])"),
     ],
-    "src/game/menu/to/to_204080.c": [
+    "src/game/menu/to/mes.c": [
         # the width of a character is its step in the PSP's pixels; the sums are in units again
         ("        glyphWidth += 2;\n", "        glyphWidth = TEXT_W(glyphWidth) + 1;\n"),
         ("        glyphWidth += 4;\n", "        glyphWidth = TEXT_W(glyphWidth) + 3;\n"),
@@ -91,7 +95,7 @@ PATCHES = {
         ("    *outW = maxW;\n", "    *outW = port_unmapped_width(maxW);\n"),
         moved("item", "text[1] - 0xE0", "text[1] - 0xE0"),
     ],
-    "src/game/menu/menu_20E248.c": [
+    "src/game/menu/to_small_font.c": [
         ("        width += 1 + glyph.width;\n        if (glyph.marks != 0) {\n            width += 5;\n", "        width += ((glyph.width + 1) * 34 + 22) / 45;\n        if (glyph.marks != 0) {\n            width += 4;\n"),
         ("        text = TOSkipCode(text);\n    }\n    return width;\n}\n\nvoid TONumberQueueClear", "        text = TOSkipCode(text);\n    }\n    return port_unmapped_width(width);\n}\n\nvoid TONumberQueueClear"),
         ("    item.box.x0 = x;", "    item.box.x0 = port_x(x);"),
@@ -102,7 +106,7 @@ PATCHES = {
         ("strlen(text) * 12;", "text_width(strlen(text) * 8);"),
         ("strlen(text) * 10;", "text_width(strlen(text) * 7);"),
     ],
-    "src/game/menu/to/to_1FA0E8.c": [
+    "src/game/menu/to/to_shape.c": [
         # the map of the world: the page of PSP.BIN is smaller
         ("(Quad32 *)p, 0x200, 0);\n    p = (GsAdPacket *)TOAdpXYZWOffset((Quad32 *)p, x + 0x200, y, 0x400, 0xC8);", "(Quad32 *)p, port_page_w, 0);\n    p = (GsAdPacket *)TOAdpXYZWOffset((Quad32 *)p, x + 0x200, y, 0x400, 0xC8);"),
         ("(Quad32 *)p, 0, 0x200);\n    p = (GsAdPacket *)TOAdpXYZOffset((Quad32 *)p, x, y + 0x200, 0x400);", "(Quad32 *)p, 0, port_page_h);\n    p = (GsAdPacket *)TOAdpXYZOffset((Quad32 *)p, x, y + 0x1A0, 0x400);"),
@@ -110,8 +114,10 @@ PATCHES = {
         ("    p->w[0] = (x + MENU_ORIGIN_X) << 4;", "    p->w[0] = (MENU_ORIGIN_X << 4) + port_x16(x);"),
         SCISSOR,
         # smaller than on the disc: always with a filter, or lines are left out (the word HELP)
-        ("    p->data = SCE_GIF_SET_TAG(1, 0, 0, 0, 0, 3);\n    p->reg = 0xEEE;\n    p = TOAdpALPHA(p + 1, 0, 1, 0, 1, 0x80);\n    p = TOAdpTEST(p, 1, 7, 0, 0, 0, 0, 0, 0);\n",
-         "    p->data = SCE_GIF_SET_TAG(1, 0, 0, 0, 0, 4);\n    p->reg = 0xEEEE;\n    p = TOAdpALPHA(p + 1, 0, 1, 0, 1, 0x80);\n    p = TOAdpTEX1(p, 0, 0, 1, 1, 0, 0, 0);\n    p = TOAdpTEST(p, 1, 7, 0, 0, 0, 0, 0, 0);\n"),
+        ("    p->data = SCE_GIF_SET_TAG(1, 0, 0, 0, 0, 3);\n    p->reg = SHAPE_SETUP_REGS;\n    p = TOAdpALPHA(p + 1, 0, 1, 0, 1, 0x80);\n"
+         "    p = TOAdpTEST(p, 1, 7, 0, 0, 0, 0, 0, 0);\n",
+         "    p->data = SCE_GIF_SET_TAG(1, 0, 0, 0, 0, 4);\n    p->reg = 0xEEEE;\n    p = TOAdpALPHA(p + 1, 0, 1, 0, 1, 0x80);\n"
+         "    p = TOAdpTEX1(p, 0, 0, 1, 1, 0, 0, 0);\n    p = TOAdpTEST(p, 1, 7, 0, 0, 0, 0, 0, 0);\n"),
         # shapes
         ("    partH = h;\n    for (i = 0; i < shape->count; i++, part++) {\n", "    partH = h;\n    for (i = 0; i < shape->count; i++, part++) {\n        int picture = w == 0 && port_shape(id, i, x, 100);\n\n"),
         (SHAPE_END, SHAPE_END.replace("x1, y1);\n", "x1, y1);\n        if (picture) {\n            port_group_end();\n        }\n")),
@@ -126,23 +132,31 @@ PATCHES = {
         # faces
         ("    v = (id / 4) * 64;\n", "    port_group(x + 32);\n    v = (id / 4) * 64;\n"),
         ("    return TOAdpXYZ2Offset((Quad32 *)p, x + 64, y + 64);", "    p = (GsAdPacket *)TOAdpXYZ2Offset((Quad32 *)p, x + 64, y + 64);\n    port_group_end();\n    return p;"),
-        ("    if ((u32)id < 7) {\n        p = TOAdpTEX0(p, TO_VRAM_FACE,", "    port_group(x);\n    if ((u32)id < 7) {\n        p = TOAdpTEX0(p, TO_VRAM_FACE,"),
+        ("    if ((u32)id < BTL_MAIN_PARTY) {\n        p = TOAdpTEX0(p, TO_VRAM_FACE,",
+         "    port_group(x);\n    if ((u32)id < BTL_MAIN_PARTY) {\n        p = TOAdpTEX0(p, TO_VRAM_FACE,"),
         ("    return p;\n}\n\nvoid TOMkpUIPicture(", "    port_group_end();\n    return p;\n}\n\nvoid TOMkpUIPicture("),
     ],
-    "src/game/menu/to/to_1F8418.c": [
+    "src/game/menu/to/to_icon.c": [
         # the symbol in front of a name
         ("    csa = icon & 0xF;\n", "    port_group(x + 17);\n    csa = icon & 0xF;\n"),
-        ("    TOGsXYZ2Offset(x + 0xF, y + 0x12);\n", "    TOGsXYZ2Offset(x + 0xF, y + 0x12);\n    port_group_end();\n"),
-        ("    if (id >= 0x40 && id < 0x50) {\n        id &= 0xF;\n", "    int outer;\n\n    if (x <= 0 && y <= 0) { /* in a window that has no place yet: a television hid it */\n        return list;\n    }\n    outer = port_group_own(x);\n    if (id >= 0x40 && id < 0x50) {\n        id &= 0xF;\n"),
+        ("    TOGsXYZ2Offset(x + ICON_WIDTH, y + ICON_HEIGHT);\n",
+         "    TOGsXYZ2Offset(x + ICON_WIDTH, y + ICON_HEIGHT);\n    port_group_end();\n"),
+        ("    /* The low four bits encode the pressed arrows in clockwise order. */\n"
+         "    if (id >= BUTTON_DIRECTIONS && id < BUTTON_DIRECTIONS + 16) {\n        id &= 0xF;\n",
+         "    int outer;\n\n    if (x <= 0 && y <= 0) { /* in a window that has no place yet: a television hid it */\n        return list;\n"
+         "    }\n    outer = port_group_own(x);\n    /* The low four bits encode the pressed arrows in clockwise order. */\n"
+         "    if (id >= BUTTON_DIRECTIONS && id < BUTTON_DIRECTIONS + 16) {\n        id &= 0xF;\n"),
         ("        TOMkpShapeXYC2(0x270, x, y, RGBA32(r, g, b, a), RGBA32(r, g, b, a));\n    }\n", "        TOMkpShapeXYC2(0x270, x, y, RGBA32(r, g, b, a), RGBA32(r, g, b, a));\n    }\n    port_group_back(outer);\n"),
         # the words and numbers of a battle: x is their left edge
-        ("    TOGsXY2(rects.v[icon][0], rects.v[icon][1]);\n", "    port_group(x);\n    TOGsXY2(rects.v[icon][0], rects.v[icon][1]);\n"),
-        ("    TOGsXYZ2Offset(x + rects.v[icon][2] - rects.v[icon][0], y + rects.v[icon][3] - rects.v[icon][1]);\n",
-         "    TOGsXYZ2Offset(x + rects.v[icon][2] - rects.v[icon][0], y + rects.v[icon][3] - rects.v[icon][1]);\n    port_group_end();\n"),
+        ("    TOGsXY2(rects.cell[icon].x0, rects.cell[icon].y0);\n",
+         "    port_group(x);\n    TOGsXY2(rects.cell[icon].x0, rects.cell[icon].y0);\n"),
+        ("    TOGsXYZ2Offset(x + rects.cell[icon].x1 - rects.cell[icon].x0, y + rects.cell[icon].y1 - rects.cell[icon].y0);\n",
+         "    TOGsXYZ2Offset(x + rects.cell[icon].x1 - rects.cell[icon].x0, y + rects.cell[icon].y1 - rects.cell[icon].y0);\n"
+         "    port_group_end();\n"),
         ("    TOGsXY2(u, v);\n    TOGsXYZ2Offset(x, y);\n    TOGsXY2(u + 0xC, v + 0x10);\n    TOGsXYZ2Offset(x + 0xC, y + 0x10);\n",
          "    port_group(x);\n    TOGsXY2(u, v);\n    TOGsXYZ2Offset(x, y);\n    TOGsXY2(u + 0xC, v + 0x10);\n    TOGsXYZ2Offset(x + 0xC, y + 0x10);\n    port_group_end();\n"),
     ],
-    "src/game/menu/menu_201760.c": [
+    "src/game/menu/to_entry_bar.c": [
         # captions that are pictures
         ("    cur = TOAdpXYZ2Offset(cur, x, y);\n", "    port_group(x);\n    cur = TOAdpXYZ2Offset(cur, x, y);\n"),
         ("    return TOAdpXYZ2Offset(cur, x + 0xAA, y + 0xE);\n", "    cur = TOAdpXYZ2Offset(cur, x + 0xAA, y + 0xE);\n    port_group_end();\n    return cur;\n"),
@@ -150,19 +164,20 @@ PATCHES = {
         ("    TOGsXYZ2Offset(x + 0xAA, y + 0xE);\n", "    TOGsXYZ2Offset(x + 0xAA, y + 0xE);\n    port_group_end();\n"),
     ],
     # battle: what belongs together gets narrower together, around the edge of the picture that it stands at
-    "src/game/menu/to/to_214650.c": [
+    "src/game/menu/to/to_btl_menu.c": [
         ("        TOBtlDrawStatusWin();\n    }\n    TOBtlDrawEnemyLimit();\n    TOBtlDrawLibraWindow();\n",
          "        port_group(512);\n        TOBtlDrawStatusWin();\n        port_group_end();\n    }\n    TOBtlDrawEnemyLimit();\n    port_group(PORT_MIDDLE + 256);\n    TOBtlDrawLibraWindow();\n"),
         ("    TOBtlDrawLimitTimer();\n    if (", "    TOBtlDrawLimitTimer();\n    port_group_end();\n    if ("),
         ("        TOBtlDrawCtbWindow(g_TOBtlCtbWindowX, g_TOBtlCtbWindowY);\n", "        port_group(512);\n        TOBtlDrawCtbWindow(g_TOBtlCtbWindowX, g_TOBtlCtbWindowY);\n        port_group_end();\n"),
         ("                    fn(&g_TOBtlMenuWindowStack[i]);\n",
          "                    if (!g_TOBtlMenuWindowStack[i].isTarget) {\n                        port_group(0);\n                    }\n                    fn(&g_TOBtlMenuWindowStack[i]);\n                    if (!g_TOBtlMenuWindowStack[i].isTarget) {\n                        port_group_end();\n                    }\n"),
-        ("        TOBtlDrawInfoWin(toTarget.selectedId, 0x14, 0x46);\n", "        port_group(0);\n        TOBtlDrawInfoWin(toTarget.selectedId, 0x14, 0x46);\n        port_group_end();\n"),
+        ("        TOBtlDrawInfoWin(toTarget.selectedId, 20, 70);\n",
+         "        port_group(0);\n        TOBtlDrawInfoWin(toTarget.selectedId, 20, 70);\n        port_group_end();\n"),
         # its measures are for the windows, which are drawn in a group
         ("    int maxW = 0;\n    int i;\n\n    for (i = 0; i < window->count; i++) {\n        s16 commandId", "    int maxW = 0;\n    int i;\n\n    port_group(0);\n    for (i = 0; i < window->count; i++) {\n        s16 commandId"),
         ("    colWidth = width;\n    window->nameWidth = maxW;\n", "    port_group_end();\n    colWidth = width;\n    window->nameWidth = maxW;\n"),
     ],
-    "src/game/menu/to/to_20D058.c": [
+    "src/game/menu/to/to_seq.c": [
         ("void TOSeqDraw(int bank, int layer)\n{\n", """/* the lines and plates behind the windows of a battle move with them. -1: they stay */
 static int scene_at(const char *name)
 {
@@ -183,72 +198,97 @@ void TOSeqDraw(int bank, int layer)
         ("            TOMenuExecLayerHandle(bank, layer, g_TOSeqSlots[bank][slot].scene);\n",
          "            int at = bank == 2 ? scene_at(g_TOSeqSlots[bank][slot].name) : -1;\n\n            if (at >= 0) {\n                port_group(at);\n            }\n            TOMenuExecLayerHandle(bank, layer, g_TOSeqSlots[bank][slot].scene);\n            if (at >= 0) {\n                port_group_end();\n            }\n"),
     ],
-    "src/game/menu/to/to_21D048.c": [
+    "src/game/menu/to/to_btl_target.c": [
         ("            TOBtlDrawStatusLimitGauge(g_TOBtlEnemyLimitBars[i].width, x - g_TOBtlGaugeFillW / 2, y);\n",
          "            port_group(x);\n            TOBtlDrawStatusLimitGauge(g_TOBtlEnemyLimitBars[i].width, x - g_TOBtlGaugeFillW / 2, y);\n            port_group_end();\n"),
         ("    for (i = 0; i < g_TOBtlCursorQueueCount; i++) {\n        TOMakePktShapeCursor(g_TOBtlCursorQueue[i].kind, g_TOBtlCursorQueue[i].x, g_TOBtlCursorQueue[i].y);\n    }\n",
          "    port_group(0);\n    for (i = 0; i < g_TOBtlCursorQueueCount; i++) {\n        TOMakePktShapeCursor(g_TOBtlCursorQueue[i].kind, g_TOBtlCursorQueue[i].x, g_TOBtlCursorQueue[i].y);\n    }\n    port_group_end();\n"),
-        ("        if ((u32)glyph->code < 10) {\n", "        port_group(glyph->w4);\n        if ((u32)glyph->code < 10) {\n"),
-        ("            TOMakePktBtlIconA(3, glyph->x, glyph->y, glyph->color.c[3]);\n        }\n", "            TOMakePktBtlIconA(3, glyph->x, glyph->y, glyph->color.c[3]);\n        }\n        port_group_end();\n"),
+        ("        if ((u32)glyph->code < 10) {\n#ifdef FFX_MSG_LEGACY\n            glyphText[0] = glyph->code + '0';\n"
+         "            TOMkpStrFontMRGBA(glyphText, glyph->x, glyph->y, 0, glyph->color.c[0], glyph->color.c[1], glyph->color.c[2], glyph->color.c[3]);\n"
+         "        } else if ((u32)(glyph->code - 'A') <= 'z' - 'A') {\n            glyphText[0] = glyph->code;\n"
+         "            TOMkpStrFontMRGBA(glyphText, glyph->x, glyph->y, 0, glyph->color.c[0], glyph->color.c[1], glyph->color.c[2], glyph->color.c[3]);\n"
+         "#else\n",
+         "        port_group(glyph->w4);\n        if ((u32)glyph->code < 10) {\n#ifdef FFX_MSG_LEGACY\n"
+         "            glyphText[0] = glyph->code + '0';\n"
+         "            TOMkpStrFontMRGBA(glyphText, glyph->x, glyph->y, 0, glyph->color.c[0], glyph->color.c[1], glyph->color.c[2], glyph->color.c[3]);\n"
+         "        } else if ((u32)(glyph->code - 'A') <= 'z' - 'A') {\n            glyphText[0] = glyph->code;\n"
+         "            TOMkpStrFontMRGBA(glyphText, glyph->x, glyph->y, 0, glyph->color.c[0], glyph->color.c[1], glyph->color.c[2], glyph->color.c[3]);\n"
+         "#else\n"),
+        ("            TOMakePktBtlIconA(ICON_MP, glyph->x, glyph->y, glyph->color.c[3]);\n        }\n",
+         "            TOMakePktBtlIconA(ICON_MP, glyph->x, glyph->y, glyph->color.c[3]);\n        }\n        port_group_end();\n"),
     ],
-    "src/game/menu/to/to_216FA0.c": [
+    "src/game/menu/to/to_btl_message.c": [
         ("    glyph->code = code;\n    return g_TOBtl", "    glyph->code = code;\n    glyph->w4 = port_number_at;\n    return g_TOBtl"),
     ],
-    "src/game/battle/ms_1D8078.c": [
+    "src/game/battle/ms_number.c": [
         ("                        TOBtlSetDamageValue(x, y, digits[j],", "                        port_number_at = c->cursor.x;\n                        TOBtlSetDamageValue(x, y, digits[j],"),
         ("                TOBtlSetDamageValue(x, y, e->glyph,", "                port_number_at = e->flags & 0x80 ? c->clampedNumberPos.x : c->numberPos.x;\n                TOBtlSetDamageValue(x, y, e->glyph,"),
     ],
     # Wakka's reels, in packets of their own. They slide in from and out over the edges of the picture as before
-    "overlays/group11/09609/ovl_09609_2b30.c": [("GS_SCREEN_X(", "PORT_SCREEN_X(")],
-    "overlays/group11/09609/ovl_09609_2e18.c": [("GS_SUBPIXEL(plane_x);", "PORT_SCREEN_X(x);"), ("GS_SUBPIXEL(plane_x + w);", "PORT_SCREEN_X(x + w);"), ("GS_SCREEN_X(", "PORT_SCREEN_X(")],
-    "overlays/group11/09609/ovl_09609_3068.c": [("GS_SCREEN_X(", "PORT_SCREEN_X(")],
-    "overlays/group11/09609/ovl_09609_3318.c": [
+    "overlays/group11/09609_wakka_reels/symbol.c": [("GS_SCREEN_X(", "PORT_SCREEN_X(")],
+    "overlays/group11/09609_wakka_reels/border.c": [("GS_SUBPIXEL(plane_x);", "PORT_SCREEN_X(x);"), ("GS_SUBPIXEL(plane_x + w);", "PORT_SCREEN_X(x + w);"), ("GS_SCREEN_X(", "PORT_SCREEN_X(")],
+    "overlays/group11/09609_wakka_reels/reel_shade.c": [("GS_SCREEN_X(", "PORT_SCREEN_X(")],
+    "overlays/group11/09609_wakka_reels/reel_draw.c": [
         ("    x0 = x;\n    x1 = x + REEL_WIDTH;\n", "    x0 = PORT_MIDDLE16(x) >> 4;\n    x1 = (PORT_MIDDLE16(x + REEL_WIDTH) + 15) >> 4;\n"),
     ],
-    "overlays/group11/09609/ovl_09609_2248_p1.c": [
+    "overlays/group11/09609_wakka_reels/reel_spin.c": [
         ("* 166.0f + t * 512.0f);", "* 166.0f + t * 598.0f);"),
         ("* -231.0f + t * 166.0f);", "* -280.0f + t * 166.0f);"),
     ],
     # what the rooms' scripts draw: blitzball's values, clocks, the credits
-    "src/game/atel/atel_14C3A8.c": [
+    "src/game/atel/atel_shape.c": [
         ("void AtelExecDrawShape(void) {\n", "float port_sprite_x(int x, int y);\nvoid port_room_camera(void);\n\nvoid AtelExecDrawShape(void) {\n"),
         ("    if (g_AtelShapeBuffer == 0) {\n        return;\n    }\n    if (MsBattleCheck_thunk() != 0) {", "    port_room_camera();\n    if (g_AtelShapeBuffer == 0) {\n        return;\n    }\n    if (MsBattleCheck_thunk() != 0) {"),
-        ("mat.m[0][0] = (float)e->scaleX * (1.0f / 256.0f);", "mat.m[0][0] = (float)e->scaleX * (WIDE_VIEW / 256.0f);"),
-        ("mat.m[3][0] += (float)e->x;", "mat.m[3][0] += port_sprite_x(e->x, e->y);"),
+        ("mat.m[0][0] = e->scaleX * (1.0f / SPRITE_UNIT);", "mat.m[0][0] = e->scaleX * (WIDE_VIEW / SPRITE_UNIT);"),
+        ("mat.m[3][0] += e->x;", "mat.m[3][0] += port_sprite_x(e->x, e->y);"),
     ],
-    "src/game/atel/atel_12A0B8.c": [
-        ("int Native_006a_MsgOpen(", "int port_message_x(int x);\nint view2d_message(int y);\n\nint Native_006a_MsgOpen("),
-        ("TOSetMessageWindowPosition(id, e->alignment, e->x, e->y);", "TOSetMessageWindowPosition(id, e->alignment, port_message_x(e->x), view2d_message(e->y));"),
-        ("TOSetMessageWindowPositionRect(id, e->alignment, e->x, e->y, e->width, e->height);",
-         "TOSetMessageWindowPositionRect(id, e->alignment, port_message_x(e->x + e->width / 2) - e->width / 2, e->y, e->width, e->height);"),
+    "src/game/atel/atel_cmd_msg.c": [
+        # a question that does not come (port_language.c)
+        ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
+        ("    int alpha, red, blue, green;\n\n    window->status = TO_MSG_OPENING;\n",
+         "    int alpha, red, blue, green;\n\n    if (port_asks_language(window->message)) {\n        window->status = TO_MSG_IDLE;\n        return id;\n    }\n    window->status = TO_MSG_OPENING;\n"),
+        ("int Native_007d_MsgSelect_Poll(Actor *a, AtelOpState *op)\n{\n    int selection = -1;\n",
+         "int Native_007d_MsgSelect_Poll(Actor *a, AtelOpState *op)\n{\n    int selection = port_asks_language(AtelGetMesWinWork(op->message.window)->message) ? port_english : -1;\n"),
+        ("int Native_006a_MsgOpen(",
+         "int port_message_x(int waitForClose);\nint view2d_message(int y);\n\nint Native_006a_MsgOpen("),
+        ("TOSetMessageWindowPosition(id, window->alignment, window->x, window->y);",
+         "TOSetMessageWindowPosition(id, window->alignment, port_message_x(window->x), view2d_message(window->y));"),
+        ("TOSetMessageWindowPositionRect(id, window->alignment, window->x, window->y, window->width, window->height);",
+         "TOSetMessageWindowPositionRect(id, window->alignment, port_message_x(window->x + window->width / 2) - window->width / 2, window->y, window->width, window->height);"),
     ],
     # menu pages
-    "src/game/menu/tk/tk_249928.c": [
-        ("    x -= 0x12;\n    minutes =", "    port_group(x);\n    x -= 0x12;\n    minutes ="),
+    "src/game/menu/tk/tk_main.c": [
+        # only the lower half of these is ever written; the PS2 cuts the upper one off
+        ("union { s16 low; s32 word; } x1, y1, x2, y2, x3, y3;", "union { s16 low, word; } x1, y1, x2, y2, x3, y3;"),
+        ("#ifdef FFX_TARGET_JP\n    colonColor = digitColor;\n    digitColor = 0x25;\n#endif\n    x -= 0x12;\n    minutes =",
+         "#ifdef FFX_TARGET_JP\n    colonColor = digitColor;\n    digitColor = 0x25;\n#endif\n    port_group(x);\n    x -= 0x12;\n    minutes ="),
         ("    sprintf(text, g_TOMenuTimerHoursFmt, hours);\n    TOMkpFont3d80StringColour(text, x, y, digitColor);\n", "    sprintf(text, g_TOMenuTimerHoursFmt, hours);\n    TOMkpFont3d80StringColour(text, x, y, digitColor);\n    port_group_end();\n"),
     ],
-    "src/game/menu/to/to_209460.c": [
+    "src/game/menu/to/meswin_main.c": [
         ("    TOSeqGetPoint(1, g_TOSeqKeyPosMpStr, &g_TOChrPlateMpX, &g_TOChrPlateMpY);\n",
          "    TOSeqGetPoint(1, g_TOSeqKeyPosMpStr, &g_TOChrPlateMpX, &g_TOChrPlateMpY);\n    g_TOChrPlateMpX = g_TOChrPlateHpX + 8; /* one digit less: the columns stay below each other */\n    g_TOChrPlateMpIconX -= 2;\n"),
     ],
-    "src/game/menu/tk/tk_24B828.c": [
-        ("pts[3].x - 0x3C;", "pts[3].x - 45;"),
+    "src/game/menu/tk/tk_item.c": [
+        ("pos.max.x - 0x3C;", "pos.max.x - 45;"),
         # a cheat (port_cheats.c)
         ("        MsSaveItemUse(g_TkMenuUseItemId, -1);", "        port_item_use(g_TkMenuUseItemId, -1);"),
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
     ],
-    "src/game/menu/tk/tk_220F30.c": [("g_TOChrPlateApBaseX + 0x59,", "g_TOChrPlateApBaseX + 0x67,")],
-    "src/game/menu/tk/tk_228B08.c": [
+    "src/game/menu/tk/tk_result.c": [("g_TOChrPlateApBaseX + 0x59,", "g_TOChrPlateApBaseX + 0x67,"),
+        ("union { s16 low; s32 word; } iconX, iconY;", "union { s16 low, word; } iconX, iconY;")],
+    "src/game/menu/tk_yesno.c": [("union { s16 low; s32 word; } width, height;", "union { s16 low, word; } width, height;")],
+    "src/game/menu/tk/tk_status.c": [
         ("    TkMn2DrawScissorRect(x, y, g_TkMn2FaceSlideWidth, g_TkMn2FaceSlideHeight);\n", "    port_group(x + g_TkMn2FaceSlideWidth / 2);\n    TkMn2DrawScissorRect(x, y, g_TkMn2FaceSlideWidth, g_TkMn2FaceSlideHeight);\n"),
         ("    TkMn2DrawScissorClear();\n", "    port_group_end();\n    TkMn2DrawScissorClear();\n"),
     ],
-    "src/game/menu/tk/tk_23CBD0.c": [("                x += 0x3B;\n", "                x += 45;\n")],
+    "src/game/menu/tk/tk_save.c": [("                x += 0x3B;\n", "                x += 45;\n")],
     # pages that are pictures: PSP.BIN has them for the wide screen (game/src/game/port_pages.c)
-    "src/game/menu/to/to_224430.c": [
-        ("            TOTransImageHL((void *)EE_ADDR(0x800000), 0x3800,", "            port_page_map((void *)EE_ADDR(0x800000));\n            TOTransImageHL((void *)EE_ADDR(0x800000), 0x3800,"),
+    "src/game/menu/to/to_world_map.c": [
+        ("            TOTransImageHL(TO_BUF_WORK, MAP_TEXTURE_BLOCK,",
+         "            port_page_map(TO_BUF_WORK);\n            TOTransImageHL(TO_BUF_WORK, MAP_TEXTURE_BLOCK,"),
         ("            mapX /= 2;\n", "            mapX = port_page_map_x(mapX / 2);\n"),
     ],
-    "src/game/menu/to/to_1691C8.c": [
+    "src/game/sa/sa_menu.c": [
         # no right stick (port_words.c)
         ("                    MsgExpandCodes(g_MsgExpandBuf, src, textArg, 0, &framed);\n",
          "                    MsgExpandCodes(g_MsgExpandBuf, src, textArg, 0, &framed);\n                    port_words_inside(g_MsgExpandBuf);\n"),
@@ -276,17 +316,23 @@ void TOSeqDraw(int bank, int layer)
          "            SET_UVQ(&p[18], side ? w - 3 : 2, h, 0x3F800000);\n            SET_W4(&p[19], 0x80, 0x80, 0x80, 0x80);\n"
          "            SET_W4(&p[20], side ? (x + w) << 4 : (x << 4) + w * 2, (y + h) << 4, 0xFFFFFF, 0);\n        }\n    }\n"),
     ],
-    "src/game/menu/tk/tk_2454C0.c": [
+    "src/game/menu/tk/tk_draw.c": [
         ("    packet[1].data = SCE_GS_SET_TEX1(1, 0, 0, 0, 0, 0, 0);\n", "    packet[1].data = SCE_GS_SET_TEX1(1, 0, 1, 1, 0, 0, 0);\n"),
     ],
     # the sphere grid's face: in the middle of its window
-    "src/game/abm/abm_25AEB0.c": [
-        ("    abmap_packet_add_gs_reg(0x44, GS_REG_ALPHA_1);\n    mode = lpamng->portraitSlideMode;\n", "    abmap_packet_add_gs_reg(0x44, GS_REG_ALPHA_1);\n    port_group(x + 46);\n    mode = lpamng->portraitSlideMode;\n"),
-        ("            u64 sc = (u64)x0 | ((u64)x1 << 16) |", "            u64 sc = (u64)port_scissor(x0, 0) | ((u64)port_scissor(x1, 1) << 16) |"),
-        ("            abmap_packet_add_gs_reg(g_GsEnvScissorEntry, GS_REG_SCISSOR_1);\n            return;\n        }\n    } else if (mode == 2) {\n        off = -",
-         "            abmap_packet_add_gs_reg(g_GsEnvScissorEntry, GS_REG_SCISSOR_1);\n            port_group_end();\n            return;\n        }\n    } else if (mode == 2) {\n        off = -"),
-        ("lpamng->currentPlayer, x, y, 0x80, 0x80, 0x80, lpamng->textAlpha);\n    op_packet_add_ot_after_ppp(p, (g_pppPacketPtr - p) >> 4, 1, 0);\n}\n",
-         "lpamng->currentPlayer, x, y, 0x80, 0x80, 0x80, lpamng->textAlpha);\n    op_packet_add_ot_after_ppp(p, (g_pppPacketPtr - p) >> 4, 1, 0);\n    port_group_end();\n}\n"),
+    "src/game/abm/abmap_draw.c": [
+        ("    abmap_packet_add_gs_reg(SCE_GS_SET_ALPHA(0, 1, 0, 1, 0), GS_REG_ALPHA_1);\n    mode = lpamng->portraitSlideMode;\n",
+         "    abmap_packet_add_gs_reg(SCE_GS_SET_ALPHA(0, 1, 0, 1, 0), GS_REG_ALPHA_1);\n    port_group(x + 46);\n"
+         "    mode = lpamng->portraitSlideMode;\n"),
+        ("u64 sc = SCE_GS_SET_SCISSOR(x0, x1,", "u64 sc = SCE_GS_SET_SCISSOR(port_scissor(x0, 0), port_scissor(x1, 1),"),
+        ("            abmap_packet_add_gs_reg(g_GsEnvScissorEntry, GS_REG_SCISSOR_1);\n            return;\n        }\n"
+         "    } else if (mode == ABM_PORTRAIT_NEXT) {\n        off = -",
+         "            abmap_packet_add_gs_reg(g_GsEnvScissorEntry, GS_REG_SCISSOR_1);\n            port_group_end();\n            return;\n"
+         "        }\n    } else if (mode == ABM_PORTRAIT_NEXT) {\n        off = -"),
+        ("lpamng->currentPlayer, x, y, 0x80, 0x80, 0x80, lpamng->textAlpha);\n"
+         "    op_packet_add_ot_after_ppp((OpChain10 *)p, (g_pppPacketPtr - p) >> 4, 1, 0);\n}\n",
+         "lpamng->currentPlayer, x, y, 0x80, 0x80, 0x80, lpamng->textAlpha);\n"
+         "    op_packet_add_ot_after_ppp((OpChain10 *)p, (g_pppPacketPtr - p) >> 4, 1, 0);\n    port_group_end();\n}\n"),
     ],
     # the map in the corner of the picture: its window at the same distance from the edge, narrower as the land and the signs in it
     "src/game/rc/bg/rcbgDebug.c": [
@@ -307,12 +353,14 @@ void TOSeqDraw(int bank, int layer)
         ("    float y_out = hw * (7.0f / 6.0f);\n    float y_in = x_in * (7.0f / 6.0f);\n", "    float y_out = hw * (7.0f / 6.0f / WIDE_VIEW);\n    float y_in = x_in * (7.0f / 6.0f / WIDE_VIEW);\n"),
     ],
     # two sets of letters for debugging texts are the disc's: the port has its own (game/include/port_letters.h, one array for each file)
-    "src/game/yi/yi_184EA0.c": [
-        ("const u8 g_YiAsciiFont8x16[0x660] TEXT_SECTION __attribute__((aligned(8))) = {\n", "#define PORT_LETTERS 16\n#include \"port_letters.h\"\n#if 0\n{\n"),
+    "src/game/yi/yiOmdTex.c": [
+        ("const u8 g_YiAsciiFont8x16[0x660] TEXT_SECTION __attribute__((aligned(YI_FONT_ALIGN))) = {\n",
+         "#define PORT_LETTERS 16\n#include \"port_letters.h\"\n#if 0\n{\n"),
         ("0x08, 0x00, 0xE0, 0x03, 0x00, 0x00, 0x10, 0x46, /* 0x85 */\n};\n", "0x08, 0x00, 0xE0, 0x03, 0x00, 0x00, 0x10, 0x46, /* 0x85 */\n};\n#endif\n"),
     ],
-    "src/game/yi/yi_17A1B8.c": [
-        ("const u8 g_YiAsciiFont8x8[0x200] TEXT_SECTION __attribute__((aligned(8))) = {\n", "#define PORT_LETTERS 8\n#include \"port_letters.h\"\n#if 0\n{\n"),
+    "src/game/yi/yiDebugText.c": [
+        ("const u8 g_YiAsciiFont8x8[0x200] TEXT_SECTION __attribute__((aligned(256))) = {\n",
+         "#define PORT_LETTERS 8\n#include \"port_letters.h\"\n#if 0\n{\n"),
         ("    0x00, 0x00, 0x00, 0x30, 0x6B, 0x06, 0x00, 0x00, /* _ */\n};\n", "    0x00, 0x00, 0x00, 0x30, 0x6B, 0x06, 0x00, 0x00, /* _ */\n};\n#endif\n"),
     ],
 }
