@@ -437,6 +437,13 @@ schon bei der Übergabe angehalten, und das AVC-Bauteil hat Strom, wenn die Firm
 Im Emulator nachstellen: `standby:<alle ms>:<Dauer ms>` (0 = immer, wenn ein Film die 4 MB nimmt), mit anderem Inhalt der 4 MB danach; `memory:4096` nimmt die
 4 MB weg, die PPSSPP zu viel gibt. Film 2 mit 24 Standbys und Raum 193 mit Film 46 und 31 Standbys laufen durch.
 
+## Sphärobrett öffnete sich nicht (0.1.4, behoben 30.12.2026)
+
+Alle Discs mit 0.1.4: Beim Öffnen des Bretts blieb das Spiel stehen (`hang.log`, Schleife in `abmap_send_gs_reg`). Der Decomp f9ac12d1 startet den GIF-Kanal dort mit `ABM_DMA_START`
+statt `0x100`; `tools/prepare_decomp.py` ersetzte nur die alte Schreibweise durch `eeGifKick()`. So wurde nichts gesendet und das Warten auf den Kanal endete nie. Das Werkzeug kennt den
+neuen Namen und bricht den Bau jetzt ab, wenn ein Start des Kanals unbekannt ist. Geprüft in PPSSPP: Brett öffnen in UK, DE, USA und International; Menü und Cursor in UK und DE; zurück ins Hauptmenü
+in USA und International. Nicht geprüft: Figuren bewegen, Sphären benutzen, echte PSP.
+
 ## Offen: Spielbarkeit
 
 - „sound: bank N needs … bytes“ und „music N is not loaded“ in vielen Räumen: vielleicht fehlender Ton.

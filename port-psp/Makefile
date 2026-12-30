@@ -29,7 +29,7 @@ FILES  := $(FILE_$(TARGET))
 TARGET_D := $(if $(filter-out pal,$(TARGET)),$(shell python3 -B tools/release.py defines "$(DECOMP)" $(TARGET)))
 SDK   := $(PSPDEV)/psp/sdk
 CC    := psp-gcc
-VERSION := 0.1.4
+VERSION := 0.1.5
 # shown by the launcher; a + behind it: with changes that are not committed
 COMMIT ?= $(or $(shell git rev-parse --short=8 HEAD 2>/dev/null),unknown)
 

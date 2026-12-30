@@ -27,7 +27,7 @@ COPY = re.compile(r'__asm__ volatile\(""\s*:\s*"=r"\((\w+)\)\s*:\s*"0"\((\w+)\)\
 FIXED = re.compile(r'\b0x0?(?:1[B-Fb-f][0-9A-Fa-f]{5}|1[Aa][Ff]{5}|A00000)[uU]?\b')
 HW = re.compile(r'(\*\s*\)\s*)(0x1(?:000[0-9A-Fa-f]{4}|200[01][0-9A-Fa-f]{3}))\b')
 KICKS = (
-    (re.compile(r'\b(?:DMA_GIF_CHANNEL->chcr\.word|GIF_CHCR) = (?:0x100|GIF_CHANNEL_BUSY);'), "eeGifKick();"),
+    (re.compile(r'\b(?:DMA_GIF_CHANNEL->chcr\.word|GIF_CHCR) = (?:0x100|GIF_CHANNEL_BUSY|ABM_DMA_START);'), "eeGifKick();"),
     (re.compile(r'\b(?:DMA_GIF_CHANNEL|gif)->chcr\.word = (?:0x105|\(control & ~0xCU\) \| MD_DMA_SEND_CHAIN)'), "eeGifChain()"),
     (re.compile(r'\bDMA_FROM_SPR_CHANNEL->chcr\.word = MD_DMA_START;'), "eeFromSpr();"),
 )
@@ -107,6 +107,8 @@ def fixed_addresses(text, path):
         code = HW.sub(lambda m: "%sEE_HW(%s)" % (m[1], m[2]), code)
         for kick, call in KICKS:
             code = kick.sub(call, code)
+        if re.search(r"\b(?:DMA_GIF_CHANNEL->chcr\.word|GIF_CHCR) = ", code):  # nothing would be sent, and the next wait for the channel would never end
+            sys.exit("%s: an unknown way to start the GIF's channel: %s" % (path, code.strip()))
         if SPR.search(code) and (SPR_LINE.search(code) or path.endswith("sg_mfifo.c")):
             code = SPR.sub(lambda m: "EE_SPR(%s)" % m[0], code)
         out.append(code + rest)
