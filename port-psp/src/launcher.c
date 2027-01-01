@@ -149,7 +149,7 @@ static void run(char *arguments, int size)
     host_log("launcher: %s\n", arguments);
     r = sceKernelLoadExec(arguments, &param);
     host_log("launcher: LoadExec %08x\n", r); /* only an error comes back: then the way of the custom firmware's own menus */
-    r = strncmp(arguments, "ef0:", 4) ? sctrlKernelLoadExecVSHMs2(arguments, &vsh) : sctrlKernelLoadExecVSHEf2(arguments, &vsh);
+    r = sctrlKernelLoadExecVSHMs2(arguments, &vsh);
     host_log("launcher: LoadExecVSH %08x\n", r);
 }
 

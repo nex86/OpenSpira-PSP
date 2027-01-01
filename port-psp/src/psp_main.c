@@ -1,5 +1,6 @@
 /* Start of the program on the PSP: log, memory report, input, files, the launcher, then the game. */
 #include "host.h"
+#include "model.h"
 #include "config.h"
 #include "crash.h"
 #include "ee_mem.h"
@@ -303,7 +304,7 @@ int host_remove(const char *path)
 
 int host_mkdir(const char *path) { return sceIoMkdir(path, 0777); }
 
-/* "ms0:" or "ef0:" */
+/* "ms0:", see boot/boot.c */
 static const char *device(char *name)
 {
     snprintf(name, 8, "%.*s", (int)strcspn(s_dir, "/"), s_dir);
@@ -346,7 +347,7 @@ int host_append(const char *name, const void *data, int size)
     return n == size ? n : -1;
 }
 
-int kuKernelGetModel(void); /* of the custom firmware: 0 = PSP-1000; an error is not 0 */
+int host_wlan(void) { return psp_model() != MODEL_STREET; }
 
 int host_small(void)
 {
@@ -356,7 +357,7 @@ int host_small(void)
     is = 1;
 #endif
     if (is < 0)
-        is = kuKernelGetModel() == 0;
+        is = psp_model() == MODEL_1000;
     return is;
 }
 

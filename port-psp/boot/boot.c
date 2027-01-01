@@ -6,6 +6,7 @@
 #include <kubridge.h>
 #include "../src/inventory.h"
 #include "../src/need.h"
+#include "../src/model.h"
 #include "../src/paths.h"
 
 PSP_MODULE_INFO("OpenSpiraBoot", PSP_MODULE_USER, 0, 1);
@@ -94,9 +95,9 @@ static unsigned int needed_kb(const char *path)
 }
 
 /* "ms0:/PSP/GAME/<name>/<file>", with a category's folder (plugin) as "ms0:/PSP/GAME/<category>/<name>/<file>" */
-static void place(char path[256], const char *device, const char *category, const char *file)
+static void place(char path[256], const char *category, const char *file)
 {
-    const char *part[] = { device, "/PSP/GAME/", category, category[0] ? "/" : "", "OPENSPIRA/", file };
+    const char *part[] = { "ms0:", "/PSP/GAME/", category, category[0] ? "/" : "", "OPENSPIRA/", file };
     int i, k, n = 0;
 
     for (i = 0; i < 6; i++) {
@@ -106,35 +107,27 @@ static void place(char path[256], const char *device, const char *category, cons
     path[n] = 0;
 }
 
-/* The path that the system gave leads to no OpenSpira.prx: a menu or plugin that starts programs in its own way. Looks where the program
+/* The path that the system gave leads to no OpenSpira.prx: a menu or plugin that starts programs in its own way, or the internal storage of a PSP Go. Looks where the program
  * belongs, then in the folders of the categories. */
 static int look(char path[256], char program[256])
 {
-    static const char device[2][5] = { "ms0:", "ef0:" };
-    static char folder[16] = "ms0:/PSP/GAME";
     static SceIoDirent e;
-    int i, d, need;
+    int d, need;
 
-    for (i = 0; i < 2; i++) {
-        place(path, device[i], "", "OpenSpira.prx");
-        place(program, device[i], "", "EBOOT.PBP");
-        need = needed_kb(path);
-        folder[0] = device[i][0];
-        folder[1] = device[i][1];
-        d = need ? -1 : sceIoDopen(folder);
-        while (d >= 0 && !need && (__builtin_memset(&e, 0, sizeof e), sceIoDread(d, &e)) > 0) {
-            if (e.d_name[0] != '.' && FIO_S_ISDIR(e.d_stat.st_mode)) {
-                place(path, device[i], e.d_name, "OpenSpira.prx");
-                place(program, device[i], e.d_name, "EBOOT.PBP");
-                need = needed_kb(path);
-            }
+    place(path, "", "OpenSpira.prx");
+    place(program, "", "EBOOT.PBP");
+    need = needed_kb(path);
+    d = need ? -1 : sceIoDopen("ms0:/PSP/GAME");
+    while (d >= 0 && !need && (__builtin_memset(&e, 0, sizeof e), sceIoDread(d, &e)) > 0) {
+        if (e.d_name[0] != '.' && FIO_S_ISDIR(e.d_stat.st_mode)) {
+            place(path, e.d_name, "OpenSpira.prx");
+            place(program, e.d_name, "EBOOT.PBP");
+            need = needed_kb(path);
         }
-        if (d >= 0)
-            sceIoDclose(d);
-        if (need)
-            return need;
     }
-    return 0;
+    if (d >= 0)
+        sceIoDclose(d);
+    return need;
 }
 
 /* The program for the disc: "start=SLUS-20312" comes from the launcher as the second argument, otherwise the settings have the disc of the last start */
@@ -278,7 +271,8 @@ static int boot_main(SceSize size, void *args)
     static char path[256], other[256];
     const char *program = size ? args : "ms0:/PSP/GAME/OPENSPIRA/EBOOT.PBP";
     const char *file;
-    const int small = kuKernelGetModel() == 0; /* asks the custom firmware; an error is not 0 */
+    const int small = psp_model() == MODEL_1000;
+    const int internal = program[0] == 'e' && program[1] == 'f'; /* ef0:, only a PSP Go has it. OpenSpira and all its files are used from the memory stick only */
     unsigned int need, block, spare = small ? NEED_START_SMALL + NEED_SMALL_REST + NEED_SMALL_GAME : NEED_START + NEED_LARGE;
     int i, name = 0, folder, id, r;
 
@@ -288,13 +282,13 @@ static int boot_main(SceSize size, void *args)
             name = i + 1;
     }
     folder = name;
-    file = program_for(program, size, path, folder);
+    file = internal ? PATH_PROGRAM : program_for(program, size, path, folder);
     for (i = 0; (path[folder + i] = file[i]); i++) {}
-    need = needed_kb(path);
+    need = internal ? 0 : needed_kb(path);
     if (!need) /* its launcher says that the other one is missing */
         for (i = 0; (path[folder + i] = PATH_PROGRAM[i]); i++) {}
-    need = need ? need : needed_kb(path);
-    if (!need) { /* the last one, if a new program could not be put in its place */
+    need = need || internal ? need : needed_kb(path);
+    if (!need && !internal) { /* the last one, if a new program could not be put in its place */
         for (i = 0; path[i]; i++)
             other[i] = path[i];
         for (name = 0; name < 5; name++)
@@ -308,6 +302,12 @@ static int boot_main(SceSize size, void *args)
         args = other;
         for (size = 1; other[size - 1]; size++)
             folder = other[size - 1] == '/' ? (int)size : folder;
+    }
+    if (!need && internal) {
+        pspDebugScreenInit();
+        put("\n OpenSpira runs only from the memory stick (M2), not from the system\n storage of the PSP Go.\n\n"
+            " Put a memory stick into the PSP and copy the folder\n PSP/GAME/OPENSPIRA to the same place on it.");
+        leave();
     }
     for (i = 0; i < folder; i++)
         s_steps[i] = path[i];

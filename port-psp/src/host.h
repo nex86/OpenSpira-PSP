@@ -63,6 +63,7 @@ int64_t host_changed(const char *path);              /* when the file was writte
 void host_sync(void);                                /* everything written is on the memory stick */
 int host_append(const char *name, const void *data, int size); /* to a file in the program's folder, which is closed again; < 0 = error */
 int host_free_kb(void);
+int host_wlan(void);                                             /* 0 = a PSP Street (E1000), which has none */
 int host_small(void);                                            /* 1 = a PSP-1000, with 32 MB */
 int host_emulator(void);                                         /* 1 = in PPSSPP */
 typedef struct { char name[64]; int size, folder; } HostEntry;
@@ -92,7 +93,7 @@ int debug_buttons(void);                              /* what debug_pad and the 
 int debug_hold(int on);                              /* the game stands still between two frames; 0 = it did not get there (it hangs, or loads) */
 int debug_held(void);
 int debug_step(int frames);                          /* these frames, then it stands still again */
-enum { DEBUG_OFF, DEBUG_STICK, DEBUG_WLAN, DEBUG_USB }; /* all record to the memory stick (record.c), the last two have a connection to a PC */
+enum { DEBUG_OFF, DEBUG_STICK, DEBUG_USB, DEBUG_WLAN }; /* all record to the memory stick (record.c), the last two have a connection to a PC */
 extern int debug_way, debug_net_profile;             /* the player's choices; profile: the PSP's connections from 0 */
 extern int debug_usb_kind;                           /* see usblink/usblink.h */
 extern char debug_text[120];                         /* what the connection does now, for the menu */

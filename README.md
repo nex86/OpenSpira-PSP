@@ -19,16 +19,16 @@
 > [!IMPORTANT]
 > OpenSpira-PSP is made for the **PSP-2000 and the PSP-3000** (64 MB of memory).
 > **Support for the PSP-1000 (32 MB) is new and still experimental. The game can still crash there because there is too little memory**, and it is slower. See [PSP-1000](#psp-1000-experimental).
-> The PSP Go, the PSP Street (E1000) and the PS Vita are not supported.
+> **The PSP Go and the PSP Street (E1000)** are supported from this version on, but nobody has tried them on a real one yet. See [PSP Go and PSP Street](#psp-go-and-psp-street).
+> The PS Vita is not supported.
 
 > [!NOTE]
 > This is a development version, so expect bugs. **No copyrighted game data is included**; you need your own disc.
 
-## What is new in 0.1.1.27
-
-This version is newer than 0.1.5, although its number looks smaller.
+## What is new in 0.1.6
 
 - **Experimental support for the PSP-1000**, with the same program as for the other models ([more](#psp-1000-experimental))
+- **PSP Go and PSP Street (E1000)**: prepared for, not tried on a real one yet ([more](#psp-go-and-psp-street))
 - **Save and load anywhere** in the field with **L** + **Select**; the Save Spheres offer "Load", too
 - **Skip scenes and movies**: press **Start**, then hold **Triangle** for two seconds
 - **Advanced Config**: the menu in the game has a new page UNLOCK, and the game's own Config page has your window colors
@@ -103,7 +103,7 @@ The pictures were taken in the emulator PPSSPP, at the PSP's own resolution.
 
 | | |
 |---|---|
-| PSP | **PSP-2000 or PSP-3000**, firmware 6.61 with the custom firmware ARK-5. **PSP-1000: experimental** |
+| PSP | **PSP-2000 or PSP-3000**, firmware 6.61 with the custom firmware ARK-5. **PSP Go and PSP Street: not tried yet. PSP-1000: experimental** |
 | Memory stick | 5 GB of free space, or 2.5 GB without the original movies |
 | Game | an ISO made from your own disc: Final Fantasy X (Europe, Australia) `SCES-50490`, (Germany) `SCES-50492`, (USA, Canada) `SLUS-20312` or International (Japan) `SLPS-25088` |
 | PC, for the installation | Windows 10 or 11, 64 bits |
@@ -175,6 +175,13 @@ The PSP-1000 has only half the memory of the later models. OpenSpira sees which 
 
 If it stops, please open an issue with the place in the game and the file `crash.log` or `hang.log` from `OPENSPIRA/logs`.
 
+## PSP Go and PSP Street
+
+Both have 64 MB of memory like the PSP-2000 and run the same program with the same settings. **Nobody has tried them on a real one yet.** If you have one, please tell us in an issue whether it works, and add the file `summarize.txt` of the [PSP memory check](#psp-memory-check).
+
+- **PSP Go: only from a memory stick (M2).** The program, the game data, settings and saves all lie there; OpenSpira never uses the system storage. In `ffxprep.exe` choose the drive of the memory stick.
+- **PSP Street:** it has no WLAN, so the debugging over WLAN is switched off there. Debugging over USB stays.
+
 ## PSP memory check
 
 A small app that comes with OpenSpira and also runs without it. Copy the folder `MEMORYCHECK` from the archive to `PSP/GAME` on the memory stick and start **PSP memory check**.
@@ -195,12 +202,13 @@ It changes nothing on the PSP. The list of the modules needs a custom firmware f
 - **Tested on a real PSP so far:** about 35 rooms, three battles and six summons, with an earlier version. Everything else was tried only in an emulator.
 - **Not yet tried on a real PSP:** saving and Autosave, HD movies to their end, the free camera, the brightness settings. Keep copies of your saves, and leave "Include the original PS2 movies" switched on.
 - **Standby:** the game sometimes stopped with a fault after it. 0.1.4 removes the likely cause, but this is not confirmed on a real PSP yet. Save before you use it.
+- **PSP Go and PSP Street:** not tried on a real one yet.
 - **USA and International** ran only in an emulator so far.
 - Some battle effects and summons still have graphics faults.
 
 ## Source code
 
-This repository holds the source code of the port, the same files as in `OpenSpira-PSP-0.1.1.27-source.zip`:
+This repository holds the source code of the port, the same files as in `OpenSpira-PSP-0.1.6-source.zip`:
 
 | Folder | Contents |
 |---|---|

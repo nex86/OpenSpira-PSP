@@ -25,6 +25,7 @@
 #include "../src/inventory.h"
 #include "../src/inventory_text.h"
 #include "../src/need.h"
+#include "../src/model.h"
 #include "../src/paths.h"
 
 PSP_MODULE_INFO("OpenSpiraCheck", PSP_MODULE_USER, 1, 0);
@@ -34,7 +35,7 @@ PSP_HEAP_SIZE_KB(512);
 #define RECORDING "debugging=stick\r\n" /* a debug.cfg with nothing else is this program's own */
 
 static char s_report[256], s_places[4][160];
-static int s_placeCount, s_faults, s_unsaved;
+static int s_placeCount, s_faults, s_unsaved, s_internal;
 static uint8_t s_buffer[128 * 1024] __attribute__((aligned(64)));
 
 /* While the list is made its lines are collected: to open the file for each one takes seconds */
@@ -307,7 +308,7 @@ static void system_info(void)
     static const char *const languages[] = { "Japanese", "English", "French", "Spanish", "German", "Italian", "Dutch", "Portuguese", "Russian", "Korean", "Chinese, traditional",
         "Chinese, simplified" };
     const unsigned fw = sceKernelDevkitVersion();
-    const int model = kuKernelGetModel(), cpu = scePowerGetCpuClockFrequency(), bus = scePowerGetBusClockFrequency();
+    const int model = psp_model(), cpu = scePowerGetCpuClockFrequency(), bus = scePowerGetBusClockFrequency();
     int value;
     ScePspDateTime t;
 
@@ -335,7 +336,7 @@ static void system_info(void)
         row(WHITE, "  %-20s none, external power", "Battery");
     }
     drive("ms0:", "Memory stick");
-    if (model == 4)
+    if (model == MODEL_GO)
         drive("ef0:", "Internal storage");
     if (!sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &value) && value >= 0 && value < (int)(sizeof languages / sizeof *languages))
         row(WHITE, "  %-20s %s", "Language", languages[value]);
@@ -415,7 +416,7 @@ static void memory(const char *own)
     static const char *const use[MEMORY_PARTITIONS] = { "", "kernel", "PROGRAMS", "kernel", "kernel", "lent to dialogs", "programs again", "", "kernel, held back", "held back",
         "", "held back", "" };
     static char text[8192];
-    const int small = kuKernelGetModel() == 0;
+    const int small = psp_model() == MODEL_1000;
     MemoryReport *m = &s_memory;
     SceKernelModuleInfo self = { .size = sizeof self };
     char path[256];
@@ -464,6 +465,10 @@ static void memory(const char *own)
         need = NEED_PROGRAM;
     all = left + mine;
     i = m->partition[11].result >= 0 && m->partition[11].free >= NEED_EXTRA << 10 ? NEED_EXTRA : 0;
+    if (s_internal) {
+        head("OpenSpira lies in the system storage");
+        row(RED, "  It runs only from the memory stick (M2): copy its folder there.");
+    }
     head("Is that enough for OpenSpira?");
     {
         const unsigned least = need + (small ? NEED_START_SMALL + NEED_SMALL_REST + NEED_SMALL_GAME : NEED_START + NEED_LARGE - i);
@@ -557,7 +562,9 @@ static void find(void)
             if (e.d_name[0] == '.' || !FIO_S_ISDIR(e.d_stat.st_mode))
                 continue;
             snprintf(path, sizeof path, strcasecmp(e.d_name, "OPENSPIRA") ? "%s/%s/OPENSPIRA" : "%s/%s", roots[i], e.d_name);
-            if (s_placeCount < 4) {
+            if (i && size_of(path) >= 0) {
+                s_internal = 1; /* does not run there, see boot/boot.c */
+            } else if (s_placeCount < 4) {
                 char file[300];
 
                 snprintf(file, sizeof file, "%s/EBOOT.PBP", path);

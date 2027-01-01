@@ -1,6 +1,6 @@
 # OpenSpira für die PSP – Dokumentation
 
-Stand: 01.01.2027, Version 0.1.1.27 (Entwicklungsstand; neuer als 0.1.14, `ffxprep.exe` vergleicht den Zeitpunkt des Baus, nicht die Nummer)
+Stand: 01.01.2027, Version 0.1.6 (Entwicklungsstand; ersetzt 0.1.1.27 und ist neuer als die internen Stände bis 0.1.14, `ffxprep.exe` vergleicht den Zeitpunkt des Baus, nicht die Nummer)
 
 Diese Datei erklärt den Port als Ganzes: was er ist, was läuft, wie er aufgebaut ist, wie man ihn baut und testet und womit es weitergeht.
 Einzelheiten und Prüfergebnisse stehen in `STATUS.md`, der Testplan für die echte PSP in `HARDWARE_TEST.md`.
@@ -268,7 +268,8 @@ Bis zum 31.12.2026 kannte sein Zeitmodell die verkleinerten Fassungen der Textur
 
 ## 9. Festgelegte Regeln
 
-- Nur PSP-2000/3000, 480×272. 30 Bilder/s, bei PAL wahlweise 25. Gemessen und optimiert wird bei 333 MHz; den Takt ändert nur der Spieler.
+- PSP Go und PSP Street (E1000) laufen mit demselben Programm (`src/model.h`), auf echten Geräten nicht geprüft. Go: alles nur vom Memory Stick (`ms0:`), nie `ef0:` (`boot/boot.c`). Street: kein WLAN (`host_wlan()`).
+- PSP-2000/3000, 480×272. 30 Bilder/s, bei PAL wahlweise 25. Gemessen und optimiert wird bei 333 MHz; den Takt ändert nur der Spieler.
 - Reihenfolge: Spielbarkeit, Vollständigkeit und Tempo zuerst, Grafikfehler am Ende.
 - Tempo kommt aus dem Code, nie aus Einstellungen des Emulators.
 - Keine Spieldaten, Spielstände oder privaten Pfade im Quellcode oder in Paketen. ISO und Archive des Spielers werden nur gelesen.

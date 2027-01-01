@@ -632,7 +632,7 @@ Modelle); 192 KB mehr Platz für Bewegungen, und ist auch der Heap voll, rücken
 | 2 MB Grafikspeicher | kein drittes Bild: die Bildzeit rastet auf ganze Bildschirmtakte ein (50 ms = 3) |
 | echte PSP-1000, mit Auto Frameskip, gezeigte Bilder je Sekunde | Räume 123, 77, 382, 107: 29 bis 30; 104 und 95: 20; **374: 8**, Landschaft dort im Schnitt 14 ms je Schritt |
 
-**Schneller seit 0.1.14** (veröffentlicht als 0.1.1.27; nur PSP-1000, auf dem Gerät noch nicht gemessen). Die Karte wird weiter sparsam geladen. Was das Spiel danach freilässt (beide Ablagen, vom Heap alles über 1 MB), bekommen in dieser Reihenfolge:
+**Schneller seit 0.1.14** (veröffentlicht als 0.1.6; nur PSP-1000, auf dem Gerät noch nicht gemessen). Die Karte wird weiter sparsam geladen. Was das Spiel danach freilässt (beide Ablagen, vom Heap alles über 1 MB), bekommen in dieser Reihenfolge:
 - **Bewegte Texturen**: Sie kamen bisher bei jedem Bildwechsel aus `swap.bin`, mitten beim Zeichnen; in Raum 374 rund 50 mal je Sekunde. Das erklärt rechnerisch die 8 Bilder dort (der Emulator liest ohne Wartezeit, darum war es nicht zu sehen;
   auf dem Gerät noch zu bestätigen). Jetzt wird jedes Einzelbild nur noch einmal gelesen (`port_map_frame`).
 - **Sichtbare Kartenteile ohne Index** (`src/gfx_map_fast.h`): Die GE braucht für Vertices mit Index doppelt so lange. Teile, die im Bild sind, werden daneben ausgepackt; Blöcke, von denen 32 Bilder lang nichts zu sehen war, werden neu vergeben.
@@ -693,3 +693,9 @@ Spielstart. Aus: große Orte brechen mit einer Meldung ab (geprüft: 65 und 223;
 
 Zum Prüfen: `MODEL=0` in `tools/emulator.py`; Debugzeile `heap` zeigt je Raum den Bedarf und bei einem Abbruch alle großen Blöcke. Ein Abbruch durch zu wenig Speicher sagt „This place needs more memory than is left“.
 
+## PSP Go und PSP Street (0.1.6, 01.01.2027)
+
+- Nutzerauftrag: Go nur vom Memory Stick, Street ohne WLAN. Modellnummern in `src/model.h` (Go 4, Street 10).
+- Go: Ein Start aus `ef0:` wird nie dort fortgesetzt. `boot.c` sucht OpenSpira auf `ms0:` und startet es von dort, sonst kommt ein Hinweis. Auch die Plugin-Liste auf `ef0:` liest nur noch „PSP memory check“, nicht OpenSpira: Plugins von dort stehen in OpenSpiras Liste unter „Custom firmware“.
+- Street: „Debugging“ hat nur Off, Memory stick und USB, die Zeile „Network“ fehlt, `debugging=wlan` aus Einstellungen eines anderen Geräts wird Off. Dafür steht WLAN in der Aufzählung jetzt zuletzt. Der Import von `sceWlanDrv` ist schwach, fehlt er, lädt das Programm trotzdem.
+- Geprüft nur im Emulator: `make PSP_MODEL=10` (Launcher, Menü im Spiel, PSP memory check) und ein Starttest mit vorgetäuschtem `ef0:`-Pfad. **Auf keiner echten Go oder Street gelaufen.** Offen dort: Media Engine, PSP-Saves (wohin die Firmware der Go sie legt), USB, Standby.

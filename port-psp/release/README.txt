@@ -4,8 +4,8 @@ Version @VERSION@
 OpenSpira runs Final Fantasy X (PlayStation 2) on the PSP from your own disc. This archive contains no game data.
 
 YOU NEED
-  - a PSP-2000 or PSP-3000 (64 MB) with firmware 6.61 and the custom firmware ARK-5. The PSP-1000 (32 MB) is experimental and can stop for lack of
-    memory, see THE PSP-1000 below
+  - a PSP-2000 or PSP-3000 (64 MB) with firmware 6.61 and the custom firmware ARK-5. The PSP Go and the PSP Street (E1000) are prepared for, but
+    nobody has tried them yet, see PSP GO AND PSP STREET below. The PSP-1000 (32 MB) is experimental and can stop for lack of memory, see THE PSP-1000
   - a memory stick with 5 GB of free space, or 2.5 GB without the original movies
   - a disc image (ISO) that you made from your own disc: SCES-50490 (UK), SCES-50492 (Germany), SLUS-20312 (USA, Canada) or
     SLPS-25088 (Final Fantasy X International, Japan)
@@ -58,6 +58,14 @@ UPDATE
   and the disc's original movies; HD movies can be added. Without the tick your own settings are back. In the command line it is --psp1000.
   Without the tool: copy the whole folder OPENSPIRA with its folders modules and data over the one on the stick, never only a part of it.
 
+PSP GO AND PSP STREET (not tried on a real one yet)
+  Both have 64 MB like the PSP-2000 and run the same program with the same settings. Please tell whether it works on yours, with the file summarize.txt of
+  "PSP memory check".
+  PSP Go: OpenSpira runs only from a memory stick (M2). The program, the game data, settings and saves all lie there; the system storage is never used. In
+  ffxprep.exe choose the drive of the memory stick, not the one of the system storage. If it is started from the system storage, it takes the copy on the
+  memory stick, or says that there is none.
+  PSP Street: it has no WLAN, so "Debugging" offers only the memory stick and USB. Everything else is the same.
+
 THE PSP-1000 (experimental)
   OpenSpira runs on a real PSP-1000, but only a small part of the game was tried there. It is slower than on the other PSPs, and the game can still stop because
   there is too little memory: save often. Switch off plugins that you do not need; the memory check at the start names them.
@@ -68,7 +76,7 @@ THE PSP-1000 (experimental)
   "Use a swap file" (launcher, for the PSP-1000 only, on as usual) makes the file swap.bin (12 MB) in OpenSpira's folder. Memory that is seldom used goes
   there, also during standby. Without it, large places can stop with the message "This place needs more memory than is left". The file has parts of the
   game in it: do not publish it. It can be deleted while OpenSpira does not run.
-  Since 0.1.1.27 places with moving textures or a large landscape run faster where memory is free.
+  Since 0.1.6 places with moving textures or a large landscape run faster where memory is free.
   If it stops, please tell where, with the newest of the files logs/crash.log and logs/hang.log.
 
 THE MEMORY CHECK
@@ -158,8 +166,8 @@ IF IT STOPS
   WLAN, use it only in your own network: nothing is encrypted, though commands need the code that the menu shows.
 
 THIS VERSION
-  This is a development version, made for the PSP-2000 and PSP-3000. The PSP-1000 is experimental.
-  0.1.1.27 is newer than all versions from 0.1.5 to 0.1.14, although its number looks smaller. ffxprep.exe knows that.
+  This is a development version, made for the PSP-2000 and PSP-3000. The PSP-1000 is experimental, the PSP Go and the PSP Street are untested.
+  0.1.6 replaces 0.1.1.27, which was online for a short time. ffxprep.exe goes by the time of the build, not by the number.
   Measured on a real PSP-3000 at 333 MHz: about 35 rooms, three battles and six summons. Most of them reach 27 to 30 pictures a second, the camp fire at the
   beginning 25; some summons and heavy battles drop to about 20 for a moment. All other rooms and battles were tried only in an emulator.
   Standby: up to version 0.1.3 the game sometimes stopped with a fault after it. The likely cause is removed, but that is not confirmed on a PSP yet: save

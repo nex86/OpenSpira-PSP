@@ -149,7 +149,7 @@ static const char *small_help(void)
 
 static const char *debug_help(void)
 {
-    if (debug_way < DEBUG_WLAN)
+    if (debug_way < DEBUG_USB)
         return debug_way ? "Everything that happens is written to logs/record_1.log."
                          : "For tests: writes down everything that happens, on the memory stick and live on a PC, also when the game stops.";
     snprintf(s_text, sizeof s_text, "%s", debug_text);
@@ -257,7 +257,7 @@ static const Option s_options[OPTIONS] = {
     [OPT_MAP] = { "Map in the corner", "boost_map", &boost_map, 2, SWITCH, .help = "On: as the game's own Config menu has it." },
     [OPT_SHOW] = { "Show", "show", &option_show, 4, NAMES("Nothing", "Frame rate", "Details", "Details + Perfmon"), NAMES("off", "fps", "details", "perfmon"), .changed = show_changed,
         .help = "Over the picture: pictures a second. Details: work for each step, clock, memory, place. Perfmon: also the load of CPU, GE and Media Engine." },
-    [OPT_DEBUG] = { "Debugging", "debugging", &debug_way, 4, NAMES("Off", "Memory stick", "WLAN", "USB"), NAMES("off", "stick", "wlan", "usb"),
+    [OPT_DEBUG] = { "Debugging", "debugging", &debug_way, 4, NAMES("Off", "Memory stick", "USB", "WLAN"), NAMES("off", "stick", "usb", "wlan"),
         .text = debug_help, .changed = debug_switch },
     [OPT_NETWORK] = { "Network", "wlan_profile", &debug_net_profile, 9, 0, NAMES("1", "2", "3", "4", "5", "6", "7", "8", "9"), .name = network_name,
         .changed = network_changed, .help = "The PSP's infrastructure connection for debugging over WLAN." },
@@ -385,9 +385,10 @@ void config_colors(void) { setting("window_colors", port_colors_text()); }
 int port_language(void) { return ee_region == REGION_DE ? LANGUAGE_GERMAN : ee_region == REGION_INT && !port_english ? LANGUAGE_JAPANESE : LANGUAGE_ENGLISH; }
 
 int option_there(int id) { return (!s_options[id].key || key_of(&s_options[id]) != 0) && (id != OPT_AUTOSAVE || s_save == 2 /* PSP saves */)
-        && (id != OPT_RATE || region_pal(s_disc)) && (id != OPT_LANGUAGE || s_disc == REGION_INT) && (id != OPT_SWAP || host_small()); }
+        && (id != OPT_RATE || region_pal(s_disc)) && (id != OPT_LANGUAGE || s_disc == REGION_INT) && (id != OPT_SWAP || host_small())
+        && (id != OPT_NETWORK || host_wlan()); }
 const char *option_label(int id) { return s_options[id].label; }
-int option_choices(int id) { return s_options[id].choices; }
+int option_choices(int id) { return s_options[id].choices - (id == OPT_DEBUG && !host_wlan()); } /* WLAN is the last one */
 int option_slider(int id)
 {
     const Option *o = &s_options[id];
@@ -475,13 +476,13 @@ void option_reset(int id)
 void option_step(int id, int step)
 {
     const Option *o = &s_options[id];
-    int v = *o->value + step;
+    int v = *o->value + step, n = option_choices(id);
 
     if (option_slider(id)) {
-        if (v < 0 || v >= o->choices)
+        if (v < 0 || v >= n)
             return;
     } else {
-        v = (v + o->choices) % o->choices;
+        v = (v + n) % n;
     }
     option_set(id, v);
 }

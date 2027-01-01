@@ -90,6 +90,10 @@ static int inventory_plugins(Plugin *to, const MemoryReport *m, char *text, int 
     for (l = 0; l < PLUGIN_LISTS; l++) {
         char *line, *next;
 
+#ifndef INVENTORY_CHIPS /* OpenSpira itself never looks into the internal storage of a PSP Go */
+        if (s_pluginLists[l][0] == 'e')
+            continue;
+#endif
         fd = sceIoOpen(s_pluginLists[l], PSP_O_RDONLY, 0777);
         if (fd < 0)
             continue;

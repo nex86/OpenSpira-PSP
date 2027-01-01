@@ -88,7 +88,7 @@ static int debug_thread(SceSize size, void *args)
     do {
         sceKernelDelayThread(700000); /* the player may only pass this choice */
         way = debug_way;
-        if (way >= DEBUG_WLAN) {
+        if (way >= DEBUG_USB) {
             const DebugPart *part = load(PART_DEBUG);
 
             if (part) {
@@ -102,7 +102,7 @@ static int debug_thread(SceSize size, void *args)
             }
         }
         intr = sceKernelCpuSuspendIntr();
-        s_runs = debug_way >= DEBUG_WLAN;
+        s_runs = debug_way >= DEBUG_USB;
         sceKernelCpuResumeIntr(intr);
     } while (s_runs);
     return sceKernelExitDeleteThread(0);
@@ -115,10 +115,13 @@ void debug_switch(void)
 {
     SceUID thread;
 
+    if (debug_way == DEBUG_WLAN && !host_wlan()) { /* of the settings of another PSP */
+        debug_way = DEBUG_OFF;
+    }
     if (debug_way) {
         prof_on = 1; /* the state line has the times */
     }
-    if (debug_way < DEBUG_WLAN) {
+    if (debug_way < DEBUG_USB) {
         return;
     }
     if (debug_way == DEBUG_WLAN && !debug_code[0]) { /* made up once, then it stays in the settings: the PC knows it again */

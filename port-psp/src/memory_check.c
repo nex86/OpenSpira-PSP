@@ -183,7 +183,7 @@ int memory_lines(void)
     add(NEED, 0, 0, s_all + s_own);
 
     for (i = 0; i < s_plugins && !counted(&s->plugin[i]); i++) {}
-    if (i < s_plugins || debug_way >= DEBUG_WLAN)
+    if (i < s_plugins || debug_way >= DEBUG_USB)
         add(REDS, 0, 0, 0);
     add(HINTS, 0, 0, 0);
     if (!host_small() && (have < 40 << 10 || (memory_state != MEMORY_ENOUGH && have < 54 << 10))) /* 24 MB without it, 52 to 55 with it */
@@ -195,7 +195,7 @@ int memory_lines(void)
     qsort(&s->line[hints], s_lines - hints, sizeof(Line), larger);
     if (rest >= 512 && loaded)
         add(HINT_BUFFERS, 0, 0, rest);
-    if (debug_way >= DEBUG_WLAN)
+    if (debug_way >= DEBUG_USB)
         add(HINT_DEBUG, 0, 0, 0);
     if (host_small() && !option_swap)
         add(HINT_SWAP, 0, 0, 0);

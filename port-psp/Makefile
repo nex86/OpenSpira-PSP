@@ -29,7 +29,7 @@ FILES  := $(FILE_$(TARGET))
 TARGET_D := $(if $(filter-out pal,$(TARGET)),$(shell python3 -B tools/release.py defines "$(DECOMP)" $(TARGET)))
 SDK   := $(PSPDEV)/psp/sdk
 CC    := psp-gcc
-VERSION := 0.1.1.27
+VERSION := 0.1.6
 # shown by the launcher; a + behind it: with changes that are not committed
 COMMIT ?= $(or $(shell git rev-parse --short=8 HEAD 2>/dev/null),unknown)
 
@@ -50,7 +50,7 @@ SMALL ?=# 1 = every PSP is taken for a PSP-1000, for tests (host_small)
 EDGE_CHECK ?=# 1 = looks for triangles that are missing at the edges of the picture (gfx_edge_check.h), slow
 FIGURE_CHECK ?=# 1 = with "figures 1": are the figures the same with little memory (game/src/game/chr/port_figure_check.c)
 
-PORT  := $(BASE) $(if $(TRACE),-DGFX_TRACE=$(TRACE)) $(if $(SND_TRACE),-DSND_TRACE) $(if $(MEM_TRACE),-DMEM_TRACE) $(if $(GE_CHECK),-DGE_CHECK) $(if $(EDGE_CHECK),-DEDGE_CHECK) $(if $(SMALL),-DSMALL_PSP) -std=gnu11 -Wall -Wextra -Isrc -I$(GEN) -I$(SDK)/include -D_PSP_FW_VERSION=660 -DVERSION='"$(VERSION)"' -DPROGRAM_FILE='"$(word 1,$(FILES))"' -DPATH_OVERLAYS='"$(word 2,$(FILES))"'
+PORT  := $(BASE) $(if $(TRACE),-DGFX_TRACE=$(TRACE)) $(if $(SND_TRACE),-DSND_TRACE) $(if $(MEM_TRACE),-DMEM_TRACE) $(if $(GE_CHECK),-DGE_CHECK) $(if $(EDGE_CHECK),-DEDGE_CHECK) $(if $(SMALL),-DSMALL_PSP) $(if $(PSP_MODEL),-DPSP_MODEL=$(PSP_MODEL)) -std=gnu11 -Wall -Wextra -Isrc -I$(GEN) -I$(SDK)/include -D_PSP_FW_VERSION=660 -DVERSION='"$(VERSION)"' -DPROGRAM_FILE='"$(word 1,$(FILES))"' -DPATH_OVERLAYS='"$(word 2,$(FILES))"'
 FAST  := -O2
 # most of the game: small code. These parts take nearly all of its time in a step, and -O2 is faster there on the PSP
 GAME_FAST := $(foreach d,chr main op particle platform,$(OBJ)/src/game/$(d)/%)
@@ -182,7 +182,7 @@ $(OUT)/$(word 1,$(FILES)): $(LINK)/OpenSpira.elf
 	psp-nm -n $< | grep -iE " t | ee_mem$$" > $(OUT)/symbols$(if $(filter-out pal,$(TARGET)),-$(TARGET)).txt
 
 # the EBOOT only looks for enough memory and loads OpenSpira.prx: a program that is too large would end with the system's error number
-$(BUILD)/boot.prx: boot/boot.c src/paths.h src/need.h src/inventory.h check/memory.h Makefile
+$(BUILD)/boot.prx: boot/boot.c src/model.h src/paths.h src/need.h src/inventory.h check/memory.h Makefile
 	$(CC) $(PORT) -c $< -o $(OBJ)/port/boot.o
 	$(CC) -G0 -nostartfiles -nostdlib -specs=$(SDK)/lib/prxspecs -Wl,-q,-T$(SDK)/lib/linkfile.prx -Wl,-zmax-page-size=128 \
 	  -L$(SDK)/lib $(SDK)/lib/prxexports.o $(OBJ)/port/boot.o -lpspmodinfo -lpspkubridge -lpspdebug -lpspdisplay -lpspge -lpspctrl -lpspuser -lc -lgcc -o $(BUILD)/boot.elf
@@ -210,7 +210,7 @@ $(MODS)/memory.prx: check/memory.c check/memory.h check/exports.exp Makefile
 	psp-fixup-imports $(BUILD)/memory.elf
 	psp-prxgen $(BUILD)/memory.elf $@
 	python3 tools/prx_rules.py $@
-$(BUILD)/MEMORYCHECK/EBOOT.PBP: check/check.c check/memory.h src/paths.h src/need.h src/inventory.h src/inventory_text.h assets/CHECK_ICON0.PNG Makefile
+$(BUILD)/MEMORYCHECK/EBOOT.PBP: check/check.c check/memory.h src/model.h src/paths.h src/need.h src/inventory.h src/inventory_text.h assets/CHECK_ICON0.PNG Makefile
 	@mkdir -p $(@D) $(OBJ)/check
 	$(CC) $(PORT) -Wno-format-truncation -c $< -o $(OBJ)/check/check.o
 	$(CC) -G0 -specs=$(SDK)/lib/prxspecs -Wl,-q,-T$(SDK)/lib/linkfile.prx -Wl,-zmax-page-size=128 -L$(SDK)/lib $(SDK)/lib/prxexports.o $(OBJ)/check/check.o \

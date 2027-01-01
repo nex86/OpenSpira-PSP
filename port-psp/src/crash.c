@@ -295,10 +295,10 @@ static void __attribute__((noreturn)) show_and_leave(const char *text)
     /* over the end of the PS2's memory: the game is over, and its variables, for a PC that asks, are at the beginning */
     pspDebugScreenInitEx((void *)((((uint32_t)ee_mem + EE_SIZE - 512 * 272 * 4) & ~63) | 0x40000000), PSP_DISPLAY_PIXEL_FORMAT_8888, 1);
     pspDebugScreenPrintf("OpenSpira stopped:\n%s\n\nWritten to " LOG_CRASH " in the program's folder.\n\nX: back to the launcher\nSTART: leave\n\n"
-                         "If nothing happens then, hold the power switch for ten seconds.\n%s", text, debug_way >= DEBUG_WLAN ? "\nThe PC can still ask.\n" : "");
+                         "If nothing happens then, hold the power switch for ten seconds.\n%s", text, debug_way >= DEBUG_USB ? "\nThe PC can still ask.\n" : "");
     do {
         sceKernelDelayThread(50000);
-        if (debug_way >= DEBUG_WLAN && ++i % 100 == 0)
+        if (debug_way >= DEBUG_USB && ++i % 100 == 0)
             host_puts("state stopped=1\n"); /* every five seconds: the connection lives (debug_link.h) */
         sceCtrlPeekBufferPositive(&pad, 1);
         if (up < 20) /* a second without them: not the presses that were for the game */
