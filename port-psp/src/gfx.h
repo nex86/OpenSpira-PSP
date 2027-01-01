@@ -6,6 +6,8 @@
 void gfx_init(void);
 void gfx_quiet(void);       /* between two pictures: all that was begun is drawn */
 void gfx_forget(void);      /* between two pictures: nothing of the memory that can be made again (plan.h) is needed any more; the next picture makes it anew */
+int mem_lent(void);             /* gfx_mem.c: a part of the GS memory lies in the lent memory */
+void mem_lent_keep(int on, int kept);
 void mem_half(int figures); /* from now on the scene's large textures take a quarter of the memory (gfx_mem.c); figures: theirs, too */
 void gfx_chain(int channel, const void *tag, int tte);       /* source chain; tte: the tag's upper half goes to the VIF */
 void gfx_data(int channel, const void *data, int quadwords); /* 1 = VIF1, 2 = GIF */

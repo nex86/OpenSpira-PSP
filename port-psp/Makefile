@@ -29,7 +29,7 @@ FILES  := $(FILE_$(TARGET))
 TARGET_D := $(if $(filter-out pal,$(TARGET)),$(shell python3 -B tools/release.py defines "$(DECOMP)" $(TARGET)))
 SDK   := $(PSPDEV)/psp/sdk
 CC    := psp-gcc
-VERSION := 0.1.6
+VERSION := 0.1.7
 # shown by the launcher; a + behind it: with changes that are not committed
 COMMIT ?= $(or $(shell git rev-parse --short=8 HEAD 2>/dev/null),unknown)
 
@@ -98,9 +98,17 @@ PORT_O := $(patsubst src/%.c,$(OBJ)/port/%.o,$(PORT_C) $(EE_C)) $(OBJ)/port/ee_r
 PART_debug := debug_net debug_usb debug_link
 PART_shot  := shot
 PART_dump  := ge_dump
-PART_NAMES := debug shot dump
-PART_O := $(foreach p,$(PART_NAMES),$(PART_$p:%=$(OBJ)/port/%.o))
-MAIN_O := $(filter-out $(PART_O),$(GAME_O) $(PORT_O)) $(OBJ)/port/overlay_imports.o
+PART_menu  := launcher_menu look
+PART_table := ee_table ee_relocs
+# the game's own menus: loaded when one of their functions is called (tools/lazy.py)
+LAZY_gamemenu := $(addprefix $(OBJ)/src/game/menu/,$(addprefix tk/tk_,$(addsuffix .o,config equip hdd ishop item kaizou limit main name save status summon tuto wshop)) tk_help.o tk_name_scene.o)
+LAZY_NAMES := gamemenu
+# of them the start of the game calls these: they are in the program as well (game/src/game/port_save_start.c)
+LAZY_KEEP := TOMenuMakeSaveFileName TkMenuClearLoadFilePosAll
+PART_NAMES := debug shot dump menu table $(LAZY_NAMES)
+part_o = $(PART_$1:%=$(OBJ)/port/%.o) $(if $(LAZY_$1),$(OBJ)/port/lazy_$1.o $(LAZY_$1))
+PART_O := $(foreach p,$(PART_NAMES),$(call part_o,$p))
+MAIN_O := $(filter-out $(PART_O),$(GAME_O) $(PORT_O)) $(OBJ)/port/lazy.o $(OBJ)/port/lazy_ways.o $(OBJ)/port/overlay_imports.o
 
 all: $(OUT)/EBOOT.PBP $(addprefix $(MODS)/,iopsound.prx meboot.prx mefirm.prx memory.prx crash.prx freecam.prx profiler.prx usblink.prx) $(RELEASES)
 	@rm -f $(addprefix $(OUT)/,OVERLAYS.BIN IOPSOUND.PRX meboot.prx MEFIRM.PRX CRASH.PRX CLOCK.PRX PROFILER.PRX USBLINK.PRX modules/clock.prx) # where builds before December 2026 put them
@@ -142,9 +150,18 @@ $(OBJ)/port/%.o: $(GEN)/%.S
 	@mkdir -p $(@D)
 	@$(CC) $(BASE) -c $< -o $@
 
+comma := ,
+space := $(subst ,, )
+$(LINK)/lazy_ways.S: $(GAME_O) $(PORT_O) $(OVL_O) tools/lazy.py
+	$(file >$(LINK)/callers.txt,$(GAME_O) $(PORT_O) $(OVL_O))
+	python3 -B tools/lazy.py $(LINK) $(LINK)/callers.txt $(subst $(space),$(comma),$(LAZY_KEEP)) $(foreach n,$(LAZY_NAMES),$n=$(subst $(space),$(comma),$(strip $(LAZY_$n))))
+	@touch $@
+$(LAZY_NAMES:%=$(OBJ)/port/lazy_%.o) $(OBJ)/port/lazy_ways.o: $(OBJ)/port/%.o: $(LINK)/lazy_ways.S
+	$(CC) $(BASE) -c $(LINK)/$*.S -o $@
+
 # the effects' code goes to one file next to the program, its imports into the program
-$(LINK)/overlay_imports.S: $(filter-out $(PART_O),$(GAME_O) $(PORT_O)) $(OVL_O) gen/overlay_addrs.txt $(GEN)/overlay_addrs.txt tools/overlays.py tools/release.py
-	@printf '%s\n' $(filter-out $(PART_O),$(GAME_O) $(PORT_O)) > $(LINK)/main.txt
+$(LINK)/overlay_imports.S: $(filter-out $(PART_O),$(GAME_O) $(PORT_O)) $(OBJ)/port/lazy_ways.o $(OVL_O) gen/overlay_addrs.txt $(GEN)/overlay_addrs.txt tools/overlays.py tools/release.py
+	@printf '%s\n' $(filter-out $(PART_O),$(GAME_O) $(PORT_O)) $(OBJ)/port/lazy_ways.o > $(LINK)/main.txt
 	python3 -B tools/overlays.py link "$(DECOMP)" $(OBJ) $(LINK)/main.txt gen/overlay_addrs.txt $(OUT)/$(word 2,$(FILES)) $@ $(if $(filter-out pal,$(TARGET)),$(TARGET) $(GEN)/overlay_addrs.txt)
 $(OBJ)/port/overlay_imports.o: $(LINK)/overlay_imports.S
 	$(CC) $(BASE) -c $< -o $@
@@ -172,7 +189,7 @@ $(LINK)/OpenSpira.elf: $(LINK)/linkfile.prx $(LINK)/commit.txt $(LINK)/parts.txt
 	python3 tools/check_imports.py $@ || (rm $@; false)
 	python3 tools/check_imports.py $@
 	@psp-size $@
-	$(foreach p,$(PART_NAMES),psp-ld -q --no-warn-mismatch -T tools/parts.ld --just-symbols=$@ $(PART_$p:%=$(OBJ)/port/%.o) -o $(LINK)/part_$p.elf || { rm $@; exit 1; };)
+	$(foreach p,$(PART_NAMES),psp-ld -q --no-warn-mismatch -T tools/parts.ld $(call part_o,$p) $(if $(LAZY_$p),-z muldefs) --just-symbols=$@ -o $(LINK)/part_$p.elf || { rm $@; exit 1; };)
 	python3 -B tools/parts.py $@ $(OUT)/$(word 2,$(FILES)) $(PART_NAMES:%=$(LINK)/part_%.elf) || { rm $@; false; }
 	python3 -B tools/check_ulv.py $@ $(OUT)/$(word 2,$(FILES)) || { rm $@; false; }
 

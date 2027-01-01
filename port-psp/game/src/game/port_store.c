@@ -9,6 +9,7 @@
 #include "ffx/chr_fx_slot.h"
 #include "ffx/particle_work_ext.h"
 #include "ffx/menu_work_addr.h"
+#include "ffx/menu_screens.h"
 #include "port_script.h"
 
 void host_log(const char *format, ...);
@@ -41,6 +42,8 @@ void Ch_MgrpMove(sptr to, sptr from);
 enum { CLOSED, OPEN, CLOSING };
 static uptr s_begin, s_end; /* of the store that is open */
 int port_battle_store;
+static u8 s_gather; /* the store takes what has to leave the far one */
+static u8 s_leaving; /* a battle begins, and the files are still in the places that it needs */
 static u8 s_state, s_room, s_movies, s_battle; /* s_room: this place has no effects of its own; s_movies: but movies, the store is smaller */
 
 static R0Blk *block(void *p) { return (R0Blk *)p - 1; }
@@ -57,7 +60,7 @@ enum { AWAY = CLOSING + 1 };
 int swap_on(void); /* src/swap.h */
 int swap_put(int place, const void *memory, int size);
 int swap_get(int place, void *memory, int size);
-enum { SWAP_MENUS = 1, SWAP_PACKETS };
+enum { SWAP_MENUS = 1, SWAP_PACKETS, SWAP_CODE = 4 };
 void port_clip_tidy(void); /* chr/port_clip.c */
 s32 Ch_ReadSync(s32 unused);
 
@@ -68,7 +71,11 @@ static int far_has(void *p) { return s_far != CLOSED && (uptr)p > FAR && (uptr)p
 int port_store_has(void *payload) { return inside(payload) || far_has(payload); }
 /* Blitzball, which has the longest script by far, and no battles: anything may lie there that finds no place in the heap */
 int port_store_all(void) { return s_far == OPEN && port_script_bytes() > 2 << 20; }
-int port_store_away(void *payload) { return s_far == AWAY && far_has(payload); }
+/* While a menu is open, its program may be at the start of the store (src/parts.c): what was there is in the swap file, and nobody looks into the store */
+enum { CODES = 2, CODE_MOST = 192 << 10 };
+static int s_code[CODES], s_codes; /* bytes */
+static u8 s_menuOpen;
+int port_store_away(void *payload) { return (s_far == AWAY && far_has(payload)) || (s_codes > 0 && inside(payload)); }
 int port_packets_short; /* the menus' packets have less memory, 384 KB */
 
 /* What is still free here gets the map's vertices in the form that the GE reads faster (src/gfx_map_fast.h), and before that the moving textures of a large map
@@ -127,6 +134,9 @@ static int empty(void)
 
 static void *get(int heap, int size)
 {
+    if (heap == 1 && s_codes > 0) {
+        return 0;
+    }
     Sg_MemSetErrorIgnore(1);
     return Sg_MemGet(1, heap, KIND, size, 0);
 }
@@ -150,7 +160,7 @@ static void *pack(int size)
     u32 random = 1;
     int i, k, n = 0, at = (port_map_swapped() + 63) & ~63, tries;
 
-    if (!swap_on() || s_far == AWAY || s_far == CLOSING || s_state == CLOSING) {
+    if (!swap_on() || s_codes > 0 || s_far == AWAY || s_far == CLOSING || s_state == CLOSING) {
         return 0;
     }
     gfx_forget();
@@ -255,7 +265,9 @@ void *port_store_tail(int size, int heap, const char *name, int line)
 /* at the end of the heap, without moving anything; 0 = no place */
 void *port_store_block(int size)
 {
-    void *p = get(0, size);
+    void *p = s_gather ? get(1, size) : 0;
+
+    p = p ? p : get(0, size);
 
     p = p || s_far != OPEN ? p : get(2, size);
     if (!p && fast_drop()) {
@@ -628,21 +640,28 @@ static int part_out(int i, uptr begin, uptr end, int place)
     return swap_put(place, (void *)s_part[i].from, s_part[i].size);
 }
 
-/* a menu opens: nothing in there is drawn while it is */
-static void far_out(void)
+static void all_read(void)
 {
-    int i, wrong;
+    int i;
 
-    fast_drop();
-    if (s_far == CLOSED) {
-        return;
-    }
     for (i = 0; i < 100; i++) {
         if (g_CacheHandleList[i]->payload != 0 && g_CacheHandleList[i]->notYet) {
             Ch_ReadSync(0);
             break;
         }
     }
+}
+
+/* a menu opens: nothing in there is drawn while it is */
+static void far_out(void)
+{
+    int wrong;
+
+    fast_drop();
+    if (s_far == CLOSED) {
+        return;
+    }
+    all_read();
     Ch_MemRelinkBack(&g_SgMemHeaps[2]);
     wrong = part_out(1, BATTLE, far_end(), SWAP_PACKETS) != 0 || part_out(0, FAR, FAR_END, SWAP_MENUS) != 0;
     if (wrong) { /* the stick is full or not there: all of it has to go to the heap */
@@ -674,9 +693,49 @@ static void far_in(void)
     g_SgMemHeaps[2].flag01 = 1;
     port_packets_short = 1;
     s_far = OPEN;
-    while (s_laters > 0) {
-        Sg_MemFree(s_later[--s_laters], -1);
+}
+
+/* parts.c: a place for a program of the open menu, 0 = there is none */
+void *port_code_place(int bytes)
+{
+    const uptr at = (s_state == CLOSED ? TK_FRAME_BACKUP_ADDR : STORE) + s_codes * CODE_MOST;
+
+    if (!s_menuOpen || s_codes == CODES || bytes > CODE_MOST) {
+        return 0;
     }
+    if (s_state == CLOSED) { /* the PS2's menus keep the picture there; the port has it elsewhere (src/gfx_ge.c) */
+        s_code[s_codes++] = 0;
+        return (void *)at;
+    }
+    if (s_state != OPEN || s_begin != STORE || !swap_on()) {
+        return 0;
+    }
+    fast_drop();
+    all_read();
+    bytes = (bytes + 511) & ~511;
+    if (swap_put(SWAP_CODE + s_codes, (void *)at, bytes) != 0) {
+        return 0;
+    }
+    s_code[s_codes++] = bytes;
+    g_SgMemHeaps[1].flag01 = 0;
+    return (void *)at;
+}
+
+void lazy_menu_closed(void); /* src/parts.c */
+
+static void code_out(void)
+{
+    if (s_codes == 0) {
+        return;
+    }
+    lazy_menu_closed();
+    while (s_codes > 0) {
+        s_codes--;
+        if (s_code[s_codes] != 0 && swap_get(SWAP_CODE + s_codes, (void *)(STORE + s_codes * CODE_MOST), s_code[s_codes]) != 0) {
+            host_fatal("The swap file on the memory stick cannot be read.");
+        }
+    }
+    g_SgMemHeaps[1].flag01 = s_state != CLOSED;
 }
 
 /* Sg_MemFree: 1 = the block is in the swap file, and is freed when it comes back */
@@ -714,6 +773,8 @@ int port_store_close(void)
 }
 
 /* who needs that memory now; a place or a battle with effects has closed it long before */
+void port_store_left(void);
+
 static void empty_it(const char *what)
 {
     if (!port_store_close()) {
@@ -723,6 +784,7 @@ static void empty_it(const char *what)
 
 void port_store_need(const char *what)
 {
+    port_store_left();
     if (!port_battle_store) { /* an effect does not reach that one */
         empty_it(what);
     }
@@ -815,6 +877,7 @@ static void fast_more(void)
 /* at the end of each picture: nothing reads a file then */
 void port_store_step(void)
 {
+    port_store_left();
     if (s_state == CLOSING && port_store_close() && !s_battle && s_room) {
         open_it();
     }
@@ -843,14 +906,47 @@ static void leave(void)
     }
 }
 
-/* a battle begins */
+/* A battle begins. First its own tables come: the largest, 324 KB for the effects, has to be there while the place is still seen (the picture that breaks),
+ * and fits only where the particles were. Then the files go from the other places to what is left (port_store_left): the breaking picture draws from 0x1D00000 on,
+ * far into the menus' memory. The store below that stays for some pictures, until the place's map has gone, and is as large as it can be: no movie comes now. */
+static void grow(void)
+{
+    R0Blk *const last = (R0Blk *)g_SgMemHeaps[1].last, *const end = (R0Blk *)STORE_END - 1;
+
+    if (s_state != OPEN || s_begin != STORE || s_end >= STORE_END) {
+        return;
+    }
+    *end = *last;
+    end->next = last;
+    last->flags &= ~15;
+    last->end = end;
+    g_SgMemHeaps[1].last = (MemBlk *)end;
+    s_end = STORE_END;
+}
+
 void port_store_leave(void)
 {
     s_battle = host_small();
     if (s_battle) {
         lend_particles();
-        far_close();
+        s_leaving = 1;
+    } else if (!port_battle_store) {
+        leave();
     }
+}
+
+void port_store_left(void)
+{
+    if (!s_leaving) {
+        return;
+    }
+    s_leaving = 0;
+    grow();
+    s_gather = s_state == OPEN && s_begin == STORE;
+    if (!far_close()) {
+        host_log("store: a battle begins, and figures are still in the menus' memory\n");
+    }
+    s_gather = 0;
     if (!port_battle_store) {
         leave();
     }
@@ -999,6 +1095,7 @@ void port_menu_open(void)
         empty_it("a menu");
     }
     far_out();
+    s_menuOpen = 1;
     port_menu_narrow = s_state != CLOSED;
     port_menu_faces = EE_ADDR(0x1C80000);
     if (!port_menu_narrow) {
@@ -1027,10 +1124,46 @@ sptr port_help_memory(int part)
 
 void port_clip_again(void); /* chr/port_clip.c */
 
+extern int g_TkMenuMainMode;
+s8 AtelCheckMenuOtakaraFlag(void);
+int AtelCheckCallbackQue(int queue);
+s32 AtelExecCallbackQue(s32 queue);
+void FileReadMain(void);
+void pace_load(void);
+
+/* The place's map and figures after a battle: the game reads them while the result is shown, and the memory for them is in the swap file and under
+ * the menu until that closes.
+ * So they wait for it. The menu, which otherwise closes when the place is ready, goes first then, and the rest is done behind the last, black picture. */
+int port_figures_waiting;
+
+int port_figures_wait(void)
+{
+    port_figures_waiting = s_far == AWAY && (g_TkMenuMainMode & TK_MENU_MODE_MASK) == TK_MENU_MODE_BTL_END;
+    return port_figures_waiting;
+}
+
+static void read_figures(void)
+{
+    if (!port_figures_waiting) {
+        return;
+    }
+    port_figures_waiting = 0;
+    while (AtelCheckMenuOtakaraFlag() && AtelCheckCallbackQue(0)) {
+        pace_load();
+        FileReadMain();
+        AtelExecCallbackQue(0);
+    }
+}
+
 void port_menu_close(void)
 {
     port_packets_short = port_battle_store;
+    s_menuOpen = 0;
+    code_out();
     far_in();
+    while (s_laters > 0) {
+        Sg_MemFree(s_later[--s_laters], -1);
+    }
     port_packets_short |= s_far == OPEN || s_far == CLOSING;
     port_clip_again();
     if (port_menu_narrow && s_last != g_OpPartHeapBuf) {
@@ -1039,4 +1172,5 @@ void port_menu_close(void)
         pppInitEnv(&g_OpPartHeapMgr, 0, g_OpPartHeapBuf, HEAP_BYTES);
     }
     port_menu_narrow = 0;
+    read_figures();
 }

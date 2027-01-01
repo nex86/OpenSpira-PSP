@@ -456,9 +456,9 @@ PATCHES = {
     ],
     # the picture is complete before the main loop waits
     "src/game/main/sg_main.c": [
-        ("    Cache_SweepBG(1);\n    Ch_MemMove();\n", "    port_store_step();\n    Cache_SweepBG(1);\n    Ch_MemMove();\n"),
+        ("    Cache_SweepBG(1);\n    Ch_MemMove();\n", "    lazy_step();\n    port_store_step();\n    Cache_SweepBG(1);\n    Ch_MemMove();\n"),
         ("    g_SgVCount2++;\n    TkScanControler();", "    g_SgVCount2++;"),
-        ("#include \"ffx/gs_psm.h\"\n", "#include \"ffx/gs_psm.h\"\n#include \"ffx/port_keys.h\"\nvoid port_store_step(void);\n"),
+        ("#include \"ffx/gs_psm.h\"\n", "#include \"ffx/gs_psm.h\"\n#include \"ffx/port_keys.h\"\nvoid port_store_step(void);\nvoid lazy_step(void);\n"),
         ("    v[0] = 10.0f;\n    Sg_ControlMain();\n", "    v[0] = 10.0f;\n    port_step();\n    Sg_ControlMain();\n"),
         ("                TODrawMessageWindow();\n            }\n", "                TODrawMessageWindow();\n            }\n            port_skip_draw();\n"),
         ("        g_SgMenuResult = TOMenuOpen(g_SgMenuPendingId);\n", "        g_SgMenuResult = TOMenuOpen(g_SgMenuPendingId);\n        port_sphere_menu_closed();\n"),
@@ -467,9 +467,9 @@ PATCHES = {
         ("        for (i = 0; i < Sg_GetCurExecFrames(); i++) {\n            Sg_ControlPlayer();\n",
          "        for (i = 0; i < Sg_GetCurExecFrames(); i++) {\n            if (i == 1) {\n                port_pad_seen();\n            }\n            Sg_ControlPlayer();\n"),
         ("        Sg_DrawFilter();\n        sg_AccSetCurrent();\n", "        if (g_SgDispMode == 0) {\n            gfx_scene();\n        }\n        Sg_DrawFilter();\n        sg_AccSetCurrent();\n"),
-        ("                    yiSetCameraMatrix(m1);\n", "                    if (freecam_on) {\n                        freecam_view(m1);\n                    }\n                    yiSetCameraMatrix(m1);\n"),
+        ("                    yiSetCameraMatrix(m1);\n", "                    if (freecam_on) {\n                        freecam_view(m1);\n                    }\n                    if (i == g_SgMainScreenIndex) {\n                        port_view(m1);\n                    }\n                    yiSetCameraMatrix(m1);\n"),
         ("    TkSyncV(2);\n    g_SgFrameCount++;", "    gfx_ready();\n    pace_sync();\n    pace_files();\n    g_SgFrameCount++;"),
-        ("extern s16 g_SgScreenSizeTable[];\n", "extern s16 g_SgScreenSizeTable[];\nextern int pace_on;\nextern volatile int freecam_on;\nvoid freecam_view(float *view);\nvoid gfx_scene(void);\nvoid gfx_ready(void);\nvoid pace_sync(void);\nvoid pace_files(void);\nvoid prof_flush(int part);\n"),
+        ("extern s16 g_SgScreenSizeTable[];\n", "extern s16 g_SgScreenSizeTable[];\nextern int pace_on;\nextern volatile int freecam_on;\nvoid freecam_view(float *view);\nvoid port_view(const float *view); /* port_figure.c */\nvoid gfx_scene(void);\nvoid gfx_ready(void);\nvoid pace_sync(void);\nvoid pace_files(void);\nvoid prof_flush(int part);\n"),
         # with Auto Frameskip each step is one of the game's, however long it took
         ("    if (Sg_GetCurExecFrames() != 1) {\n        g_SgFrameStepFixed = 0x100;", "    if (Sg_GetCurExecFrames() != 1 || pace_on) {\n        g_SgFrameStepFixed = 0x100;"),
         # the game's own meter feeds the port's profiler (src/profile.h), with some more places
@@ -547,6 +547,8 @@ PATCHES = {
         ("    TkMn2InitWork();\n    memset((void *)TK_VRAM_BACKUP_ADDR, 0, TK_WORK_SIZE);\n", "    TkMn2InitWork();\n    port_menu_open();\n"),
         ("    Sg_SetTkAntiEnable(1);\n    if (g_TkMenuMainSaTask != 0) {\n        g_TkMenuMainSaTask->leave.fn();\n    }\n    g_TkMenuMainSaTask = 0;\n}\n\nvoid AtelInitTotal",
          "    Sg_SetTkAntiEnable(1);\n    if (g_TkMenuMainSaTask != 0) {\n        g_TkMenuMainSaTask->leave.fn();\n    }\n    g_TkMenuMainSaTask = 0;\n    port_menu_close();\n}\n\nvoid AtelInitTotal"),
+        ("u32 MenuMain_BusyMask(void) {\n", "extern int port_figures_waiting; /* port_store.c */\n\nu32 MenuMain_BusyMask(void) {\n"),
+        ("        if (AtelIsCallbackQue() != 1) {\n            mask = 0;\n", "        if (AtelIsCallbackQue() != 1 || port_figures_waiting) {\n            mask = 0;\n"),
         ("void TkMenuStart(int request)\n{", "void port_menu_open(void);\nvoid port_menu_close(void);\n\nvoid TkMenuStart(int request)\n{"),
         ("    TkMenuDrawRect(0, 0, MENU_SCREEN_W, MENU_SCREEN_H, color0, color1);\n", "    port_menu_back(color0, color1);\n"),
         ("void TkMenuDrawAll(void)\n{", "void port_menu_back(u32 left, u32 right);\n\nvoid TkMenuDrawAll(void)\n{"),
@@ -623,6 +625,9 @@ PATCHES = {
     # with little memory the two files of a battle's map are read one after the other (game/src/game/yi/port_map.c)
     "src/game/battle/ms_load.c": [
         ("void yiBattleMapReadNB(int, int);\n", "void yiBattleMapReadNB(int, int);\nvoid port_map_read_both(int, int);\nint port_map_read_second(void);\n"),
+        # the place's figures have gone: with little memory the monsters' commands come only now, not while its map and the breaking picture are there
+        ("        AtelEventRemoveForBattle(btl.battleMapNo);\n", "        AtelEventRemoveForBattle(btl.battleMapNo);\n        port_monster_commands(1);\n"),
+        ("void MsActionInit(void);\n", "void MsActionInit(void);\nvoid port_monster_commands(int on);\n"),
         ("                    yiBattleMapReadNB(fld, 0);\n", "                    port_map_read_both(1, fld);\n"),
         ("                    yiFieldMapReadNB(fld, 0);\n", "                    port_map_read_both(0, fld);\n"),
         ("            if ((yiGetRenderStatus() & 0x40) != 0) {\n", "            if ((yiGetRenderStatus() & 0x40) != 0 || port_map_read_second()) {\n"),
@@ -1413,7 +1418,18 @@ PATCHES = {
         ("u8 *MsMenuGetText(int kind, int id, int hira)\n{\n", "u8 *port_words(u8 *text);\n\nu8 *MsMenuGetText(int kind, int id, int hira)\n{\n"),
         ("    return res;\n}\n\nu8 *MsMenuGetHelp(int kind", "    return kind == 3 || kind == 16 || kind == 0 ? port_words(res) : res; /* 0: battle, Lulu */\n}\n\nu8 *MsMenuGetHelp(int kind"),
     ],
+    # the figures of the place may have to wait until the result is closed (port_store.c)
+    "src/game/menu/tk/tk_result.c": [
+        ("static inline void TkBtlEnd_Step(s32 *state, int step, int pad, int rep, int trg)\n{\n",
+         "extern int port_figures_waiting;\n\nstatic inline void TkBtlEnd_Step(s32 *state, int step, int pad, int rep, int trg)\n{\n"),
+        ("        if (AtelCheckMenuOtakaraFlag() == 0) {\n", "        if (AtelCheckMenuOtakaraFlag() == 0 || port_figures_waiting) {\n"),
+    ],
     "src/game/atel/atel_battle.c": [
+        # the place's map and figures wait, if the result of the battle has their memory (port_store.c)
+        ("int Atel_BattleEndMapStep(s32 *state)\n{\n", "int port_figures_wait(void);\n\nint Atel_BattleEndMapStep(s32 *state)\n{\n"),
+        ("        ATEL_TRACE(g_AtelTraceReadFieldTex, TkGetNowEventJumpMapNo());\n", "        if (port_figures_wait()) {\n            break;\n        }\n        ATEL_TRACE(g_AtelTraceReadFieldTex, TkGetNowEventJumpMapNo());\n"),
+        ("int Atel_ChrRegCallback(s32 *st)\n{\n    int ret;\n    EvGameState *saved = AtelChangeCurrentCtrl(ATEL_EVENT_CTRL);\n\n",
+         "int Atel_ChrRegCallback(s32 *st)\n{\n    int ret;\n    EvGameState *saved;\n\n    if (port_figures_wait()) {\n        return 0;\n    }\n    saved = AtelChangeCurrentCtrl(ATEL_EVENT_CTRL);\n"),
         ("#include \"ffx/atel_expansion.h\"\n", "#include \"ffx/atel_expansion.h\"\n#include \"ffx/port_keys.h\"\n"),
         ("int TkCheckSoftWareReset(void)\n{\n"
          "    enum { RESET_BUTTONS = OP_PAD_SELECT | OP_PAD_START | OP_PAD_L1 | OP_PAD_R1 | OP_PAD_L2 | OP_PAD_R2 };\n    int ret = 1;\n"
@@ -1423,12 +1439,13 @@ PATCHES = {
          "    int i;\n\n    if (port_reset) {\n        return 1;\n    }\n#ifndef FFX_TARGET_JP\n"),
         # game/src/game/chr/port_memory.c: the last character is as before the battle
         ("        g_AtelCurCtrlWork->ucRecoveryFrames = 3;\n        ret = 1;\n", "        g_AtelCurCtrlWork->ucRecoveryFrames = 3;\n        port_copies_free();\n        ret = 1;\n"),
-        ("Chr *Ch_WorkSwap(Chr *pool);\n", "Chr *Ch_WorkSwap(Chr *pool);\nvoid port_copies_free(void);\n"),
+        ("Chr *Ch_WorkSwap(Chr *pool);\n", "Chr *Ch_WorkSwap(Chr *pool);\nvoid port_copies_free(void);\nint port_actor_left(int i); /* port_leave.c */\n"),
+        ("        w->flags34.w &= ~ATEL_ACTOR_BATTLE_RESUMED;\n        if (w->bindingType != ATEL_BIND_CHARACTER) {\n", "        w->flags34.w &= ~ATEL_ACTOR_BATTLE_RESUMED;\n        if (w->bindingType != ATEL_BIND_CHARACTER || port_actor_left(i)) {\n"),
         ("    AtelSetEventJumpNoFade(0x17, 0);\n", "    port_reset_done();\n    AtelSetEventJumpNoFade(0x17, 0);\n"),
     ],
     "src/game/battle/ms_battle.c": [
-        ("void MsBattleExe(int flag, int field, int enc, int grp)\n{", "void port_battle_effects(void); /* ms_effect_common.c */\nvoid port_store_leave(void);\nvoid port_store_back(void);\n\nvoid MsBattleExe(int flag, int field, int enc, int grp)\n{"),
-        ("        MsBtlChrGetMem();\n", "        port_battle_effects();\n        port_monster_commands(1);\n        MsBtlChrGetMem();\n"),
+        ("void MsBattleExe(int flag, int field, int enc, int grp)\n{", "void port_actors_leave(void); /* port_leave.c */\nvoid port_battle_effects(void); /* ms_effect_common.c */\nvoid port_store_leave(void);\nvoid port_store_left(void);\nvoid port_store_back(void);\n\nvoid MsBattleExe(int flag, int field, int enc, int grp)\n{"),
+        ("        MsBtlChrGetMem();\n        MsBtlGetItemMem();\n        MsNumberGetMem();\n", "        port_actors_leave();\n        port_battle_effects();\n        MsBtlChrGetMem();\n        MsBtlGetItemMem();\n        MsNumberGetMem();\n        port_store_left();\n"),
         # the monsters' commands: with little memory only in battles
         ("extern s32 g_MsVideoMode;\n", "extern s32 g_MsVideoMode;\nint host_small(void);\nvoid port_monster_commands(int on);\n"),
         ("int MsBattlePreloadMenuText(int idx) {\n",

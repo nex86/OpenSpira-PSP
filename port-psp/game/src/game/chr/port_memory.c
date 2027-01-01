@@ -104,15 +104,39 @@ void port_pool_begin(void)
     }
 }
 
+static s32 in_pool(const Chr *chr) { return chr >= g_ChrPool && chr < g_ChrPool + g_ChrPoolCount; }
+
+/* The copies come while the place's map is still there, with the battle's tables: then nothing is left. So they are in the pool's own places that no figure has,
+ * from the end, and not active; the game takes them from the beginning. FIGURES of them stay for it: a battle has far fewer */
+#define FIGURES 48
+
+static Chr *unused_place(void)
+{
+    s32 i, k;
+
+    for (i = g_ChrPoolCount - 1; i >= FIGURES; i--) {
+        for (k = 0; k < g_ChrPoolCount && copies()[k] != &g_ChrPool[i]; k++) {
+        }
+        if (!g_ChrPool[i].active && k == g_ChrPoolCount) {
+            return &g_ChrPool[i];
+        }
+    }
+    return 0;
+}
+
 Chr *port_copy(Chr *chr)
 {
-    const s32 i = chr - g_ChrPool;
+    Chr **const copy = &copies()[chr - g_ChrPool];
 
-    if (copies()[i] == 0) {
-        copies()[i] = user_mallocTail(sizeof(Chr), 6, (u8 *)"copy", -1); /* it cannot move: at the end, where it does not divide the memory of the map */
+    if (*copy == 0) {
+        *copy = unused_place();
     }
-    *copies()[i] = *chr;
-    return copies()[i];
+    if (*copy == 0) {
+        *copy = user_mallocTail(sizeof(Chr), 6, (u8 *)"copy", -1); /* it cannot move: at the end, where it does not divide the memory of the map */
+    }
+    **copy = *chr;
+    (*copy)->active = 0;
+    return *copy;
 }
 
 void port_copies_free(void)
@@ -120,7 +144,9 @@ void port_copies_free(void)
     s32 i;
 
     for (i = 0; port_small_figures && g_ChrPool != 0 && i < g_ChrPoolCount; i++) {
-        user_free(copies()[i], 6);
+        if (!in_pool(copies()[i])) {
+            user_free(copies()[i], 6);
+        }
         copies()[i] = 0;
     }
 }
@@ -150,7 +176,7 @@ void port_figures_report(void)
     }
     pool = Sg_MemGetSize((u8 *)g_ChrPool);
     for (i = 0; port_small_figures && i < g_ChrPoolCount; i++) {
-        pool += Sg_MemGetSize((u8 *)copies()[i]);
+        pool += in_pool(copies()[i]) ? 0 : Sg_MemGetSize((u8 *)copies()[i]);
     }
     host_log("heap: %d figures: bones %d KB, curves %d KB, vertices %d KB (%d KB of models with cloth; %d models for the CPU), pool %d KB\n", figures,
              bones >> 10, curves >> 10, vectors >> 10, cloth >> 10, with, pool >> 10);

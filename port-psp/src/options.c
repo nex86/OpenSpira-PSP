@@ -238,7 +238,7 @@ static const Option s_options[OPTIONS] = {
     [OPT_ASSETS] = { "Use PSP adapted graphics", "psp_assets", &psp_bin_on, 2, SWITCH, .text = assets_help },
     [OPT_SMALL] = { "Use PSP optimized assets", "psp_optimized", &option_optimized, 2, SWITCH, .text = small_help },
     [OPT_SWAP] = { "Use a swap file", "swap_file", &option_swap, 2, SWITCH,
-        .help = "swap.bin on the memory stick, 12 MB: memory that is seldom used goes there, also during standby. Off: large places can stop. From the next start of the game on." },
+        .help = "swap.bin on the memory stick, 13 MB: memory that is seldom used goes there, also during standby. Off: large places can stop. From the next start of the game on." },
     [OPT_MOVIES] = { "Movies", "movies_", &movie_file_set, 2, NAMES("PS2 (disc)", "HD Remaster"), NAMES("iso", "hd"), .text = movies_help },
     [OPT_MASTER] = { "Master", "sound_master", &snd_master, 11, 0, 0, .changed = snd_levels, .help = "Volume of everything." },
     [OPT_MUSIC] = { "Music", "sound_music", VOLUME(0), .help = "Volume of the music." },

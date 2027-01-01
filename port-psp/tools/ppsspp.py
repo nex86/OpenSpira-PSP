@@ -490,6 +490,15 @@ def main():
                     continue
                 m = d.send("memory.read", address=base + int(at, 16), size=int(n or 64))
                 print(at, base64.b64decode(m.get("base64", "")).hex(" ", 4) or m)
+            elif k == "next":  # next:<room>:<field>:<scene>: after the line battle: there, and the next battle as many frames later. NM=<psp-nm's list>: symbols.txt has no data
+                room, field, scene = v.split(":")
+                listed = [l.split() for l in open(os.environ["NM"]) if len(l.split()) == 3]
+                def near(symbol, by):  # several files have statics with these names: src/debug.c's
+                    to = next(int(l[0], 16) for l in listed if l[2] == by)
+                    return name.base + min((int(l[0], 16) for l in listed if l[2] == symbol), key=lambda x: abs(x - to))
+                for symbol, by, new in (("s_field", "debug_frames", field.encode().ljust(8, b"\0")), ("s_scene", "debug_frames", struct.pack("<i", int(scene))),
+                                        ("s_entry", "debug_frames", bytes(4)), ("s_map", "s_battleFrame", struct.pack("<i", int(room))), ("s_tries", "debug_frames", struct.pack("<i", 250))):
+                    d.send("memory.write", address=near(symbol, by), base64=base64.b64encode(new).decode())
             elif k in ("off", "on"):  # off:<function> makes it return at once, on:<function> undoes that: which one draws this?
                 at = name.base + name.a[name.n.index(v)]
                 if k == "off":

@@ -40,6 +40,8 @@ def part(e):
     image, out = e.d[code[4]:code[4] + code[5]], []
     word = lambda a: struct.unpack_from("<I", image, a)[0]
     low = lambda a: (word(a) & 0xFFFF ^ 0x8000) - 0x8000
+    if any(w & 0xFC000000 == 0xD4000000 for w in struct.unpack("<%dI" % (len(image) // 4), image[:len(image) & ~3])):
+        sys.exit("%s: lvl.q or lvr.q, which src/ulv.c does not reach there" % e.path)
     for h in e.sections:
         if h[1] != 9 or e.sections[h[7]] != code:
             continue

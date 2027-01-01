@@ -104,7 +104,7 @@ steht dort „Saved: logs/frame_….dump“ mit der Größe (etwa 30 MB), und da
 Spieldaten mit dem Häkchen „PSP-1000 mode“ vorbereiten. Alles hier lief bisher nur im Emulator mit 32 MB.
 - Seit 0.1.13: Titelbilder da? Figuren und Waffen im Vorspann? Schrift lesbar? Läuft er am Lagerfeuer weiter? In `openspira.log` muss stehen: `ulv.q: … $f28 was spoiled: yes before, no now`.
 - Startet das Programm, kommt das Titelbild, kann man ein neues Spiel beginnen? `startup.log` und `openspira.log` aufheben.
-- Liegt danach `swap.bin` (12 MB) im Ordner des Programms? Wie lange dauern Menü auf und zu, Raumwechsel und Kampfbeginn in Sekunden?
+- Liegt danach `swap.bin` (12,5 MB) im Ordner des Programms? Wie lange dauern Menü auf und zu, Raumwechsel und Kampfbeginn in Sekunden?
 - Standby im Raum, im Menü und im Kampf, je einmal, dann weiterspielen.
 - Namenstastatur, Speichern und Laden mit den Listen der PSP. Ein Originalfilm und ein HD-Film ganz.
 - Große Orte: Stille Ebene, Bikanel, Blitzball in Luca; mindestens ein Boss und eine Beschwörung bis zum Ende.

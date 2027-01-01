@@ -76,7 +76,7 @@ THE PSP-1000 (experimental)
   It is the same program as for the other PSPs. It sees which PSP it runs on and saves memory only on a PSP-1000: figures, places and effects have smaller
   textures, much is read only when it is needed, and HD movies have 65,536 colors. Loading may take longer, and in battles with many
   different sounds a few are missing.
-  "Use a swap file" (launcher, for the PSP-1000 only, on as usual) makes the file swap.bin (12 MB) in OpenSpira's folder. Memory that is seldom used goes
+  "Use a swap file" (launcher, for the PSP-1000 only, on as usual) makes the file swap.bin (13 MB) in OpenSpira's folder. Memory that is seldom used goes
   there, also during standby. Without it, large places can stop with the message "This place needs more memory than is left". The file has parts of the
   game in it: do not publish it. It can be deleted while OpenSpira does not run.
   Since 0.1.6 places with moving textures or a large landscape run faster where memory is free.
@@ -170,7 +170,8 @@ IF IT STOPS
 
 THIS VERSION
   This is a development version, made for the PSP-2000 and PSP-3000. The PSP-1000 is experimental, the PSP Go, the PSP Street and the PS Vita are untested.
-  0.1.6 replaces 0.1.1.27, which was online for a short time. ffxprep.exe goes by the time of the build, not by the number.
+  New in 0.1.7: faces and clothes that the camera comes close to are drawn correctly, also in scenes and right after a cut. On a PSP-1000 the game has more
+  memory for battles, and the swap file has 13 MB. ffxprep.exe goes by the time of the build, not by the number.
   Measured on a real PSP-3000 at 333 MHz: about 35 rooms, three battles and six summons. Most of them reach 27 to 30 pictures a second, the camp fire at the
   beginning 25; some summons and heavy battles drop to about 20 for a moment. All other rooms and battles were tried only in an emulator.
   Standby: up to version 0.1.3 the game sometimes stopped with a fault after it. The likely cause is removed, but that is not confirmed on a PSP yet: save

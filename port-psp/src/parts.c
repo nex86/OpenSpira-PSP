@@ -1,6 +1,7 @@
 /* See parts.h. */
 #include "parts.h"
 #include "disc.h"
+#include "ee_mem.h"
 #include "ge_dump.h"
 #include "host.h"
 #include "options.h"
@@ -22,9 +23,13 @@ extern const char build_time[]; /* made by the Makefile */
 extern const uint32_t overlay_build;
 
 static SceUID s_block[PARTS];
+static uint32_t s_bytes[PARTS];
 
-/* 0 = it is not there; the log has the reason */
-static const void *load(int n)
+void *port_code_place(int bytes); /* game/src/game/port_store.c */
+
+#define HOSTED -2 /* in the game's memory */
+
+const void *part_load(int n)
 {
     Tail t;
     char path[300];
@@ -41,11 +46,15 @@ static const void *load(int n)
     }
     /* the relocations lie behind the part for a moment */
     size = t.part[n].memory > t.part[n].code + t.part[n].relocs ? t.part[n].memory : t.part[n].code + t.part[n].relocs;
-    s_block[n] = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "part", PSP_SMEM_High, size, NULL);
-    to = s_block[n] >= 0 ? sceKernelGetBlockHeadAddr(s_block[n]) : 0;
+    to = n >= PART_LAZY && host_small() ? port_code_place(size) : 0;
+    s_block[n] = to ? HOSTED : sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "part", ee_heap && host_small() ? PSP_SMEM_Low /* in the gaps */ : PSP_SMEM_High, size, NULL);
+    s_bytes[n] = size;
+    if (s_block[n] >= 0) {
+        to = sceKernelGetBlockHeadAddr(s_block[n]);
+    }
     if (!to || host_pread(fd, t.part[n].at, to, t.part[n].code + t.part[n].relocs) != (int)(t.part[n].code + t.part[n].relocs)) {
         host_log("parts: no memory for part %d, or it cannot be read\n", n);
-        if (to) {
+        if (to && s_block[n] != HOSTED) {
             sceKernelFreePartitionMemory(s_block[n]);
         }
         host_close(fd);
@@ -70,11 +79,75 @@ static const void *load(int n)
     return to;
 }
 
-static void drop(int n) { sceKernelFreePartitionMemory(s_block[n]); }
+void part_drop(int n) { sceKernelFreePartitionMemory(s_block[n]); }
+
+/* ---------------------------------------------------------------- code of the game that is loaded when it is called */
+
+Lazy lazy[PARTS - PART_LAZY];
+static volatile int s_loading;
+static int s_idle[PARTS - PART_LAZY];
+
+/* lazy.S: returns where it is */
+const void *lazy_load(Lazy *l)
+{
+    const int n = l - lazy;
+    uint32_t start;
+
+    while (s_loading) { /* another thread of the game wants one, too */
+        sceKernelDelayThread(500);
+    }
+    if (!l->at) {
+        s_loading = 1;
+        start = host_time_us();
+        l->at = part_load(PART_LAZY + n);
+        s_loading = 0;
+        if (!l->at) {
+            host_fatal("This place needs more memory than is left, for a menu's program.");
+        }
+        host_log("parts: %d came, %s, %u KB, %u ms; %d KB free\n", n, s_block[PART_LAZY + n] == HOSTED ? "in the store" : "beside the game", (unsigned)s_bytes[PART_LAZY + n] >> 10, (unsigned)(host_time_us() - start) / 1000,
+                 (int)sceKernelTotalFreeMemSize() >> 10);
+    }
+    l->used = 1;
+    s_idle[n] = 0;
+    return l->at;
+}
+
+/* port_store.c: what is in the game's memory goes */
+void lazy_menu_closed(void)
+{
+    int n;
+
+    for (n = 0; n < PARTS - PART_LAZY; n++) {
+        if (lazy[n].at && s_block[PART_LAZY + n] == HOSTED) {
+            lazy[n].at = 0;
+        }
+    }
+}
+
+void lazy_step(void)
+{
+    int n;
+
+    for (n = 0; n < PARTS - PART_LAZY && host_small(); n++) {
+        if (!lazy[n].at || s_block[PART_LAZY + n] == HOSTED) {
+            continue;
+        }
+        s_idle[n] = lazy[n].used ? 0 : s_idle[n] + 1;
+        lazy[n].used = 0;
+        if (s_idle[n] == 40 && !host_thread_inside((uint32_t)lazy[n].at, s_bytes[PART_LAZY + n])) {
+            lazy[n].at = 0;
+            part_drop(PART_LAZY + n);
+            host_log("parts: %d went\n", n);
+        } else if (s_idle[n] >= 40) {
+            s_idle[n] = 0;
+        }
+    }
+}
 
 /* ---------------------------------------------------------------- the debugging connection */
 
 int debug_way, debug_net_profile, debug_usb_kind;
+void (*debug_leave)(void);
 char debug_text[120], debug_code[16], debug_net_address[16]; /* the address instead of the connection's own */
 volatile int debug_net_anew;
 static volatile int s_runs;
@@ -89,11 +162,11 @@ static int debug_thread(SceSize size, void *args)
         sceKernelDelayThread(700000); /* the player may only pass this choice */
         way = debug_way;
         if (way >= DEBUG_USB) {
-            const DebugPart *part = load(PART_DEBUG);
+            const DebugPart *part = part_load(PART_DEBUG);
 
             if (part) {
                 (way == DEBUG_WLAN ? part->wlan : part->usb)();
-                drop(PART_DEBUG);
+                part_drop(PART_DEBUG);
             } else {
                 strcpy(debug_text, "Not possible: there is not enough memory, or files of another version.");
                 while (debug_way == way) { /* the reason stays in the menu until the player switches it off */
@@ -158,14 +231,14 @@ void shot_step(void)
     static const ShotPart *part;
 
     if (shot_wanted && !part) {
-        part = load(PART_SHOT);
+        part = part_load(PART_SHOT);
         if (!part) {
             shot_wanted = 0;
             osd_message("Not enough memory for a screenshot here.");
         }
     }
     if (part && !part->step()) {
-        drop(PART_SHOT);
+        part_drop(PART_SHOT);
         part = 0;
     }
 }
@@ -173,14 +246,14 @@ void shot_step(void)
 void ge_dump_step(void)
 {
     if (ge_dump_wanted && !s_dump) {
-        s_dump = load(PART_DUMP);
+        s_dump = part_load(PART_DUMP);
         if (!s_dump) {
             ge_dump_wanted = 0;
             osd_message("Not enough memory for a framedump here.");
         }
     }
     if (s_dump && !s_dump->step()) {
-        drop(PART_DUMP);
+        part_drop(PART_DUMP);
         s_dump = 0;
     }
 }

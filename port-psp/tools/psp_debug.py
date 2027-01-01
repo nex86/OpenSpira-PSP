@@ -355,6 +355,8 @@ class Psp:
                 self.session, self.position = w[1], int(w[2])
             elif w[0] == "reply":
                 self.left = int(w[1])
+            elif w[0] == "wait":  # it still works, e.g. checks a large file
+                continue
             else:  # ok, error
                 self.end = " ".join(w)
                 self.ends.append(self.end)

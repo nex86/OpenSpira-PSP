@@ -1,5 +1,6 @@
 /* Loads the initialized data of the PS2 executable from the user's disc into ee_mem and turns its addresses into host addresses. */
 #include "ee_mem.h"
+#include "parts.h"
 #include "disc.h"
 #include "host.h"
 #include <pspkernel.h>
@@ -12,7 +13,7 @@ unsigned char ee_hw[0x12000] __attribute__((aligned(64))); /* more is not kept: 
 #define WORK 0x800000u
 #define HEAP_SIZE (17 << 20)
 #define WORK_SIZE (2 << 20)
-#define SMALL_REST (192 << 10) /* a PSP-1000: what stays free for threads of the game and the parts of the program that are loaded when they are used */
+#define SMALL_REST (96 << 10) /* a PSP-1000: what stays free for threads of the game and the parts of the program that are loaded when they are used */
 #define SMALL_LEAST (3 << 20)
 
 unsigned char *ee_heap, *ee_heapEnd, *ee_work;
@@ -77,6 +78,7 @@ int ee_load(void)
     char name[20];
     uint32_t sector, size;
     unsigned int off, i, *w, wrong = 0;
+    const TablePart *t;
 
     memset(ee_spr, 0, 0x4000);
     for (i = 0; i < (unsigned)game_region_count; i++) {
@@ -100,22 +102,26 @@ int ee_load(void)
     size = DATA_HI - DATA_LO;
     if (disc_pread((int64_t)sector * 2048 + w[1] + (DATA_LO - 0x100000), ee_mem + (DATA_LO - EE_LO), size) != (int)size)
         return -1;
-    for (i = 0; i < (unsigned)ee_func_ref_count; i++) {
-        unsigned int *p = (unsigned int *)(ee_mem + (ee_func_refs[i].at - EE_LO));
+    t = part_load(PART_TABLE);
+    if (!t)
+        return -1;
+    for (i = 0; i < (unsigned)*t->func_count; i++) {
+        unsigned int *p = (unsigned int *)(ee_mem + (t->funcs[i].at - EE_LO));
 
-        if (*p != moved(ee_func_refs[i].value)) {
+        if (*p != moved(t->funcs[i].value)) {
             wrong++;
             continue;
         }
-        *p = (unsigned int)ee_func_refs[i].host;
+        *p = (unsigned int)t->funcs[i].host;
     }
-    for (i = 0; i < (unsigned)ee_data_ref_count; i++) {
-        unsigned int *p = (unsigned int *)(ee_mem + (ee_data_refs[i] - EE_LO));
+    for (i = 0; i < (unsigned)*t->data_count; i++) {
+        unsigned int *p = (unsigned int *)(ee_mem + (t->data[i] - EE_LO));
 
         *p = ee_host(*p);
     }
-    host_log("%s: %d function and %d data addresses set, %u unexpected\n", region_info(ee_region)->file, ee_func_ref_count - wrong,
-             ee_data_ref_count, wrong);
+    host_log("%s: %d function and %d data addresses set, %u unexpected\n", region_info(ee_region)->file, *t->func_count - wrong,
+             *t->data_count, wrong);
+    part_drop(PART_TABLE);
     return wrong ? -1 : 0;
 }
 

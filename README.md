@@ -24,7 +24,15 @@
 > [!NOTE]
 > This is a development version, so expect bugs. **No copyrighted game data is included**; you need your own disc.
 
-## What is new in 0.1.6
+## What is new in 0.1.7
+
+- **Fixed: faces and clothes that the camera comes close to.** In places with water, hidden parts such as the inside of the mouth were drawn over the face, also in scenes. After a cut to a near figure the first picture is right now, too
+- **PSP-1000: more memory for the game**, so battles are less likely to stop. The menus are in the memory only while they are open, and a battle puts away what belongs to the place before it. Textures there can be a little softer
+- **PSP-1000: debugging over USB**: a restart could switch the PSP off. The likely cause is removed, this is not confirmed yet
+
+The fixes were tried in an emulator; the one for near figures is not confirmed on a real PSP yet.
+
+## What was new in 0.1.6
 
 - **Experimental support for the PSP-1000**, with the same program as for the other models ([more](#psp-1000-experimental))
 - **PSP Go, PSP Street (E1000) and PS Vita**: prepared for, **untested** ([more](#psp-go-psp-street-and-ps-vita-untested))
@@ -169,7 +177,7 @@ The PSP-1000 has only half the memory of the later models. OpenSpira sees which 
 - **Crashes because of too little memory are still possible**, above all in large places and big battles. Save often.
 - **It is slower** than on the other models. Loading can take longer, figures and places have softer textures, and in some battles a few sounds are missing.
 - **Prepare the memory stick with "PSP-1000 mode"** in the `ffxprep.exe` of this version. Without it the game does not have the smaller assets that it needs.
-- **Leave "Use a swap file" switched on** (launcher). It makes `swap.bin` (12 MB) in OpenSpira's folder for memory that is seldom used. The file has parts of the game in it: do not share it.
+- **Leave "Use a swap file" switched on** (launcher). It makes `swap.bin` (13 MB) in OpenSpira's folder for memory that is seldom used. The file has parts of the game in it: do not share it.
 - **Switch off plugins** that you do not need. The memory check at the start shows them in red.
 
 If it stops, please open an issue with the place in the game and the file `crash.log` or `hang.log` from `OPENSPIRA/logs`.
@@ -208,7 +216,7 @@ It changes nothing on the PSP. The list of the modules needs a custom firmware f
 
 ## Source code
 
-This repository holds the source code of the port, the same files as in `OpenSpira-PSP-0.1.6-source.zip`:
+This repository holds the source code of the port, the same files as in `OpenSpira-PSP-0.1.7-source.zip`:
 
 | Folder | Contents |
 |---|---|

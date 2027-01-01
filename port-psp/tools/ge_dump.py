@@ -537,7 +537,8 @@ def main():
             data, pages = np.frombuffer(p[4], np.uint8), np.zeros((512, 8192), np.uint8)
             thin = [i for i in range(512) if i < 0xD0 or 0x108 <= i < 0x170]
             pages[thin, 3::4] = data[:len(thin) * 2048].reshape(-1, 2048)
-            full = data[len(thin) * 2048:].reshape(-1, 8192)
+            lent = b"".join(q[4] for q in parts if q[0] == "gs_lent" and q[3] == p[3])  # the first of those, with the swap file
+            full = np.concatenate([np.frombuffer(lent, np.uint8), data[len(thin) * 2048:]]).reshape(-1, 8192)
             pages[[i for i in range(512) if i not in thin]] = full[:512 - len(thin)]
             for k, i in enumerate(places):
                 if i >= 0:

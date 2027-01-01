@@ -26,6 +26,7 @@ int host_thread_create(void (*entry)(void *), int priority, int stack, const cha
 int host_thread_start(int id, void *arg);
 void host_thread_delete(int id); /* ends it, too */
 int host_thread_self(void);
+int host_thread_inside(uint32_t from, uint32_t bytes); /* of the game's tasks (psp_thread.c) */
 void host_thread_priority(int id, int priority);
 void host_delay(int us);
 uint32_t host_time_us(void);
@@ -97,6 +98,7 @@ int debug_step(int frames);                          /* these frames, then it st
 enum { DEBUG_OFF, DEBUG_STICK, DEBUG_USB, DEBUG_WLAN }; /* all record to the memory stick (record.c), the last two have a connection to a PC */
 extern int debug_way, debug_net_profile;             /* the player's choices; profile: the PSP's connections from 0 */
 extern int debug_usb_kind;                           /* see usblink/usblink.h */
+extern void (*debug_leave)(void);                    /* before the program ends, if it is there: the USB port is given back */
 extern char debug_text[120];                         /* what the connection does now, for the menu */
 extern char debug_code[16], debug_net_address[16];
 void debug_switch(void);                             /* debug_way has changed */

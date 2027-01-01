@@ -4,6 +4,8 @@
 #include "gfx_int.h"
 #include "ge_dump.h"
 #include "crash.h"
+#include "lent.h"
+#include "swap.h"
 #include "ee_mem.h"
 #include "plan.h"
 #include <stdlib.h>
@@ -106,6 +108,10 @@ static const Layout *layout(int psm)
 static int s_compact;
 static uint8_t *s_pageAt[PAGES], s_thin[PAGES]; /* only if s_compact: where the page is, and is it thin? */
 static uint8_t *s_wholePages;
+/* With the swap file some of the pages that are not thin lie in the memory that the system lends (lent.h): the textures there have less, the game has more. They cannot
+ * be made again, so for a dialog and a standby they go to the swap file. */
+#define LENT_PAGES 64
+static uint8_t *s_lentPages;                /* 0 = none */
 static int16_t s_wholeOf[WHOLE_PAGES];      /* the page that has it, -1 = none */
 static uint32_t s_wholeCount;               /* how often a page became whole */
 
@@ -116,17 +122,48 @@ static inline uint8_t *thin_block(int b) { return s_pageAt[b >> 5] + (b & 31) * 
 static SELDOM void compact_init(void)
 {
     const int thin = THIN_PAGES * 2048;
-    int i, n = 0;
+    int i, n = 0, lent = 0, size;
 
-    s_mem = plan_memory("GS memory", thin + (PAGES - THIN_PAGES + WHOLE_PAGES) * 8192, PLAN_STAYS);
-    memset(s_mem, 0, thin + (PAGES - THIN_PAGES + WHOLE_PAGES) * 8192);
+    s_lentPages = swap_on() ? lent_memory(LENT_PAGES * 8192) : 0;
+    if (s_lentPages) {
+        memset(s_lentPages, 0, LENT_PAGES * 8192);
+        lent = LENT_PAGES;
+        plan.ring -= LENT_PAGES * 8192;
+    }
+    size = thin + (PAGES - THIN_PAGES + WHOLE_PAGES - lent) * 8192;
+    s_mem = plan_memory("GS memory", size, PLAN_STAYS);
+    memset(s_mem, 0, size);
     for (i = 0; i < PAGES; i++) {
         s_thin[i] = THIN(i);
-        s_pageAt[i] = s_thin[i] ? thin_place(i) : s_mem + thin + n++ * 8192;
+        s_pageAt[i] = s_thin[i] ? thin_place(i) : n < lent ? s_lentPages + n * 8192 : s_mem + thin + (n - lent) * 8192;
+        n += !s_thin[i];
     }
-    s_wholePages = s_mem + thin + n * 8192;
+    s_wholePages = s_mem + thin + (n - lent) * 8192;
     memset(s_wholeOf, -1, sizeof s_wholeOf);
     s_compact = 1;
+}
+
+int mem_lent(void) { return s_lentPages != 0; }
+
+/* the lent memory goes (1) and is there again (0); nobody draws. kept: lent.c has all of it in the swap file, and here it is back */
+SELDOM void mem_lent_keep(int on, int kept)
+{
+    int i;
+
+    if (!s_lentPages || kept) {
+        return;
+    }
+    if (on) {
+        gfx_quiet();
+        swap_put(SWAP_PAGES, s_lentPages, LENT_PAGES * 8192);
+    } else if (swap_get(SWAP_PAGES, s_lentPages, LENT_PAGES * 8192) < 0) { /* lost: who wants one of these blocks looks for its upload again */
+        memset(s_lentPages, 0, LENT_PAGES * 8192);
+        for (i = 0; i < PAGES * 32; i++) {
+            if (s_pageAt[i >> 5] >= s_lentPages && s_pageAt[i >> 5] < s_lentPages + LENT_PAGES * 8192) {
+                s_in[i] = ~s_in[i] | 1;
+            }
+        }
+    }
 }
 
 /* the block of a thin page as it would be in a whole one; good until the next call */
@@ -3103,7 +3140,10 @@ void mem_dump(GeDumpPut *put)
 {
     static const char *const names[2] = { "gs_memory", "gs_thin" }; /* gs_thin, gs_whole: a PSP-1000's form, block_mem() */
 
-    put(names[s_compact], s_mem, s_compact ? THIN_PAGES * 2048 + (PAGES - THIN_PAGES + WHOLE_PAGES) * 8192 : 4 << 20); /* without the uploads that still wait in the game's memory: then s_in is another number than that of the block */
+    put(names[s_compact], s_mem, s_compact ? THIN_PAGES * 2048 + (PAGES - THIN_PAGES + WHOLE_PAGES - (s_lentPages ? LENT_PAGES : 0)) * 8192 : 4 << 20); /* without the uploads that still wait in the game's memory: then s_in is another number than that of the block */
+    if (s_lentPages) {
+        put("gs_lent", s_lentPages, LENT_PAGES * 8192);
+    }
     if (s_compact) {
         put("gs_whole", s_wholeOf, sizeof s_wholeOf);
     }

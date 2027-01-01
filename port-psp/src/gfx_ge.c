@@ -1496,6 +1496,21 @@ void ge_depth_next(void)
     }
 }
 
+/* Something will be w away from the camera in the picture that begins: the scale is right for it from the first one on, see port_view() */
+void gfx_near(float w)
+{
+    float scale = s_eye.fits;
+
+    while (scale > 1 && scale > w * (FITS / 65536)) {
+        scale /= 2;
+    }
+    if (scale != s_eye.fits) {
+        ge_flush();
+        s_eye.fits = scale, s_eye.steady = 0;
+        depth_scale(scale);
+    }
+}
+
 void gfx_scene(void) /* the scene is drawn, nothing over it yet */
 {
     if (gfx_skip || pace_left_out) {
@@ -2307,6 +2322,9 @@ int ge_state(int ctx, int prim)
     set_scissor(gs[R_SCISSOR + ctx]);
     set_test(func, ref);
     ge_set(G_DEPTH_FUNC, depthFunc[BITS(test, 16, 1) ? BITS(test, 17, 2) : 1]);
+    if (s_eye.lost && !noDepth && !(prim & 0x10) && to <= &s_pictures[1] && BITS(test, 16, 3) == 3 && BITS(gs[R_SCISSOR + ctx], 16, 11) >= 511 && BITS(gs[R_SCISSOR + ctx], 48, 11) >= 415) {
+        s_eye.lost = 0; /* a new picture begins with new depths. Rooms with water draw it where the depths are after each scene: no look was taken there, and near faces all had the nearest depth */
+    }
     ge_set(G_DEPTH_MASK, noDepth);
     ge_set(G_MASK, mask);
     set_stencil(test, !(mask >> 31), opaque || BITS(gs[R_FBA + ctx], 0, 1));

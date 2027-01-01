@@ -544,6 +544,11 @@ Prüfungen vom 27.12.2026 (Emulator, 333 MHz, Software-Renderer):
   Jetzt kopiert er sofort, was über `eeGifKick`/`eeGifChain` kommt (`src/ee_sdk.c`), und nur was in jedem Bild wiederkommt, wartet über das Bildende hinaus (`goes_on()` in `src/gfx_mem.c`).
   Gefunden mit einem Framedump der PSP-3000, im Emulator nachgestellt (Räume 63 und 52 im Wechsel). Auf der PSP noch nicht geprüft.
 - **Behoben (28.12.):** In der Auswahl des Sphärobretts lag der Zeiger auf dem ersten Buchstaben. Die Korrektur für den Titel aus `PSP.BIN` galt auch in den Fenstern danach (`port_picture_x()`).
+- **Behoben (02.01.2027), auf der PSP noch zu bestätigen:** Kam die Kamera einer Figur nahe, lag Verdecktes vorn (Mundinneres über der Oberlippe, Zacken in Schulter und Kragen), vom Nutzer
+  auf PSP-1000 und PSP-3000 gemeldet. In Räumen mit Wasser (Raum 71) zeichnet das Spiel nach jeder Szene das Wasserbild dorthin, wo die Tiefe liegt; der Port hielt deshalb auch die Tiefe des
+  nächsten Bildes für verloren und sah nie mehr nach, wie nah etwas ist. Die Streckung blieb auf 8, und alles unter dem Abstand 8 bekam dieselbe Tiefe. Jetzt gilt die Tiefe wieder, sobald
+  das Bild sie löscht (`ge_state`). Nach einem Schnitt auf eine nahe Figur stimmt die Streckung außerdem vom ersten Bild an (`port_view`, `gfx_near`); vorher waren zwei Bilder falsch.
+  Im Emulator mit einer Testkamera 7 bis 9 Einheiten vor Tidus verglichen: vorher Zacken, nachher keine. Räume 71, 95, 349 und ein Kampf (223, 32 und 64 MB) ohne Auffälligkeit.
 - **Behoben (28.12.):** Nach einem Kamerawechsel flackerte die Geometrie kurz. Die Tiefenstreckung fiel dabei auf den gröbsten Stand zurück und sprang einige Bilder lang. Jetzt gilt eine
   feste Nahgrenze (`DEPTH_SCALE` 8 in `src/gfx_ge.c`), die ein Kamerawechsel nicht ändert. Nur wenn etwas näher kommt, geht der Port für mindestens eine Sekunde auf eine gröbere Stufe.
   Preis: Weit Entferntes kann etwas eher flimmern. Im Emulator (Software-Renderer) angesehen: Kampf nagi00, Räume 52 und 87, Hauptmenü, Spielanfang; in allen ohne eine Umschaltung. Die
@@ -688,7 +693,7 @@ Der größte gemessene Bedarf war 5395 KB (Raum 83, dabei 177 KB frei). Woher de
 | Filme | HD-Filme mit 16 Bit je Punkt; der Arbeitsbereich endet bei 0x1E00000 | `src/movie_file.c` |
 | USB, WLAN, Bildschirmfotos | Module, nur geladen, wenn eingeschaltet (alle Modelle) | `debug_link.c` |
 
-**`swap.bin`** (12 MB, im Ordner des Programms, nur PSP-1000): 4 MB Renderer, 1 MB Menübereich, 1 MB Pakete, 6 MB bewegte Texturen. Option „Use a swap file“ im Launcher, Voreinstellung an, gilt ab dem nächsten
+**`swap.bin`** (12,5 MB, im Ordner des Programms, nur PSP-1000): 4 MB Renderer, 1 MB Menübereich, 1 MB Pakete samt Menücode, 6 MB bewegte Texturen, 512 KB Grafikseiten. Option „Use a swap file“ im Launcher, Voreinstellung an, gilt ab dem nächsten
 Spielstart. Aus: große Orte brechen mit einer Meldung ab (geprüft: 65 und 223; Raum 16 läuft). Der Inhalt sind Spieldaten: nie ins Repo oder in ein Paket.
 
 Zum Prüfen: `MODEL=0` in `tools/emulator.py`; Debugzeile `heap` zeigt je Raum den Bedarf und bei einem Abbruch alle großen Blöcke. Ein Abbruch durch zu wenig Speicher sagt „This place needs more memory than is left“.
@@ -706,3 +711,27 @@ Zum Prüfen: `MODEL=0` in `tools/emulator.py`; Debugzeile `heap` zeigt je Raum d
 - Aus den Quellen von Adrenaline (nur gelesen, kein Code übernommen): `kuKernelGetModel()` gibt immer 1 (PSP-2000), ein Programm mit `MEMSIZE=1` bekommt 52 MB. Die unteren 16 MB des Zusatzspeichers gelten als stabil, der obere Teil weniger; OpenSpira braucht ihn. Mit `MEMSIZE=2` gäbe es nur 40 MB, das reicht nicht.
 - Eine frei programmierbare Media Engine gibt es dort nicht. `iopsound` versucht ihren Start deshalb gar nicht erst, die Haupt-CPU macht den Ton. USB-Debugging ist aus, WLAN bleibt.
 - Geprüft nur der Weg im Emulator mit `make PSP_VITA=1`. **Auf keiner echten Vita gelaufen.** Offen: Stabilität des Speichers, Tempo ohne Media Engine, Movies (`mpeg_vsh.prx`), Systemdialoge, Standby.
+
+## PSP-1000: Abbruch beim Kampfbeginn (01.01.2027)
+
+- Gemeldet vom Nutzer, zweimal auf der echten PSP-1000 (Räume 22 und 95, Besaid): „This place needs more memory than is left: 324 KB more“, direkt vor dem Splittereffekt. Im Emulator mit `jump:22 battle:bsil07:0:100` und 32 MB genauso nachgestellt.
+- Ursache: Beim Kampfbeginn wird der Partikelspeicher (496 KB) dem Heap geliehen. Dann kamen zuerst die Figurendateien aus dem Menüspeicher hinein, danach passten die 324 KB Effektdaten (`MsEtEffectRead`) nicht mehr. Die Karte des Ortes (2,8 MB) ist zu dem Zeitpunkt noch da, weil der Splittereffekt das Bild braucht.
+- Jetzt kommen erst die Tabellen des Kampfes, dann die Dateien (`port_store_left`). Sie müssen vor dem Splittereffekt aus dem Menüspeicher weg, denn der zeichnet ab 0x1D00000 bis dort hinein. Solange die Karte noch da ist, liegen sie im Bereich der Filme (bis 0x1D00000), den beim Kampfbeginn niemand braucht.
+- Zweiter Fehler, erst beim gewonnenen Kampf im Emulator gefunden: „147 KB more“ bei der Rückkehr. Das Spiel lädt die Figuren des Ortes schon während der Ergebnisanzeige, der Bereich dafür (1280 KB) liegt dann in `swap.bin`. Jetzt warten sie (`port_figures_wait`), die Anzeige geht zuerst zu, und `read_figures` lädt den Rest hinter dem letzten, schwarzen Bild.
+- Dritter Fehler, auf der echten PSP beim zweiten Kampf ohne Neustart (Raum 95): „1 KB more“ in der Ergebnisanzeige. Auch die Karte wartet jetzt, bis die Anzeige zu ist. Effektpakete überschreiben keine Bewegungen mehr.
+- Raum 223 (Calm Lands, vorher offen) geht: Beim Kampfbeginn entlädt `port_actors_leave` (`port_leave.c`) zuerst Figuren des Ortes, die niemand sieht. Kopien von Figuren liegen in freien Plätzen des Vorrats (`port_memory.c`), die Befehle der Monster kommen erst danach.
+- PSP-2000/3000 unverändert (`host_small()`).
+
+## PSP-1000: mehr Speicher für das Spiel (01.01.2027)
+
+Der Heap des Spiels ist zuletzt von 4928 auf **5440 KB** gewachsen, auf der echten PSP-1000 gemessen. Was dafür getan wurde:
+
+- **Teile des Programms erst bei Bedarf** (`src/parts.c`, `src/lazy.S`, `tools/parts.py`, `tools/lazy.py`): Portmenü, Starttabelle und der Code der Spielmenüs liegen am Ende von `overlays.bin`. Auf 64 MB bleibt ein Teil nach dem ersten Laden da. `OpenSpira.prx` und `overlays.bin` müssen aus demselben Bau sein.
+- Der Code der Spielmenüs (160 KB) bekommt Platz in der Ablage, deren Inhalt so lange in `swap.bin` liegt (`port_code_place`).
+- **512 KB Grafikseiten in den geliehenen 4 MB** (`LENT_PAGES` in `gfx_mem.c`), nur mit Auslagerungsdatei. Der Texturvorrat hat dafür 1296 statt 1808 KB. Diese Seiten lassen sich nicht neu machen, darum gehen sie bei Systemdialogen und Standby in die Datei (`mem_lent_keep`). Tempo auf der PSP-1000 gleich: 110, 95 und 223 im Mittel 29 Bilder je Sekunde.
+- Die 4 MB, die das System für den Standby zurückhält, nutzt der Renderer schon ganz (`lent.c`). Den Standby abzuschalten, brächte keinen Speicher.
+- **Nicht nutzen: Speicherteil 4 (`0x88300000`, 1 MB).** Die Firmware meldet ihn als frei, aber dort liegt ihr Programm für die Media Engine. Gemessen auf der PSP-1000: Solange der Ton die Media Engine hat, ändert sich nichts, beim Start eines HD-Films schreibt die Firmware den Bereich neu. Entscheidung des Nutzers: in Ruhe lassen.
+
+Auf der echten PSP-1000 ohne Neustart hintereinander gewonnen: 223, 95, 22 (Heap 4,9 MB), danach 95, 223 mit 5440 KB. Im Emulator mit 32 MB: Tastatur, Speichern, Spielmenü, nachgestellter Standby. **Offen:** echter Standby, Beschwörungen und große Bosskämpfe auf der PSP-1000.
+
+**Die PSP-1000 ging beim Neustart über USB manchmal aus** (zweimal von fünf am 01.01.2027). Wahrscheinliche Ursache: Beim Verlassen des Programms blieben USB-Port und Treiber aktiv, während die Firmware ihren Kernel neu lädt. Jetzt beendet `debug_leave` (`debug_usb.c`) beides vorher. **Auf dem Gerät noch nicht bestätigt**; ein Emulator hat keinen USB-Port. Ohne USB-Debugging gab es diesen Zustand nicht.

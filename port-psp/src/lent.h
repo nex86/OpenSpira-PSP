@@ -3,6 +3,7 @@
 #pragma once
 
 void lent_init(void);           /* only on a PSP-1000; before the renderer takes its memory */
+void *lent_start(void);         /* all of it, before anybody has a part */
 void *lent_memory(int size);    /* whole lines of the cache; 0 = there are none, or not so many */
 void lent_sleep(int on);        /* as lent_back, for a standby: what is in the memory goes to the swap file and comes back, if there is one (swap.h) */
 void lent_rest(int on);         /* the thread that draws waits for the next picture (1), and goes on (0): only in between can the memory go */

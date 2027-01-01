@@ -75,6 +75,26 @@ static void serve(void)
     host_log("debug: the USB connection has ended\n");
 }
 
+static volatile int s_steps, s_leaving; /* how many of the steps below are done; the program ends */
+
+/* The program ends or starts anew: the firmware must not load its kernel again while the port is active and its driver works. From any thread, also the one of the
+ * connection (the command restart) */
+static void leave(void)
+{
+    int n = s_steps;
+
+    s_leaving = 1;
+    if (n > 4)
+        sceUsbDeactivate(USBLINK_PRODUCT);
+    if (n > 3)
+        sceUsbStop(USBLINK_DRIVER, 0, NULL);
+    if (n > 2)
+        sceUsbStop(PSP_USBBUS_DRIVERNAME, 0, NULL);
+    s_steps = 0;
+    if (n > 2)
+        sceKernelDelayThread(200000); /* the PC sees that the PSP is gone */
+}
+
 void debug_usb(void)
 {
     static const char *const steps[] = { PATH_MODULE("usblink"), "the start of usblink.prx", "the bus", "the driver", "the port" };
@@ -93,13 +113,14 @@ void debug_usb(void)
     argument = s_usb;
     memset(s_usb, 0, sizeof *s_usb);
     s_usb->kind = debug_usb_kind;
+    debug_leave = leave;
     snprintf(path, sizeof path, "%s" PATH_MODULE("usblink"), host_dir());
     if (host_emulator() || host_vita()) {
         strcpy(debug_text, host_vita() ? "Not on a PS Vita: use WLAN." : "Only on a PSP: an emulator has no USB port.");
         i = 0;
         r = -1;
     } else {
-        for (i = 0; i < 5 && chosen(); i++) {
+        for (i = 0; i < 5 && chosen() && !s_leaving; i++) {
             r = i == 0 ? (module = sceKernelLoadModule(path, 0, NULL)) : i == 1 ? sceKernelStartModule(module, sizeof argument, &argument, &status, NULL) :
                 i == 2 ? sceUsbStart(PSP_USBBUS_DRIVERNAME, 0, NULL) : i == 3 ? sceUsbStart(USBLINK_DRIVER, 0, NULL) : sceUsbActivate(USBLINK_PRODUCT);
             if (i == 1 && r >= 0 && status) /* it did not stay */
@@ -109,6 +130,7 @@ void debug_usb(void)
                 host_log("debug: no USB, %s: %08x\n", steps[i], r);
                 break;
             }
+            s_steps = i + 1;
         }
     }
     while (r >= 0 && chosen()) {
@@ -116,13 +138,17 @@ void debug_usb(void)
             serve();
         } else {
             strcpy(debug_text, "Connect the PSP and the PC with the USB cable.");
-            if (!(sceUsbGetState() & PSP_USB_ACTIVATED)) /* standby ends it */
+            if (!s_leaving && !(sceUsbGetState() & PSP_USB_ACTIVATED)) /* standby ends it */
                 sceUsbActivate(USBLINK_PRODUCT);
             sceKernelDelayThread(200000);
         }
     }
     while (chosen()) /* the reason stays in the menu until the player switches it off */
         sceKernelDelayThread(100000);
+    while (s_leaving)
+        sceKernelDelayThread(100000);
+    debug_leave = 0;
+    s_steps = 0;
     while (i-- > 0) {
         switch (i) {
         case 4: sceUsbDeactivate(USBLINK_PRODUCT); break;

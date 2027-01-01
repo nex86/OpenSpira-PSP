@@ -518,6 +518,8 @@ int main(int argc, char **argv)
         ee_memory();
     host_log("start: graphics\n");
     lent_init();
+    if (host_small())
+        swap_init(lent_start());
     gfx_init();
     host_log("start: launcher\n");
     launcher_run();
@@ -528,7 +530,7 @@ int main(int argc, char **argv)
     snd_init();
     if (host_small())
         ee_memory(); /* all that is left */
-    swap_init();
+    swap_init((void *)(uintptr_t)ee_host(0x1D00000)); /* if it was switched on or off in the launcher */
     host_memory_report("before the game");
     crash_game = 1;
     Sg_Main(0, NULL);

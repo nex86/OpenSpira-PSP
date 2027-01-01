@@ -1,6 +1,6 @@
 /* port: on a PSP-1000 the big groups of motions are in the memory only with what begins a motion. The curves of a motion are read from PSP_OPTIMIZED.BIN
  * (ffxprep/Motions.cs) when a figure begins it, and stay until their place is needed for others. They lie in the end of g_OpEffectPacketBuf: the packets
- * of a picture's effects need 19 KB of its 960 (and have 64 here), only the sphere grid fills it with a file, afterwards the motions in use are read again. */
+ * of a picture's effects need 19 KB of its 960, 77 with some attacks (and have 96 here), only the sphere grid fills it with a file, afterwards the motions in use are read again. */
 #include "common.h"
 #include "ffx/chr_cmd.h"
 #include "ffx/atel_chr_cmd.h"
@@ -24,12 +24,13 @@ void ChN_AddEventMgrp(sptr a, int b);
 extern s16 g_ChrRomModuleByKind[];
 
 enum { SCENES = 12 }; /* the disc's module with the motions of the places */
-enum { MAGIC = 'C' | 'L' << 8 | 'I' << 16 | 'P' << 24, FIRST = 0x10000, BYTES = 0xF0000 - FIRST, CLIPS = 64 };
+enum { MAGIC = 'C' | 'L' << 8 | 'I' << 16 | 'P' << 24, FIRST = 0x18000, BYTES = 0xF0000 - FIRST, CLIPS = 64 };
 typedef struct { s32 magic, at, size, curves; } Entry; /* in the group where the motion was */
 typedef struct { s32 at, size, place; u32 turn; u8 *own; } Clip; /* place: in the memory; in its order. turn: when it was begun last. own: some scenes have single motions of up to
                                                                  * 670 KB; what does not fit is in the heap until no one plays it, and last in the order */
 static Clip s_clip[CLIPS];
 static s32 s_clips, s_reads, s_kb, s_longest;
+static s32 s_packets, s_from; /* the most bytes of the effects' packets; where the motions begin since those were more than FIRST */
 static u32 s_turn, s_us;
 
 static u8 *memory(const Clip *c) { return c->own ? c->own : g_OpEffectPacketBuf + FIRST + c->place; }
@@ -116,8 +117,10 @@ void *port_clip(void *motion)
     for (;;) {
         s32 oldest = -1;
 
-        for (i = 0, place = 0; i < s_clips && s_clip[i].own == 0 && s_clip[i].place - place < size; i++) { /* the first gap */
-            place = s_clip[i].place + ((s_clip[i].size + 511) & ~511);
+        for (i = 0, place = s_from; i < s_clips && s_clip[i].own == 0 && s_clip[i].place - place < size; i++) { /* the first gap */
+            const s32 end = s_clip[i].place + ((s_clip[i].size + 511) & ~511);
+
+            place = end > place ? end : place;
         }
         if (s_clips < CLIPS && ((i < s_clips && s_clip[i].own == 0) || BYTES - place >= size)) {
             break;
@@ -200,18 +203,30 @@ void port_clip_again(void)
     s_lost = 0;
 }
 
-/* The effects' packets of a picture are made; op_main.c begins again. They must not reach the motions */
-static s32 s_packets;
+/* The effects' packets of a picture are made; op_main.c begins again. Where they were over motions, these are read again if a figure still plays them, after
+ * each such picture, and no other motion comes there. */
 void port_clip_packets(void)
 {
     const s32 n = g_OpEffectPacketCursor - g_OpEffectPacketBuf;
+    s32 i;
 
-    if (n > s_packets && n <= 0xF0000) {
+    if (n < 0 || n > FIRST + BYTES) {
+        return;
+    }
+    if (n > s_packets) {
         s_packets = n;
-        if (n > FIRST && s_clips) {
-            host_log("motions: the effects' packets (%d bytes) ran over them\n", (int)n);
-            port_clip_lost();
-            port_clip_again();
+        if (n > FIRST) {
+            host_log("motions: the effects' packets have %d bytes\n", (int)n);
+            s_from = (n - FIRST + 0x3FFF) & ~0x1FFF;
+        }
+    }
+    for (i = n > FIRST ? s_clips - 1 : -1; i >= 0; i--) {
+        if (s_clip[i].own == 0 && s_clip[i].place < n - FIRST) {
+            if (used(&s_clip[i])) {
+                load(&s_clip[i]);
+            } else {
+                drop(i);
+            }
         }
     }
 }

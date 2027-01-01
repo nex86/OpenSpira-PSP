@@ -35,6 +35,8 @@ void lent_init(void)
     host_log("lent memory: %d KB at %p\n", s_size >> 10, s_memory);
 }
 
+void *lent_start(void) { return s_memory; }
+
 void *lent_memory(int size)
 {
     void *at = s_memory + s_used;
@@ -72,14 +74,18 @@ static void back(int on, int keep)
             gfx_quiet();
             s_kept = swap_put(SWAP_LENT, s_memory, s_used) == 0;
         }
+        mem_lent_keep(1, s_kept);
         if (!s_kept)
             gfx_forget();
         sceKernelVolatileMemUnlock(0);
     } else if (!on && --s_back == 0) {
         if (take() < 0)
             host_fatal("the system does not give its memory back");
-        if (s_kept && swap_get(SWAP_LENT, s_memory, s_used) < 0)
+        if (s_kept && swap_get(SWAP_LENT, s_memory, s_used) < 0) {
             gfx_forget(); /* it is all made again */
+            s_kept = 0;
+        }
+        mem_lent_keep(0, s_kept);
         s_kept = 0;
         sceKernelSignalSema(s_mine, 1);
     }

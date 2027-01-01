@@ -1,6 +1,6 @@
 # OpenSpira für die PSP – Dokumentation
 
-Stand: 01.01.2027, Version 0.1.6 (Entwicklungsstand; ersetzt 0.1.1.27 und ist neuer als die internen Stände bis 0.1.14, `ffxprep.exe` vergleicht den Zeitpunkt des Baus, nicht die Nummer)
+Stand: 02.01.2027, Version 0.1.7 (Entwicklungsstand; neuer als 0.1.6 und als die internen Stände bis 0.1.14, `ffxprep.exe` vergleicht den Zeitpunkt des Baus, nicht die Nummer)
 
 Diese Datei erklärt den Port als Ganzes: was er ist, was läuft, wie er aufgebaut ist, wie man ihn baut und testet und womit es weitergeht.
 Einzelheiten und Prüfergebnisse stehen in `STATUS.md`, der Testplan für die echte PSP in `HARDWARE_TEST.md`.
@@ -145,7 +145,7 @@ Die ersten Zeilen jeder Datei erklären, was sie tut. Kommentare im Code sind en
 | `gamedata/`, `gamedata/movies/` | Spieldaten je Disc und Filme für alle Discs, von `ffxprep.exe` aus der eigenen Disc gemacht |
 | `gamedata/<Disc>/PSP.BIN` | Titelbild, Logos, Weltkarte, Hilfe- und Arenaseiten der eigenen Disc, für 480 × 272 umgerechnet, dazu die drei Tastenseiten mit einer PSP statt des PS2-Controllers (3,2 MB, 24 Einträge), ebenfalls von `ffxprep.exe`. Nie in einem Paket |
 | `gamedata/<Disc>/PSP_OPTIMIZED.BIN` | Figuren der eigenen Disc mit kleineren Texturen (PAL-UK 102 MB), von `ffxprep.exe`, Häkchen „Optimize assets for PSP (required for PSP-1000)“; benutzt mit der Option „Use PSP optimized assets“; mit ihr hält das Programm auch die großen Texturen von Karten und Effekten nur halb so breit und hoch. Nie in einem Paket |
-| `swap.bin` | nur auf einer PSP-1000 (12 MB, legt das Programm selbst an): selten gebrauchter Speicher und der Inhalt während des Standby. Kann gelöscht werden, wenn das Spiel nicht läuft. Nie in einem Paket |
+| `swap.bin` | nur auf einer PSP-1000 (13 MB, legt das Programm selbst an): selten gebrauchter Speicher und der Inhalt während des Standby. Kann gelöscht werden, wenn das Spiel nicht läuft. Nie in einem Paket |
 | `config/settings.ini`, `config/debug.cfg` | Einstellungen; Testzeilen, nur zum Entwickeln, in keinem Paket |
 | `saves/`, `memorycards/` | Spielstände |
 | `logs/` | `startup.log`, `crash.log`, `hang.log`, `openspira.log`, `record_1.log` …, `profile_1.csv` …, `benchmark.log`, `test.log` |

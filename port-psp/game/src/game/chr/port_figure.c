@@ -46,6 +46,48 @@ static s32 shadow_mode(Chr *chr, float (*shadow)[4])
     return mode;
 }
 
+/* ---- a cut to a figure that is near */
+
+void gfx_near(float w); /* src/gfx_ge.c */
+
+/* The view of a new picture, before anything is drawn. The renderer sees only one or two pictures later how near something is: after a cut to a face these would
+ * have the same depth for all of it. So after a cut the figures' places tell it. */
+void port_view(const float *m)
+{
+    static float eye[3], ahead[3];
+    static const s8 places[6] = { 1, 4, 5, 6, 7, 8 }; /* as g_ChrScreenBoundOptpos */
+    float turned = 0.0f, moved = 0.0f, near = 1e6f;
+    const Chr *end = g_ChrPool + g_ChrPoolCount;
+    Chr *p;
+    s32 i;
+
+    for (i = 0; i < 3; i++) {
+        const float at = -(m[i * 4] * m[12] + m[i * 4 + 1] * m[13] + m[i * 4 + 2] * m[14]);
+
+        turned += ahead[i] * m[i * 4 + 2], moved += (at - eye[i]) * (at - eye[i]);
+        eye[i] = at, ahead[i] = m[i * 4 + 2];
+    }
+    if (turned > 0.95f && moved < 4.0f * 4.0f) {
+        return;
+    }
+    for (p = g_ChrPool; p != end; p++) {
+        if (!p->active || p->hideFlags & 7) {
+            continue;
+        }
+        for (i = 0; i < 6; i++) {
+            float at[4] __attribute__((aligned(16))), x, y, z;
+
+            Ch_OptposGet(p, places[i], at);
+            z = at[0] * m[2] + at[1] * m[6] + at[2] * m[10] + m[14];
+            x = at[0] * m[0] + at[1] * m[4] + at[2] * m[8] + m[12], y = at[0] * m[1] + at[1] * m[5] + at[2] * m[9] + m[13];
+            if (z > 0.0f && z < near && __builtin_fabsf(x) < z + 4.0f && __builtin_fabsf(y) < z + 4.0f) {
+                near = z;
+            }
+        }
+    }
+    gfx_near(near - 1.5f); /* the places are inside of it */
+}
+
 /* ---- how much of it a figure needs that is far away */
 
 enum { FORM = 3, STIFF = 4, RESTS = 8, MODELS = 16 }; /* ChrEnt.form: gfx_figure_form; of the first one: nobody moves its cloth; its bones may stay for a step */

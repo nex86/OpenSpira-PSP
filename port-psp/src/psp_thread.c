@@ -157,6 +157,28 @@ static Co *co_find(void *task)
     return NULL;
 }
 
+/* 1 = a task that has not ended may go on at one of these addresses */
+int host_thread_inside(uint32_t from, uint32_t bytes)
+{
+    int i;
+
+    for (i = 0; i < TASKS; i++) {
+        SceKernelThreadInfo info = { .size = sizeof info };
+        const uint32_t *p;
+
+        if (!s_co[i].busy || sceKernelReferThreadStatus(s_co[i].thread, &info) < 0) {
+            continue;
+        }
+        for (p = info.stack; p < (const uint32_t *)((const char *)info.stack + info.stackSize); p++) {
+            if (*p - from < bytes) {
+                host_log("parts: task %d still has %08x\n", i, (unsigned)*p);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 void saHostTaskStart(struct SaTask *task)
 {
     Co *c = co_find(task);

@@ -1,11 +1,13 @@
 #include "swap.h"
+#include "gfx.h"
 #include "host.h"
 #include <pspkernel.h>
 #include <stdio.h>
 
 #define PIECE (256 << 10)
-static const struct { int at, size; } s_place[SWAPS] = { { 0, 4 << 20 }, { 4 << 20, 1 << 20 }, { 5 << 20, 1 << 20 }, { 6 << 20, 6 << 20 } };
-#define SIZE (12 << 20)
+static const struct { int at, size; } s_place[SWAPS] = { { 0, 4 << 20 }, { 4 << 20, 1 << 20 }, { 5 << 20, 1 << 20 }, { 6 << 20, 6 << 20 },
+    { (5 << 20) + (640 << 10), 192 << 10 }, { (5 << 20) + (832 << 10), 192 << 10 } /* behind what the third one needs */, { 12 << 20, 512 << 10 } };
+#define SIZE ((12 << 20) + (512 << 10))
 
 int option_swap;
 static int s_file;              /* 0 = there is none */
@@ -28,22 +30,28 @@ static int move(int at, void *memory, int size, int write)
     return 0;
 }
 
-void swap_init(void)
+void swap_init(void *unused)
 {
     char name[300];
     uint32_t start = host_time_us();
     int i, wrong = 0;
-    void *unused = (void *)(uintptr_t)ee_host(0x1D00000); /* 3 MB, nothing is there yet */
 
     name_of(name, sizeof name);
+    if (s_file > 0 && (option_swap || mem_lent())) { /* it can only go at the next start if the renderer counts on it */
+        return;
+    }
+    if (s_file > 0) {
+        host_close(s_file);
+        s_file = 0;
+    }
     if (!host_small() || !option_swap) {
         if (host_small())
             host_remove(name);
         return;
     }
     s_file = host_open(name, 1);
-    for (i = 0; s_file > 0 && host_size(s_file) < SIZE && i < SIZE && !wrong; i += SIZE / 6)
-        wrong = move(i, unused, SIZE / 6, 1) < 0;
+    for (i = 0; s_file > 0 && host_size(s_file) < SIZE && i < SIZE && !wrong; i += SIZE / 5)
+        wrong = move(i, unused, SIZE / 5, 1) < 0;
     if (wrong) {
         host_close(s_file);
         host_remove(name);
