@@ -64,6 +64,7 @@ void host_sync(void);                                /* everything written is on
 int host_append(const char *name, const void *data, int size); /* to a file in the program's folder, which is closed again; < 0 = error */
 int host_free_kb(void);
 int host_wlan(void);                                             /* 0 = a PSP Street (E1000), which has none */
+int host_vita(void);                                             /* 1 = a PS Vita: no Media Engine, no USB port */
 int host_small(void);                                            /* 1 = a PSP-1000, with 32 MB */
 int host_emulator(void);                                         /* 1 = in PPSSPP */
 typedef struct { char name[64]; int size, folder; } HostEntry;

@@ -10,6 +10,7 @@
  * meboot.prx is used as it is. Before the first start mefirm.prx makes the firmware let go of the Media Engine; second_cpu(0) gives it back. */
 #include "system.h"
 #include "../mefirm/mefirm.h"
+#include "../src/model.h"
 #include "../src/paths.h"
 #include <pspaudio.h>
 #include <pspiofilemgr.h>
@@ -132,6 +133,10 @@ static int me_module(void) /* 0 = there is a Media Engine, and the modules that 
     char path[300];
     int out = 0, r = 0;
     if (state <= 0) return state;
+    if (psp_vita()) {
+        s_link->host.log("sound: a PS Vita, no Media Engine\n");
+        return state = -1;
+    }
     if (sceIoDevctl("kemulator:", 3, NULL, 0, &out, sizeof out) >= 0) {
         s_link->host.log("sound: an emulator, no Media Engine\n");
         return state = -1;

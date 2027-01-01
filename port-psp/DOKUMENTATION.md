@@ -269,6 +269,7 @@ Bis zum 31.12.2026 kannte sein Zeitmodell die verkleinerten Fassungen der Textur
 ## 9. Festgelegte Regeln
 
 - PSP Go und PSP Street (E1000) laufen mit demselben Programm (`src/model.h`), auf echten Geräten nicht geprüft. Go: alles nur vom Memory Stick (`ms0:`), nie `ef0:` (`boot/boot.c`). Street: kein WLAN (`host_wlan()`).
+- PS Vita mit Adrenaline: ungeprüft. Meldet sich als PSP-2000 mit 52 MB, hat aber keine Media Engine für eigene Programme und keinen USB-Anschluss einer PSP. Erkannt an `flash0:/kd/kermit_idstorage.prx` (`psp_vita()` in `src/model.h`).
 - PSP-2000/3000, 480×272. 30 Bilder/s, bei PAL wahlweise 25. Gemessen und optimiert wird bei 333 MHz; den Takt ändert nur der Spieler.
 - Reihenfolge: Spielbarkeit, Vollständigkeit und Tempo zuerst, Grafikfehler am Ende.
 - Tempo kommt aus dem Code, nie aus Einstellungen des Emulators.

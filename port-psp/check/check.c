@@ -316,7 +316,7 @@ static void system_info(void)
     if (sceRtcGetCurrentClockLocalTime(&t) >= 0)
         row(GREY, "%04d-%02d-%02d %02d:%02d, written to summarize.txt", t.year, t.month, t.day, t.hour, t.minute);
     head("This PSP");
-    row(WHITE, "  %-20s %s (number %d)", "Model", model >= 0 && model < (int)(sizeof s_unitNames / sizeof *s_unitNames) ? s_unitNames[model] : "unknown", model);
+    row(WHITE, "  %-20s %s (number %d)", "Model", psp_vita() ? "PS Vita, as a PSP-2000" : model >= 0 && model < (int)(sizeof s_unitNames / sizeof *s_unitNames) ? s_unitNames[model] : "unknown", model);
     row(WHITE, "  %-20s %s", "Memory built in", model == 0 ? "32 MB" : "64 MB");
     row(WHITE, "  %-20s %u.%u%u", "Firmware", fw >> 24, fw >> 16 & 15, fw >> 8 & 15);
     row(WHITE, "  %-20s %s (%08X, %08X)", "Custom firmware", size_of("ms0:/PSP/SAVEDATA/ARK_01234") >= 0 || size_of("ef0:/PSP/SAVEDATA/ARK_01234") >= 0 ? "ARK" : "another one",

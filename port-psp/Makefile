@@ -50,7 +50,7 @@ SMALL ?=# 1 = every PSP is taken for a PSP-1000, for tests (host_small)
 EDGE_CHECK ?=# 1 = looks for triangles that are missing at the edges of the picture (gfx_edge_check.h), slow
 FIGURE_CHECK ?=# 1 = with "figures 1": are the figures the same with little memory (game/src/game/chr/port_figure_check.c)
 
-PORT  := $(BASE) $(if $(TRACE),-DGFX_TRACE=$(TRACE)) $(if $(SND_TRACE),-DSND_TRACE) $(if $(MEM_TRACE),-DMEM_TRACE) $(if $(GE_CHECK),-DGE_CHECK) $(if $(EDGE_CHECK),-DEDGE_CHECK) $(if $(SMALL),-DSMALL_PSP) $(if $(PSP_MODEL),-DPSP_MODEL=$(PSP_MODEL)) -std=gnu11 -Wall -Wextra -Isrc -I$(GEN) -I$(SDK)/include -D_PSP_FW_VERSION=660 -DVERSION='"$(VERSION)"' -DPROGRAM_FILE='"$(word 1,$(FILES))"' -DPATH_OVERLAYS='"$(word 2,$(FILES))"'
+PORT  := $(BASE) $(if $(TRACE),-DGFX_TRACE=$(TRACE)) $(if $(SND_TRACE),-DSND_TRACE) $(if $(MEM_TRACE),-DMEM_TRACE) $(if $(GE_CHECK),-DGE_CHECK) $(if $(EDGE_CHECK),-DEDGE_CHECK) $(if $(SMALL),-DSMALL_PSP) $(if $(PSP_MODEL),-DPSP_MODEL=$(PSP_MODEL)) $(if $(PSP_VITA),-DPSP_VITA) -std=gnu11 -Wall -Wextra -Isrc -I$(GEN) -I$(SDK)/include -D_PSP_FW_VERSION=660 -DVERSION='"$(VERSION)"' -DPROGRAM_FILE='"$(word 1,$(FILES))"' -DPATH_OVERLAYS='"$(word 2,$(FILES))"'
 FAST  := -O2
 # most of the game: small code. These parts take nearly all of its time in a step, and -O2 is faster there on the PSP
 GAME_FAST := $(foreach d,chr main op particle platform,$(OBJ)/src/game/$(d)/%)
@@ -252,13 +252,13 @@ $(error PLAYER=$(PLAYER) has no core/spu2.c)
 endif
 endif
 IOPS   := $(BASE) -O3 -fno-tree-loop-distribute-patterns -std=gnu11 -Wall -Wextra -Wno-sign-compare -Iiopsound -I$(OBJ)/iopsound -idirafter $(PLAYER)/core \
-          -I$(SDK)/include -D_PSP_FW_VERSION=660
+          -I$(SDK)/include -D_PSP_FW_VERSION=660 $(if $(PSP_VITA),-DPSP_VITA)
 IOPS_O := $(addprefix $(OBJ)/iopsound/,module.o iops.o driver.o spu2.o me_stubs.o exports.o)
 MEB    := -G0 -Os -Wall -fno-pic -I$(SDK)/include -D_PSP_FW_VERSION=660
 MEB_O  := $(addprefix $(OBJ)/meboot/,meboot.o stub.o exports.o)
 PRX    := -G0 -L$(SDK)/lib -Wl,-q,-T$(SDK)/lib/linkfile.prx -nostartfiles -Wl,-zmax-page-size=128
 $(IOPS_O) $(MEB_O): Makefile
-$(OBJ)/iopsound/module.o: mefirm/mefirm.h
+$(OBJ)/iopsound/module.o: mefirm/mefirm.h src/model.h
 
 $(OBJ)/iopsound/tables.h: tools/sound_tables.py
 	@mkdir -p $(@D)

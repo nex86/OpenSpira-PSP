@@ -699,3 +699,10 @@ Zum Prüfen: `MODEL=0` in `tools/emulator.py`; Debugzeile `heap` zeigt je Raum d
 - Go: Ein Start aus `ef0:` wird nie dort fortgesetzt. `boot.c` sucht OpenSpira auf `ms0:` und startet es von dort, sonst kommt ein Hinweis. Auch die Plugin-Liste auf `ef0:` liest nur noch „PSP memory check“, nicht OpenSpira: Plugins von dort stehen in OpenSpiras Liste unter „Custom firmware“.
 - Street: „Debugging“ hat nur Off, Memory stick und USB, die Zeile „Network“ fehlt, `debugging=wlan` aus Einstellungen eines anderen Geräts wird Off. Dafür steht WLAN in der Aufzählung jetzt zuletzt. Der Import von `sceWlanDrv` ist schwach, fehlt er, lädt das Programm trotzdem.
 - Geprüft nur im Emulator: `make PSP_MODEL=10` (Launcher, Menü im Spiel, PSP memory check) und ein Starttest mit vorgetäuschtem `ef0:`-Pfad. **Auf keiner echten Go oder Street gelaufen.** Offen dort: Media Engine, PSP-Saves (wohin die Firmware der Go sie legt), USB, Standby.
+
+## PS Vita (0.1.6, 01.01.2027)
+
+- Nutzerauftrag: aufnehmen und ausdrücklich als ungetestet nennen.
+- Aus den Quellen von Adrenaline (nur gelesen, kein Code übernommen): `kuKernelGetModel()` gibt immer 1 (PSP-2000), ein Programm mit `MEMSIZE=1` bekommt 52 MB. Die unteren 16 MB des Zusatzspeichers gelten als stabil, der obere Teil weniger; OpenSpira braucht ihn. Mit `MEMSIZE=2` gäbe es nur 40 MB, das reicht nicht.
+- Eine frei programmierbare Media Engine gibt es dort nicht. `iopsound` versucht ihren Start deshalb gar nicht erst, die Haupt-CPU macht den Ton. USB-Debugging ist aus, WLAN bleibt.
+- Geprüft nur der Weg im Emulator mit `make PSP_VITA=1`. **Auf keiner echten Vita gelaufen.** Offen: Stabilität des Speichers, Tempo ohne Media Engine, Movies (`mpeg_vsh.prx`), Systemdialoge, Standby.

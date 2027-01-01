@@ -349,6 +349,15 @@ int host_append(const char *name, const void *data, int size)
 
 int host_wlan(void) { return psp_model() != MODEL_STREET; }
 
+int host_vita(void)
+{
+    static int8_t is = -1;
+
+    if (is < 0)
+        is = psp_vita();
+    return is;
+}
+
 int host_small(void)
 {
     static int8_t is = -1;

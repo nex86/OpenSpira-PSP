@@ -94,8 +94,8 @@ void debug_usb(void)
     memset(s_usb, 0, sizeof *s_usb);
     s_usb->kind = debug_usb_kind;
     snprintf(path, sizeof path, "%s" PATH_MODULE("usblink"), host_dir());
-    if (host_emulator()) {
-        strcpy(debug_text, "Only on a PSP: an emulator has no USB port.");
+    if (host_emulator() || host_vita()) {
+        strcpy(debug_text, host_vita() ? "Not on a PS Vita: use WLAN." : "Only on a PSP: an emulator has no USB port.");
         i = 0;
         r = -1;
     } else {
