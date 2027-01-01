@@ -8,7 +8,7 @@ in here, `DECOMP.txt` names the revision.
 
 | List | For |
 |---|---|
-| `port-psp/release/THIRD_PARTY.md` | the program for the PSP: decompilation, PSPSDK, newlib, psp-cfw-sdk, uOFW, psp-media-engine-reload, psp-beyond-444mhz, DejaVu |
+| `port-psp/release/THIRD_PARTY.md` | the program for the PSP: decompilation, PSPSDK, newlib, psp-cfw-sdk, uOFW, psp-media-engine-reload, DejaVu |
 | `port-psp/ffxprep/THIRD_PARTY.md` | the Windows tool and the readers in `src`: ffx-rust, FFmpeg, .NET |
 | `port-psp/release/licenses` | the licences' texts |
 

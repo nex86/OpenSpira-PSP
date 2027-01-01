@@ -38,12 +38,13 @@ typedef struct __attribute__((aligned(64))) Texture {
     uint8_t *data;
     uint32_t *clut;         /* 16 or 256 colors, 0 = direct color */
     uint8_t *small;         /* the first of the smaller copies */
-    int16_t w, h, stride;   /* powers of two; the stride in pixels of what is there */
+    int16_t w, h, stride;   /* of what is at data: powers of two, pixels */
     int16_t needW, needH;   /* so much of it can be drawn (region clamp), the rest is not there */
     int16_t alpha;          /* the alpha of all its pixels (0x80 = 1), -1 = it is in the pixels */
     uint8_t format;         /* GU_PSM_* */
     uint8_t picture;        /* a picture that was drawn: 1 = coordinates need the screen's scale, 2 = a small one */
     uint8_t room, levels;   /* for so many smaller copies there is room; so many are there */
+    uint8_t half;           /* 1 = data is half as wide and high as the game's texture, which needW, needH, left, top belong to; ge_uv knows it */
     int16_t left, top;      /* region clamp: the pixel of the coordinate 0, else 0 */
     int16_t chain;          /* of s_hash in gfx_mem.c */
     uint32_t *number;       /* those of its blocks, behind the data; 0 = its edges lie within blocks */
@@ -54,6 +55,8 @@ typedef struct __attribute__((aligned(64))) Texture {
 /* ---- gfx_mem.c */
 extern uint32_t gfx_sends;                              /* grows with each packet of the game: until the next one, nothing else has run */
 void mem_init(void);
+void mem_forget(void);
+extern int ge_solid;                                    /* for ge_state: the texture lies on something in the scene, it is no part of a flat picture */
 void mem_transfer_start(void);                          /* TRXDIR was written */
 void mem_transfer(const void *data, int quadwords);     /* host -> GS */
 int mem_map_colors(const uint32_t *packet);             /* the same for all palettes of the map; 0 = it is not that packet */
@@ -77,6 +80,7 @@ typedef struct { int16_t x, y, w, h, u, v; int set; uint32_t color; } TextSprite
 int text_sprite(TextSprite *t, uint64_t tex0, int edge, int x0, int y0, int x1, int y1, int u, int v, uint32_t color); /* 1/16 */
 #define TEXT_MEMORY (512 * 16 * 16 / 2)
 void text_memory(void *at); /* once, before the first letter */
+void text_forget(void);     /* all letters are made again, see gfx_forget() */
 const Texture *text_texture(int set);
 void text_own_begin(void);
 int text_own(const uint8_t *font, int n, int w, int *u, int *v);  /* a letter of 17 / 24 of its width and 12 rows, in white in the set -1 */
@@ -135,6 +139,7 @@ void ge_draw(int prim, uint32_t type, int size, int count, const void *vertices,
 void ge_draw_list(uint32_t type, const void *vertices, const uint32_t *list);
 void ge_call(const uint32_t *list); /* without BASE in it */
 void ge_reserve(int bytes);
+int ge_most(void);
 void *ge_vertices(int bytes);
 void *ge_lines(int bytes);
 void ge_vertices_end(const void *first, const void *end);
@@ -153,6 +158,8 @@ void ge_depth_next(void);     /* a new picture: what is its scale of depth? */
 /* GE state from the GS registers; ctx 0/1, prim: PRIM register bits. returns the passes: 0 = nothing to draw, 2 = draw again after ge_second_pass() */
 int ge_state(int ctx, int prim);
 /* small pictures (gfx_ge.c): the drawing goes to one; as often after its passes its vertices come once more, each time after ge_alpha_pass(); one has to go to mem_drawn() */
+int ge_columns(void *vertices); /* a sprite without a texture as columns, at most GE_COLUMNS of them. Returns the number of vertices */
+#define GE_COLUMNS 16
 extern int ge_small, ge_alphaPasses, ge_sideWaits;
 void ge_small_space(void);
 void ge_alpha_pass(int k);
@@ -180,6 +187,7 @@ int ge_again(const GeMade *m, const void *of);
 void ge_forget_state(void);
 void ge_next_whole(void);
 extern const Texture *ge_text;                          /* for ge_state: the characters of text.c instead of TEX0, 0 = no */
+extern int ge_islands;                                  /* the same for a figure: its texture has its parts as islands, gfx_small.h */
 extern int ge_distant;                                  /* for ge_state: a drawing of the scene, far textures may be smaller */
 extern const Texture *ge_texture;                       /* the one that ge_state set, 0 = none */
 extern float ge_uv[4];                                  /* texel -> GE texel: scale u, v, offset u, v */
@@ -211,11 +219,14 @@ void vu1_program(int at, const uint32_t *code, int instructions);
 void vu1_call(int address);     /* MSCAL */
 void vu1_continue(void);        /* MSCNT */
 int vu1_static_batch(uint32_t *packet, int words, int *batches); /* UNPACK of a map batch's header: draws it from the packet itself */
+#define MAP_SHORT 0x5D          /* a batch in the form of gfx_map_short.h; no code of the VIF */
+int vu1_short_batch(const uint32_t *batch);            /* the same for one of these; returns its words */
 int vu1_node(uint32_t *packet, int quadwords);          /* a whole packet of the map */
 extern int vu1_waits, vu1_changed;
 void vu1_late(void);
-#define VU1_LISTS (640 << 10)
+#define VU1_LISTS (684 << 10)
 void vu1_lists(void *memory);
+void vu1_forget(void);
 extern uint32_t vu1_mem[1024][4];
 extern int vu1_top;             /* of the running program, in quadwords */
 extern float vu1_depth[2];      /* of the camera drawn last: depth = [0] + [1] / w */

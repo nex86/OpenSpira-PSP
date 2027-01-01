@@ -25,6 +25,7 @@ void movie_audio_volume(int volume);
 /* a movie that ffxprep.exe converted plays instead of the disc's: the game's loop goes on with chunks that have no picture and no sound */
 int movie_file_begin(int movie, u32 sector);
 int movie_file_on(void);
+int movie_file_long(void);
 int movie_file_again(void);
 int movie_file_pictures(void);
 int movie_file_width(int number);
@@ -46,3 +47,4 @@ void MoviePort_Sound(void *pcm, void *ac3, void *unused, int number);
 #define SndSetStraightStreamVolumeDirect movie_audio_volume
 
 #endif
+int host_small(void);

@@ -13,10 +13,11 @@ def quiet(): return os.name == "nt" and os.environ.get("VISIBLE", "0") in ("", "
 
 
 def settings(folder, software=True):
-    """always the 333 MHz of a PSP; the software renderer is the nearest to the GE. HARDWARE=1 in the environment is for faults that only the others have"""
+    """always the 333 MHz of a PSP; the software renderer is the nearest to the GE. HARDWARE=1 in the environment is for faults that only the others have,
+    MODEL=0 for a PSP-1000 with its 32 MB"""
     ini = os.path.join(folder, "memstick", "PSP", "SYSTEM", "ppsspp.ini")
     text = open(ini, encoding="utf-8-sig").read()
-    change = {"CPUSpeed": "333", "GameVolume": "0" if quiet() else "100", "UIVolume": "0" if quiet() else "75", "AchievementVolume": "0" if quiet() else "75",
+    change = {"CPUSpeed": "333", "PSPModel": os.environ.get("MODEL", "1"), "GameVolume": "0" if quiet() else "100", "UIVolume": "0" if quiet() else "75", "AchievementVolume": "0" if quiet() else "75",
               "GamePreviewVolume": "0" if quiet() else "75", "PauseOnLostFocus": "False", "PauseWhenMinimized": "False"}
     if software:
         change["SoftwareRenderer"] = "False" if os.environ.get("HARDWARE") == "1" else "True"

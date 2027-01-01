@@ -43,6 +43,8 @@ void text_memory(void *at)
     memset(s_data, 0, TEXT_MEMORY);
 }
 
+void text_forget(void) { s_cells = -1; }
+
 static void clear(void)
 {
     int i, k;

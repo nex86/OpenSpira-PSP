@@ -289,6 +289,10 @@ void TOSeqDraw(int bank, int layer)
         ("            mapX /= 2;\n", "            mapX = port_page_map_x(mapX / 2);\n"),
     ],
     "src/game/sa/sa_menu.c": [
+        # the pages of Help need 1.3 MB; a PSP-1000 has 1 MB for them in one piece: two of their parts go to the end of the menus' packets (port_store.c)
+        ("sptr HelpMem_Get(int keep, int size)\n{\n", "sptr port_help_memory(int part);\n\nsptr HelpMem_Get(int keep, int size)\n{\n"),
+        ("(KernelSlotRecord *)HelpMem_Get(1, g_CdSys.f14(0));", "(KernelSlotRecord *)(port_help_memory(1) ? port_help_memory(1) : HelpMem_Get(1, g_CdSys.f14(0)));"),
+        ("(u8 *)HelpMem_Get(1, 0x42000);", "(u8 *)(port_help_memory(0) ? port_help_memory(0) : HelpMem_Get(1, 0x42000));"),
         # no right stick (port_words.c)
         ("                    MsgExpandCodes(g_MsgExpandBuf, src, textArg, 0, &framed);\n",
          "                    MsgExpandCodes(g_MsgExpandBuf, src, textArg, 0, &framed);\n                    port_words_inside(g_MsgExpandBuf);\n"),

@@ -750,6 +750,31 @@ int ipu_picture(const uint8_t *chunk, const uint8_t *reference, uint8_t *out)
     return predicted && read_increment() != 4 ? -1 : 0;
 }
 
+/* The PAL discs' movies were made of 30 pictures a second: of five pictures three have their even lines from one moment and the odd lines from another.
+ * Such a picture is known by blocks in which each line differs from both neighbours, but not from the next ones of its own half. Every fourth block is
+ * looked at, and one block in a hundred is enough. The pictures of the NTSC discs are whole. */
+int ipu_mixed(const uint8_t *luma, int width, int height)
+{
+    const int blocks = width * height / 128;
+    int i, x, y, mixed = 0;
+
+    for (i = 1; i < blocks; i += 4) {
+        const uint8_t *b = luma + i * 128;
+        int near = 0, far = 0;
+
+        for (x = 1; x < 16; x += 4) {
+            for (y = 2; y < 6; y++) {
+                int v = b[y * 16 + x];
+
+                near += (v - b[y * 16 + x - 16]) * (v - b[y * 16 + x + 16]) > 36;
+                far += (v - b[y * 16 + x - 32]) * (v - b[y * 16 + x + 32]) > 36;
+            }
+        }
+        mixed += near >= 8 && far * 4 <= near;
+    }
+    return mixed * 100 >= blocks / 4;
+}
+
 /* ---------------------------------------------------------------- IDEC */
 
 static inline uint32_t channel(int v)

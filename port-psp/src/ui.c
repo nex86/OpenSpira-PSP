@@ -93,19 +93,21 @@ void ui_text_lines(int x, int y, int w, int lines, uint32_t color, const char *s
     }
 }
 
+int ui_dim; /* the next rows cannot be used */
+
 void ui_row(int x, int y, int w, int h, int at, int selected, int choices, const char *label, const char *value)
 {
     if (selected)
         ui_rect(x + 4, y, w - 8, h, BAR);
     y += (h - FONT_CELL) / 2 - 1;
-    ui_text(x + 14, y + 1, selected ? WHITE : GREY, label);
+    ui_text(x + 14, y + 1, ui_dim ? DIM : selected ? WHITE : GREY, label);
     if (!value)
         return;
-    if (selected && choices > 1) {
+    if (selected && choices > 1 && !ui_dim) {
         ui_text(x + at, y + 1, GOLD, "<");
         ui_text(x + w - 20, y + 1, GOLD, ">");
     }
-    ui_text(x + at + 14, y + 1, selected ? GOLD : WHITE, value);
+    ui_text(x + at + 14, y + 1, ui_dim ? DIM : selected ? GOLD : WHITE, value);
 }
 
 void ui_slider(int x, int y, int w, int part, int selected)
@@ -245,10 +247,14 @@ static volatile uint32_t s_messageAt;
 
 int osd_message(const char *text)
 {
+    static char own[80]; /* it may come from a part of the program that is gone soon (parts.h) */
     const int was = s_message != 0;
 
     s_messageAt = host_time_us();
-    s_message = text;
+    if (text) {
+        snprintf(own, sizeof own, "%s", text);
+    }
+    s_message = text ? own : 0;
     return was;
 }
 

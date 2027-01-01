@@ -2,6 +2,89 @@
 Each old text must still occur (all occurrences are replaced); prepare_decomp.py stops when an update of the decomp moved it."""
 
 PATCHES = {
+    # Less memory on a PSP-1000 (host_small): what the port never fills, and what only battles need.
+    "src/game/yi/yiMap.c": [
+        ("void yiTexReadCallback(CdReadRequest *req)\n{\n", "int port_map_textures(int index, int size, void **buffer);\nint port_map_textures_sector(void);\nvoid *port_map_textures_read(void *buffer);\n\nvoid yiTexReadCallback(CdReadRequest *req)\n{\n"),
+        ("int yiTexReadNB(int id, int n)\n{\n", "static void textures_callback(CdReadRequest *req)\n{\n    req->user.model.data = port_map_textures_read(req->user.model.data);\n    yiTexReadCallback(req);\n}\n\nint yiTexReadNB(int id, int n)\n{\n    int streamed;\n"),
+        ("        buf = yiMalloc64(size);\n        g_YiRenderWork.w67F20 |= 0xC0;\n", "        streamed = port_map_textures(file, size, &buf);\n        if (!streamed) {\n            buf = yiMalloc64(size);\n        }\n        g_YiRenderWork.w67F20 |= 0xC0;\n"),
+        ("        return vt->readFile(file, buf, yiTexReadCallback, &req[0]);\n", "        if (streamed) {\n            return vt->readSectors(port_map_textures_sector(), buf, 2048, textures_callback, &req[0]);\n        }\n        return vt->readFile(file, buf, yiTexReadCallback, &req[0]);\n"),
+        # a map that is bigger than the memory comes in small pieces: game/src/game/yi/port_map_stream.c
+        ("int yiMapReadMaster(int a, int b, int c, int d, int e) {\n",
+         "int port_map_stream(int index, int size, void **buffer);\nvoid *port_map_stream_read(void *buffer);\nint port_map_textures(int index, int size, void **buffer);\nvoid *port_map_textures_read(void *buffer);\n\n"
+         "static YiMapHeader *port_map_file(int group, int file, int objects)\n{\n    SysVt *vt = GetCD();\n    int size;\n    void *buf;\n\n    vt->f10(group);\n    size = vt->f14(file);\n"
+         "    if (size != 0 && (objects ? port_map_stream(file, size, &buf) : port_map_textures(file, size, &buf))) {\n        vt->f8(0);\n"
+         "        return objects ? port_map_stream_read(buf) : port_map_textures_read(buf);\n    }\n    return yiCdReadFileAlloc(group, file);\n}\n\n"
+         "int yiMapReadMaster(int a, int b, int c, int d, int e) {\n"),
+        ("        p = yiCdReadFileAlloc(a, b);\n", "        p = port_map_file(a, b, 0);\n"),
+        ("        p = yiCdReadFileAlloc(c, d);\n", "        p = port_map_file(c, d, 1);\n"),
+        ("void yiObjReadCallback(CdReadRequest *req)\n{\n", "int port_map_stream(int index, int size, void **buffer);\nint port_map_sector(void);\nvoid *port_map_stream_read(void *buffer);\n\nvoid yiObjReadCallback(CdReadRequest *req)\n{\n"),
+        ("int yiObjReadNB(int id, int n, int c)\n{\n", "static void stream_callback(CdReadRequest *req)\n{\n    port_map_stream_read(req->user.model.data);\n    yiObjReadCallback(req);\n}\n\nint yiObjReadNB(int id, int n, int c)\n{\n    int streamed;\n"),
+        ("        buf = yiMalloc64(size);\n        g_YiRenderWork.w67F20 |= 0xA0;\n", "        streamed = port_map_stream(file, size, &buf);\n        if (!streamed) {\n            buf = yiMalloc64(size);\n        }\n        g_YiRenderWork.w67F20 |= 0xA0;\n"),
+        ("        vt->f10(id);\n        return vt->readFile(file, buf, yiObjReadCallback, &req[1]);\n", "        vt->f10(id);\n        if (streamed) {\n            return vt->readSectors(port_map_sector(), buf, 2048, stream_callback, &req[1]);\n        }\n        return vt->readFile(file, buf, yiObjReadCallback, &req[1]);\n"),
+        ("void yiInit(void)\n{\n    yiRender_init(&g_YiRenderWork, 0, 0x3000, 0x2400);\n",
+         "int host_small(void);\n\nvoid yiInit(void)\n{\n"
+         "    yiRender_init(&g_YiRenderWork, 0, host_small() ? 0x400 : 0x3000, host_small() ? 0x400 : 0x2400); /* at most 704 bytes: the map's packets go past it */\n"),
+        ("void yiInit(void)\n{\n", "void port_map_read(YiRenderWork *s, YiMapHeader *file);\n\nvoid yiInit(void)\n{\n"),
+        ("        if (h != 0) {\n            yiArc_readmem(&g_YiRenderWork, h);\n        }\n", "        if (h != 0) {\n            port_map_read(&g_YiRenderWork, p);\n        }\n"),
+        ("    if (h != 0) {\n        yiArc_readmem(&g_YiRenderWork, h);\n    }\n", "    if (h != 0) {\n        port_map_read(&g_YiRenderWork, p);\n    }\n"),
+    ],
+    "src/game/battle/ms_effect_common.c": [ # the status effects: for each battle anew
+        ("void MsEtEffectRead(void)\n{\n    int size;\n",
+         "int host_small(void);\nstatic int s_battle;\n\nvoid MsEtEffectRead(void)\n{\n    int size;\n\n    if (host_small() && !s_battle) {\n        return;\n    }\n"),
+        ("void MsEtEffectSet(void) {\n", "void port_battle_effects(void) { /* before the battle's other tables (ms_battle.c): so the largest one gets the place at the start of the heap (port_store.c) */\n    if (host_small() && g_MsEtEffectBuf == 0) {\n        s_battle = 1;\n        MsEtEffectRead();\n        s_battle = 0;\n    }\n}\n\nvoid MsEtEffectSet(void) {\n    port_battle_effects();\n"),
+        ("void MsEtEffectStop(void) {\n", "void MsEtEffectFree(void);\n\nvoid MsEtEffectStop(void) {\n    if (host_small()) {\n        MsEtEffectFree();\n        return;\n    }\n"),
+        ("        op_et_battle_effect_free();\n        user_free(g_MsEtEffectBuf, 5);\n", "        op_et_battle_effect_free();\n        if (host_small()) {\n            op_et_battle_free();\n        }\n        user_free(g_MsEtEffectBuf, 5);\n"),
+    ],
+    "src/game/particle/eiProg/pppField.c": [ # most seen: 269 KB for all effects of a place together
+        ("extern HBlk *g_pppFpHeapBlock;\n", "extern HBlk *g_pppFpHeapBlock;\nint host_small(void);\nextern int port_particles_left; /* port_heap.c */\nint port_in_battle(void); /* port_store.c */\nint port_particle_packets(void);\nint port_particles_later(int size);\n"),
+        ("        if (g_pppFpPdt->header.heapPages != 0) {\n", "        if (g_pppFpPdt->header.heapPages != 0 && !port_particles_later(g_pppFpPdt->header.heapPages << 13)) {\n"),
+        ("    if (g_pppFpPacketBuf == 0) {\n        switch (g_pppFpPdt->header.bufTier) {\n",
+         "    if (g_pppFpPacketBuf == 0) {\n        switch (host_small() ? -1 : g_pppFpPdt->header.bufTier) {\n        case -1:\n            g_pppFpPacketSize = port_in_battle() ? 0x18000 : port_particle_packets(); /* in battles 25 KB were the most; 64 KB stay free for the next effect */\n            break;\n"),
+        ("        if (s80->status == PPP_SLOT_IDLE) {\n            continue;\n        }\n        ent = &g_pppFpPdt->ents[i];\n",
+         "        if (s80->status == PPP_SLOT_IDLE) {\n            continue;\n        }\n"
+         "        if (host_small() && (u8 *)g_pppPacketPtr - (u8 *)g_pppFpPacketBuf > g_pppFpPacketSize - 0x10000) { /* the rest waits: no place for another effect */\n"
+         "            port_particles_left++;\n            continue;\n        }\n        ent = &g_pppFpPdt->ents[i];\n"),
+    ],
+    "src/game/op/op_effect_run.c": [
+        ("void op_effect_init(int unused)\n{\n", "void port_particles_init(void *buffer, int size); /* port_store.c */\n\nvoid op_effect_init(int unused)\n{\n"),
+        ("    pppInitEnv(&g_OpPartHeapMgr, 0, g_OpPartHeapBuf, OP_PARTICLE_HEAP_SIZE);\n", "    port_particles_init(g_OpPartHeapBuf, OP_PARTICLE_HEAP_SIZE);\n"),
+    ],
+    "src/game/chr/cache.c": [
+        # files in the second heap (port_store.c) close their gaps there, and do not move out
+        ("void *Sg_MemCache_SerchFree(void *mem);\n\ns32 Cache_SweepBG(s32 flag)\n", "void *Sg_MemCache_SerchFree(void *mem);\nint port_store_used(void);\nint port_store_has(void *payload);\nint port_store_away(void *payload);\n\ns32 Cache_SweepBG(s32 flag)\n"),
+        ("        if (h->payload == 0) {\n            continue;\n        }\n        if (h->locked != 0) {\n", "        if (h->payload == 0 || port_store_away(h->payload)) {\n            continue;\n        }\n        if (h->locked != 0) {\n"),
+        ("    Sg_MemRelinkHeap0();\n    Cache_SortSweepList(count, 1);\n", "    Sg_MemRelinkHeap0();\n    port_store_used();\n    Cache_SortSweepList(count, 1);\n"),
+        ("        h = g_CacheSweepList[i];\n        free_ptr = Sg_MemCache_SerchFree(h->payload);\n",
+         "        h = g_CacheSweepList[i];\n        if (port_store_has(h->payload)) {\n            continue;\n        }\n        free_ptr = Sg_MemCache_SerchFree(h->payload);\n"),
+        ("    Cache_FreeEntry(best);\n    Cache_SweepBGAll();\n", "    Cache_FreeEntry(best);\n    if (port_keeps_places) {\n        return 0;\n    }\n    Cache_SweepBGAll();\n"),
+        ("s32 Cache_OverFlow(void)\n{\n", "extern s32 port_keeps_places;\n\ns32 Cache_OverFlow(void)\n{\n"),
+    ],
+    "src/game/chr/ch_data.c": [
+        ("void *user_mallocTail(int size, int kind, const char *file, int line);\n", "void *port_store_tail(int size, int kind, const char *file, int line);\n"),
+        ("    mem = user_mallocTail(((size + 0x8F)", "    mem = port_store_tail(((size + 0x8F)"),
+        # a group whose motions are read one by one, port_clip.c
+        ("s32 Ch_MgrpRead(int id, int grp)\n{\n", "s32 port_clip_group(s32 id, s32 group, s32 file);\n\ns32 Ch_MgrpRead(int id, int grp)\n{\n"),
+        ("    g_CdSys.f10(0xC);\n    size = g_CdSys.f14(file);\n", "    mem = port_clip_scene(file, x);\n    if (mem != 0) {\n        return mem;\n    }\n    g_CdSys.f10(0xC);\n    size = g_CdSys.f14(file);\n"),
+        ("void *Ch_RomReadEventMGRP(int file, int x)\n{\n", "void *port_clip_scene(s32 file, s32 number);\n\nvoid *Ch_RomReadEventMGRP(int file, int x)\n{\n"),
+        ("    idx = idx + grp + 1;\n", "    idx = idx + grp + 1;\n    if (port_clip_group(id, grp, idx)) {\n        return 0;\n    }\n"),
+    ],
+    # The PSP has no doubles: the same results without them, for every float.
+    "include/ffx/particle_scroll.h": [
+        ("    (work)->uv.u = (float)fmod((double)(work)->uv.u, 32768.0); \\\n    (work)->uv.v = (float)fmod((double)(work)->uv.v, 32768.0); \\\n",
+         "    if (!(__builtin_fabsf((work)->uv.u) < 32768.0f)) (work)->uv.u = (float)fmod((double)(work)->uv.u, 32768.0); \\\n"
+         "    if (!(__builtin_fabsf((work)->uv.v) < 32768.0f)) (work)->uv.v = (float)fmod((double)(work)->uv.v, 32768.0); \\\n"),
+    ],
+    "src/game/particle/eiProg/pppYanagi.c": [
+        ("        w->u.offset = (float)fmod(", "        if (!(__builtin_fabsf(w->u.offset) < 32768.0f)) w->u.offset = (float)fmod("),
+        ("        w->uv.u = (float)fmod(", "        if (!(__builtin_fabsf(w->uv.u) < 32768.0f)) w->uv.u = (float)fmod("),
+        ("        w->uv.v = (float)fmod(", "        if (!(__builtin_fabsf(w->uv.v) < 32768.0f)) w->uv.v = (float)fmod("),
+        ("        w->v.offset = (float)fmod(", "        if (!(__builtin_fabsf(w->v.offset) < 32768.0f)) w->v.offset = (float)fmod("),
+    ],
+    "src/game/yi/yiAnim.c": [
+        ("if (v[i] > 3.141592653589793) {", "if (v[i] > 3.1415925f) { /* the largest float below pi */"),
+        ("if (v[i] < -3.141592653589793) {", "if (v[i] < -3.1415925f) {"),
+    ],
+    "src/game/particle/eiProg/pppPointLight.c": [("(1.0 / 64.0)", "(1.0f / 64.0f)")],
     "src/game/chr/chr_model.c": [
         ("    sceVu0UnitMatrix(slot->matrix10);\n", ""),  # the port's order of the fields, without what only the root has
         ("slot->rotation[2] = slot->fFC = 0.0f;", "slot->rotation[2] = 0.0f;"),
@@ -10,15 +93,44 @@ PATCHES = {
         ("/* The same image can move repeatedly", "void gfx_new_models(const void *from, const void *to);\n\n/* The same image can move repeatedly"),
         ("    diff = DISC_ADDR(hdr) - hdr->mappedBase;\n",
          "    diff = DISC_ADDR(hdr) - hdr->mappedBase;\n    gfx_new_models(Ch_ModelGetData(0, hdr->models + diff, hdr->version), Ch_ModelGetData(hdr->modelCount, hdr->models + diff, hdr->version));\n"),
-        ("        if (entry->normals == 0) {\n", "        if (entry->normals == 0) {\n            entry->turned = 0;\n"),
+        ("        if (entry->normals == 0) {\n", "        if (entry->normals == 0) {\n            entry->turned = 0;\n        }\n        if (entry->normals == 0 && PORT_VECTORS) {\n"),
+        # game/src/game/chr/port_memory.c: what they need on a PSP-1000
+        ("        if (entry->positions == 0) {\n", "        if (entry->positions == 0 && (PORT_VECTORS || entry->data->groupCount != 0)) {\n"),
+        ("    FLAGS_SET(chr, 43, 0);\n    FLAGS_SET(chr, 37, 0);\n", "    FLAGS_SET(chr, 43, 0);\n    FLAGS_SET(chr, 37, 0);\n#ifdef FIGURE_CHECK\n    port_check_vectors(chr, -1);\n#endif\n"),
+        ("void Ch_ModelCreatePacket(Chr *chr)\n{\n", "#include \"ffx/port_memory.h\"\n#ifdef FIGURE_CHECK\n#define PORT_VECTORS 1\n#else\n#define PORT_VECTORS !port_small_figures\n#endif\n"
+         "void Ch_ModelCreatePacket(Chr *chr)\n{\n"),
     ],
     "include/ffx/effect_overlay.h": [
         ("    BATTLE_EFFECT_OVERLAY_ADDR = EE_ADDR(0x01B00000),\n", ""),
         ("/* BtlChr.effectState.", "#define BATTLE_EFFECT_OVERLAY_ADDR EE_ADDR(0x01B00000)\n\n/* BtlChr.effectState."),
     ],
     "include/ffx/menu_work_addr.h": [
+        # with files of figures in the second heap (port_store.c) the menus work above it
+        ("#define TO_BUF_SUB0_ADDR     EE_ADDR(0x1C80000)", "extern uptr port_menu_faces;\nextern int port_menu_narrow;\nu8 *port_menu_block(int i);\n#define TO_BUF_SUB0_ADDR     (port_menu_narrow ? port_menu_faces : EE_ADDR(0x1C80000))"),
+        ("#define TO_BUF_SUB1_ADDR     EE_ADDR(0x1CA0000)", "#define TO_BUF_SUB1_ADDR     (TO_BUF_SUB0_ADDR + 0x20000)"),
+        ("#define TO_BUF_SMALL_FACE_ADDR EE_ADDR(0x1CC0000)", "#define TO_BUF_SMALL_FACE_ADDR (TO_BUF_SUB0_ADDR + 0x40000)"),
+        ("#define TO_BUF_PKT_TMP_ADDR  EE_ADDR(0x1D80000)", "#define TO_BUF_PKT_TMP_ADDR  EE_ADDR(port_menu_narrow ? 0x1D70000 : 0x1D80000)"),
+        ("#define TO_BUF_PKT_TMP_SIZE  0x80000", "#define TO_BUF_PKT_TMP_SIZE  (port_menu_narrow ? 0x10000 : 0x80000)"),
+        ("#define TO_BUF_PKT_TMP_KICK  0x75300", "#define TO_BUF_PKT_TMP_KICK  (port_menu_narrow ? 0x8000 : 0x75300)"),
+        # a battle's texts and bars: on a PSP-1000 figures have the rest (port_store.c)
+        ("#define TO_BUF_CMD_REC_SIZE  0x100000", "extern int port_packets_short;\n#define TO_BUF_CMD_REC_SIZE  (port_packets_short ? 0x60000 : 0x100000)"),
+        ("#define TO_BUF_CMD_REC_KICK  0xF0000", "#define TO_BUF_CMD_REC_KICK  (port_packets_short ? 0x50000 : 0xF0000)"),
         ("#define TO_BUF_WORK_ADDR     0x800000",
-         "#define TO_BUF_WORK_ADDR     EE_ADDR(0x800000)"),
+         "#define TO_BUF_WORK_ADDR     ((uptr)ee_work)"),
+        ("#define TO_BUF_WORK_SIZE     0x200000", "#define TO_BUF_WORK_SIZE     ee_workSize"),
+    ],
+    # game/src/game/chr/port_memory.c asks for memory where nothing may move
+    "src/game/main/mem.c": [
+        ("    R0Blk *blk = (R0Blk *)a - 1;\n\n    if (a != 0) {\n        if ((blk->flags & 0xF) == 0) {\n", "    R0Blk *blk = (R0Blk *)a - 1;\n\n    if (a != 0 && !port_store_later(a)) {\n        if ((blk->flags & 0xF) == 0) {\n"),
+        ("void Sg_MemFree(void *a, s32 kind)\n{", "int port_store_later(void *payload); /* port_store.c */\n\nvoid Sg_MemFree(void *a, s32 kind)\n{"),
+        ("Sg_MemInit(0, EE_ADDR(0xA00000), EE_ADDR(0x01B00000));", "port_heap_init();"),
+        ("void Sg_MemSetup(void)\n{", "void port_heap_init(void); /* port_ranges.c */\n\nvoid Sg_MemSetup(void)\n{"),
+        ("        BREAK();\n#endif\n    }\n    return Sg_MemGet(from_tail", "        port_heap_full(aligned_sz);\n#endif\n    }\n    return Sg_MemGet(from_tail"),
+        ("void *Sg_MemGet(s32 from_tail, s32 heap_id, s32 kind, s32 size, void *name)\n{\n", "void port_heap_full(s32 size);\nint port_store_all(void); /* port_store.c */\n\nvoid *Sg_MemGet(s32 from_tail, s32 heap_id, s32 kind, s32 size, void *name)\n{\n"),
+        ("    if (heap_id != 0 || (Ch_MemMove_Over()", "    if (heap_id == 0 && port_store_all()) {\n        const s32 mask = g_SgMemAlignMask;\n        void *p;\n\n        g_SgMemErrorIgnore = 1;\n        p = Sg_MemGet(from_tail, 2, kind, size, name);\n        if (p != 0) {\n            return p;\n        }\n        g_SgMemAlignMask = mask;\n    }\n    if (heap_id != 0 || (Ch_MemMove_Over()"),
+        ("(Ch_MemMove_Over() == 0 && Cache_OverFlow() != 0)", "port_make_more_room() == 0"),
+        ("    g_SgMemErrorIgnore = 0;\n    return blk + 1;\n", "    g_SgMemErrorIgnore = 0;\n    if (port_heap_watch) {\n        port_heap_note(blk, name);\n    }\n    return blk + 1;\n"),
+        ("void Sg_MemClearStrAll(void)\n{", "extern int port_heap_watch;\nvoid port_heap_note(void *block, const char *name);\ns32 port_make_more_room(void);\n\nvoid Sg_MemClearStrAll(void)\n{"),
     ],
     "src/game/op/op_bucket.h": [
         ("    OP_BUCKET_APPEND(head, pkt);\n}",
@@ -34,7 +146,14 @@ PATCHES = {
          "extern unsigned char ee_mem[];\n"
          "#define ee_spr ((unsigned char *)0x00010000) /* the PSP has such a memory too, as large and as fast */\n"
          "#include \"ee_layout.h\"\n"
-         "#define EE_ADDR(a) ((uptr)ee_mem + ((a) - EE_LO))\n"
+         "/* The PS2's memory: the program's variables, a gap that nothing uses, the heap (0xA00000), the fixed work areas (EE_TOP). ee_mem has the first and the\n"
+         " * last, side by side; the heap is where src/ee_mem.c put it, and as large as the PSP allows. */\n"
+         "#define EE_ADDR(a) ((uptr)ee_mem + ((a) - EE_LO) - ((a) >= EE_TOP ? EE_TOP - EE_GAP : 0))\n"
+         "extern unsigned char *ee_heap, *ee_heapEnd, *ee_work;\n"
+         "extern unsigned int ee_workSize;\n"
+         "unsigned int ee_ps2(unsigned int p); /* the PS2's address of what is there; 0xFFFFFFFF = it has none */\n"
+         "unsigned int ee_host(unsigned int a); /* the way back, for an address that comes from the disc; 0 = nothing is there */\n"
+         "#define EE_PS2(p) ee_ps2((unsigned int)(p))\n"
          "#define WIDE_VIEW (272.0f * 4 / 3 / 480) /* the cameras see more at the sides; the whole picture is stretched to 480 x 272 */\n"
          "#define EE_SPR(a) ((uptr)ee_spr + ((a) - 0x70000000))\n"
          "/* hardware registers as plain memory: 0x1000xxxx, then 0x1200xxxx. No DMA runs on its own, so STR bits read 0. */\n"
@@ -77,9 +196,29 @@ PATCHES = {
          "void Sg_MFIFOReset(void)\n{\n    gfx_mfifo_reset();\n    Sg_MFIFOInitState(0x800000);\n    return;\n"),
     ],
     # a note for the developers' debugger outside the game's memory
+    # ffxprep can make a figure's image half as large; its links then still have the old size, in which the models count. src/gfx_vu1.c looks at pad13
+    "src/game/chr/ch_texture.c": [
+        ("        Ch_TextureSetRegs(&CHR_TEX_LINKS(s)[i], (ChrTextureInfo *)work + i);\n",
+         "        ChrTextureInfo *info = (ChrTextureInfo *)work + i;\n        const ChrTextureImage *image = &CHR_TEX_IMAGES(s)[CHR_TEX_LINKS(s)[i].imageIndex];\n\n"
+         "        Ch_TextureSetRegs(&CHR_TEX_LINKS(s)[i], info);\n        info->pad13[0] = CHR_TEX_LINKS(s)[i].imageIndex < s->imageCount && image->w * 2 == info->imageWidth;\n"
+         "        if (info->pad13[0]) {\n            info->tex0.bits.TBW = image->w / 64;\n            info->tex0.bits.TW--;\n            info->tex0.bits.TH--;\n        }\n"),
+    ],
     "src/game/chr/ch_draw_tex.c": [("    *(void **)0x00100000 = ptr;\n", "")],
     # the draw request in the file holds addresses of the PS2's memory: work buffer, matrices
+    # on a PSP-1000 the map's moving texture is kept with half the width and height: game/src/game/yi/port_map_stream.c
+    "src/game/rc/bg/rcbgTrxTex.c": [
+        ("    p->tag.qwc = img->stride / 16;\n    p->tag.id = 0;\n    p->tag.addr = (u32)(uptr)rcbgTrxGetEntry(img, img->pendingFrame);\n",
+         "    p->tag.qwc = port_frame_quadwords(img);\n    p->tag.id = 0;\n    p->tag.addr = (u32)(uptr)port_frame(img, img->pendingFrame);\n"),
+        ("void rcbgTrxSendFrame(RcbgTrx *img)\n{", "void rcbgTrxSendFrame(RcbgTrx *img)\n{"),
+        ("void rcbgTrxDraw(RcbgObject *item)\n{", "int port_send_kept(RcbgTrx *img);\n\nvoid rcbgTrxDraw(RcbgObject *item)\n{"),
+        ("R2Qw *rcbgTrxPacketMake(RcbgTrx *img, R2Qw *p)\n{", "int port_frame_quadwords(const RcbgTrx *img);\nvoid *port_frame(RcbgTrx *img, int n);\n\nR2Qw *rcbgTrxPacketMake(RcbgTrx *img, R2Qw *p)\n{"),
+        ("    p->tag.qwc = img->stride / 16;\n    p->tag.id = 0x3000;\n    p->tag.addr = (u32)(uptr)rcbgTrxGetEntry(img, img->pendingFrame);\n",
+         "    p->tag.qwc = port_frame_quadwords(img);\n    p->tag.id = 0x3000;\n    p->tag.addr = (u32)(uptr)port_frame(img, img->pendingFrame);\n"),
+        ("    if (img->pendingFrame != -1) {\n        rcbgTrxSendFrame(img);\n", "    if (img->pendingFrame != -1) {\n        if (!port_send_kept(img)) {\n            rcbgTrxSendFrame(img);\n        }\n"),
+    ],
     "src/game/rc/bg/rcbgLoad.c": [
+        ("    rcdtParseAdvance(r, o->frameCount * o->stride);\n", "    rcdtParseAdvance(r, o->frameCount * o->stride);\n    port_frames_loaded(o);\n"),
+        ("void rcbgTrxLoad(RcbgTrx *o, RcdtParse *r) {", "void port_frames_loaded(RcbgTrx *o);\n\nvoid rcbgTrxLoad(RcbgTrx *o, RcdtParse *r) {"),
         ("    rcdtParseGetBin(r, o->drawState.bytes, 0x70);",
          "    rcdtParseGetBin(r, o->drawState.bytes, 0x70);\n    ee_draw_request(o->drawState.bytes);"),
         # title, logos: port_pictures.c
@@ -152,7 +291,17 @@ PATCHES = {
         ("    s8 hidden;\n    u8 pad19[0x17];\n", "    s8 hidden;\n    s8 moves;\n    s8 form;\n    u8 sight;\n    s32 turned;\n    float clothPlace[3];\n    u32 lent;\n"),
     ],
     "src/game/chr/chr.c": [
-        ("hdr->boneCount * sizeof(ChrSlot)", "hdr->boneCount * sizeof(ChrRootSlot)"),
+        ("hdr->boneCount * sizeof(ChrSlot)", "hdr->boneCount * PORT_BONE"),
+        # game/src/game/chr/port_memory.c: what they need on a PSP-1000
+        ("void SG_InitBones(Chr *chr)\n{\n", "#include \"ffx/port_memory.h\"\n#ifdef FIGURE_CHECK\n#define PORT_BONE sizeof(ChrRootSlot)\n#else\n"
+         "#define PORT_BONE (port_small_figures ? sizeof(ChrSlot) : sizeof(ChrRootSlot))\n#endif\ns32 port_motion_size(const Chr *chr);\nvoid port_motion_begin(Chr *chr, s32 size);\n"
+         "s32 port_pool_size(s32 n);\nvoid port_pool_begin(void);\nChr *port_copy(Chr *chr);\nvoid port_copies_free(void);\n\nvoid SG_InitBones(Chr *chr)\n{\n    s32 size;\n"),
+        ("    chr->channels = user_malloc(hdr->boneCount * 9 * sizeof(ChrFcurve),", "    size = port_motion_size(chr);\n    chr->channels = user_malloc(size,"),
+        ("    bzero((u8 *)chr->channels, hdr->boneCount * 9 * sizeof(ChrFcurve));\n", "    bzero((u8 *)chr->channels, size);\n    port_motion_begin(chr, size);\n"),
+        ("user_malloc(n * 0x1080,", "user_malloc(port_pool_size(n),"),
+        ("    Sg_MemSetStr(g_ChrPool, g_ChrWorkLabel, -1);\n", "    port_pool_begin();\n    Sg_MemSetStr(g_ChrPool, g_ChrWorkLabel, -1);\n"),
+        ("    pool[g_ChrPoolCount] = pool[0];\n", "    if (port_small_figures) {\n        return port_copy(pool);\n    }\n    pool[g_ChrPoolCount] = pool[0];\n"),
+        ("        user_free(g_ChrPool, 6);\n", "        port_copies_free();\n        user_free(g_ChrPool, 6);\n"),
         ("    SG_InitBoneIdentity(&chr->rootBone);\n", "    SG_InitBoneIdentity(&chr->rootBone);\n    sceVu0UnitMatrix(chr->rootBone.matrix10);\n"),
         ("            b->parent = &chr->rootBone;", "            b->parent = &chr->rootSlot;"),
         ("if (s->parent != &chr->rootBone) {", "if (s->parent != &chr->rootSlot) {"),
@@ -168,6 +317,11 @@ PATCHES = {
         ("void Ch_AnimCopy2(Chr *chr)\n{\n", "#if 0\nvoid Ch_AnimCopy2(Chr *chr)\n{\n"),
         ("int Ch_SysGetKeepSpeed(void)\n{\n", "#endif\n\nint Ch_SysGetKeepSpeed(void)\n{\n"),
         ("    Ch_MotionApply(chr);\n    Ch_MotionCalcHokan(chr, chr->hokanFrames);\n    Ch_AnimCopy2(chr);\n", "    Ch_MotionFrame(chr);\n"),
+        ("int Ch_SetMotionSeq(Chr *chr, void *arg, s32 id, s32 x, s32 y)\n{\n    ChrVm *vm = &chr->vm;\n",
+         "void *port_clip(void *motion);\n\nint Ch_SetMotionSeq(Chr *chr, void *arg, s32 id, s32 x, s32 y)\n{\n    ChrVm *vm = &chr->vm;\n\n    arg = port_clip(arg);\n"),
+        # only what the developers' viewer plays from a PC's files needs the memory behind the bones
+        ("void SG_ApplyRawClip(Chr *chr, s16 *arg1, s32 arg2, s32 arg3)\n{\n", "#include \"ffx/port_memory.h\"\n\nvoid SG_ApplyRawClip(Chr *chr, s16 *arg1, s32 arg2, s32 arg3)\n{\n"),
+        ("    u8 unused[0x80];\n\n    if (arg1 == 0) {\n", "    u8 unused[0x80];\n\n    if (arg1 == 0 || port_small_figures) {\n"),
         ("bone->raw120", "CHR_RAW120(chr, bone)"),
         ("chr->slots[i].raw120", "CHR_RAW120(chr, &chr->slots[i])"),
         ("b[24].raw120", "CHR_RAW120(chr, &b[24])"),
@@ -180,7 +334,12 @@ PATCHES = {
     "src/game/chr/ch_seq.c": [
         ("    for (p = chr->activeChannels; p != 0; p = p->next) {\n        p->data = (s8 *)((uptr)p->data + d);\n        p->cursor = (s8 *)((uptr)p->cursor + d);\n    }\n",
          "    Ch_MotionMoveData(chr, d);\n"),
-        ("void Ch_MoveMgrp(Chr *chr, sptr d)\n{\n    ChrFcurve *p;\n\n", "void Ch_MotionMoveData(Chr *chr, sptr distance);\n\nvoid Ch_MoveMgrp(Chr *chr, sptr d)\n{\n"),
+        ("void Ch_MoveMgrp(Chr *chr, sptr d)\n{\n    ChrFcurve *p;\n\n", "void Ch_MotionMoveData(Chr *chr, sptr distance);\ns32 port_clip_of(const Chr *chr);\n\nvoid Ch_MoveMgrp(Chr *chr, sptr d)\n{\n"),
+        ("    if (chr->events != 0) {\n        chr->events = (ChrMotionEvent *)((u8 *)chr->events + d);\n", "    if (port_clip_of(chr)) {\n        return;\n    }\n"
+         "    if (chr->events != 0) {\n        chr->events = (ChrMotionEvent *)((u8 *)chr->events + d);\n"),
+        ("            SG_AddSequence(DISC_PTR(ChrVmRes, p->objs) + j, (sptr)p);\n        }\n", "            SG_AddSequence(DISC_PTR(ChrVmRes, p->objs) + j, (sptr)p);\n        }\n"
+         "        port_motion_loaded((sptr)p);\n"),
+        ("void SG_AddMotionGroup(sptr top, int kind, int id, int sub)\n{\n", "void port_motion_loaded(sptr file);\n\nvoid SG_AddMotionGroup(sptr top, int kind, int id, int sub)\n{\n"),
     ],
     "src/game/platform/vu0_math.c": [
         ("#include \"ffx/vu0_lib.h\"\n", "#include \"ffx/vu0_lib.h\"\n#include \"vfpu_skin.h\"\n"),
@@ -297,9 +456,12 @@ PATCHES = {
     ],
     # the picture is complete before the main loop waits
     "src/game/main/sg_main.c": [
+        ("    Cache_SweepBG(1);\n    Ch_MemMove();\n", "    port_store_step();\n    Cache_SweepBG(1);\n    Ch_MemMove();\n"),
         ("    g_SgVCount2++;\n    TkScanControler();", "    g_SgVCount2++;"),
-        ("#include \"ffx/gs_psm.h\"\n", "#include \"ffx/gs_psm.h\"\n#include \"ffx/port_keys.h\"\n"),
+        ("#include \"ffx/gs_psm.h\"\n", "#include \"ffx/gs_psm.h\"\n#include \"ffx/port_keys.h\"\nvoid port_store_step(void);\n"),
         ("    v[0] = 10.0f;\n    Sg_ControlMain();\n", "    v[0] = 10.0f;\n    port_step();\n    Sg_ControlMain();\n"),
+        ("                TODrawMessageWindow();\n            }\n", "                TODrawMessageWindow();\n            }\n            port_skip_draw();\n"),
+        ("        g_SgMenuResult = TOMenuOpen(g_SgMenuPendingId);\n", "        g_SgMenuResult = TOMenuOpen(g_SgMenuPendingId);\n        port_sphere_menu_closed();\n"),
         ("int Sg_MenuSetReserve(s32 a)\n{\n", "void port_menu(int menu);\nint port_menu_waits(void);\n\nint Sg_MenuSetReserve(s32 a)\n{\n    port_menu(a);\n"),
         ("    if (g_SgMenuPendingId != -1) {\n        s32 count", "    if (g_SgMenuPendingId != -1 && !port_menu_waits()) {\n        s32 count"),
         ("        for (i = 0; i < Sg_GetCurExecFrames(); i++) {\n            Sg_ControlPlayer();\n",
@@ -332,14 +494,22 @@ PATCHES = {
          "        TODVDFileRead(TO_GROUP_ENGLISH, TO_FILE_PALETTES, g_TOClutPackAdrs);\n        TODVDFileRead(TO_GROUP_ENGLISH, TO_FILE_BATTLE_SEQ, g_TOSeqBattleData);\n    }\n#endif\n#else\n"),
         ("#elif defined(FFX_TARGET_JP_INTL) || defined(FFX_MSG_US)\n    TODVDFileRead(lang, TO_FILE_MACROS, g_TOChangeMacroBuf);\n    g_TOChangeMacroTablePtr = g_TOChangeMacroBuf;\n    TODVDFileRead(lang, TO_FILE_AL_BHED, TOGetFFXToAlbhedTblAdrs());\n    TODVDFileRead(lang, TO_FILE_SJIS, g_TOSjisConvTable);\n",
          "#elif defined(FFX_TARGET_JP_INTL) || defined(FFX_MSG_US)\n#define TEXT_GROUP (FFXGetLang() == 0 && port_english ? TO_GROUP_ENGLISH : TO_GROUP_DEFAULT)\n"
+         "    TODVDFileRead(TO_GROUP_DEFAULT, TO_FILE_SJIS, g_TOSjisConvTable);\n    port_letters_keep();\n"
          "    TODVDFileRead(TEXT_GROUP, TO_FILE_MACROS, g_TOChangeMacroBuf);\n    g_TOChangeMacroTablePtr = g_TOChangeMacroBuf;\n"
          "    TODVDFileRead(TEXT_GROUP, TO_FILE_AL_BHED, TOGetFFXToAlbhedTblAdrs());\n"
          "    TODVDFileRead(TEXT_GROUP, TO_FILE_SJIS, g_TOSjisConvTable);\n"),
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
         ("    return g_TOVideoMode;", "    return g_TOVideoMode && FFXGetVideoMode();"),
     ],
+    # the small form of the sound module reads each shout when it is called (src/snd.h)
+    "src/game/tk/tklib.c": [
+        ("void TkInitScene_SendShoutStream(void)\n{", "int snd_shouts(u32 sector, u32 size);\n\nvoid TkInitScene_SendShoutStream(void)\n{"),
+        ("    size = TkCdSize(0x18, 5);\n", "    size = TkCdSize(0x18, 5);\n    if (snd_shouts(GetCD()->f04(5), size)) {\n        return;\n    }\n"),
+    ],
     "src/game/tk/tk_pad.c": [
         ("extern u16 g_PadRepeatMasks[4];", "extern u16 g_PadRepeatMasks[4];\nextern int pad_step;"),
+        ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
+        ("    if (p->enabled == 0) {\n        Pad_ResetWork(cur);\n", "    if (port == 0 && slot == 0) {\n        port_sphere_pad(cur);\n        port_skip_pad(cur);\n    }\n    if (p->enabled == 0) {\n        Pad_ResetWork(cur);\n"),
         ("if (--cnt <= 0) {", "if ((cnt -= pad_step) <= 0) {"),
     ],
     # the stick repeats in real time, too: 14 and 5 vertical blanks
@@ -368,6 +538,16 @@ PATCHES = {
     ],
     # the picture behind the menus stays in the PSP's video memory
     "src/game/menu/tk/tkmenuctrl.c": [
+        ('    for (i = 0; i < SCREEN_BLOCKS; i++) {\n        MenuMain_StoreVramBlock(backup, vramWord, BLOCK_BYTES);\n        backup += BLOCK_BYTES;\n', '    for (i = 0; i < SCREEN_BLOCKS; i++) {\n        MenuMain_StoreVramBlock(port_menu_block(i), vramWord, BLOCK_BYTES);\n'),
+        ('    for (i = 0; i < SCREEN_BLOCKS; i++) {\n        MenuMain_LoadVramBlock(src, dst, BLOCK_BYTES);\n        src += BLOCK_BYTES;\n', '    for (i = 0; i < SCREEN_BLOCKS; i++) {\n        MenuMain_LoadVramBlock(port_menu_block(i), dst, BLOCK_BYTES);\n'),
+        ('    for (i = 0; i < PAUSE_BLOCKS; i++) {\n        MenuMain_StoreVramBlock(backup, vramWord, BLOCK_BYTES);\n        backup += BLOCK_BYTES;\n', '    for (i = 0; i < PAUSE_BLOCKS; i++) {\n        MenuMain_StoreVramBlock(port_menu_block(3 + i), vramWord, BLOCK_BYTES);\n'),
+        ('    for (i = 0; i < PAUSE_BLOCKS; i++) {\n        MenuMain_LoadVramBlock(src, dst, BLOCK_BYTES);\n        src += BLOCK_BYTES;\n', '    for (i = 0; i < PAUSE_BLOCKS; i++) {\n        MenuMain_LoadVramBlock(port_menu_block(3 + i), dst, BLOCK_BYTES);\n'),
+        ("    u8 *backup = (u8 *)TK_VRAM_BACKUP_ADDR;\n", ""),
+        ("    u8 *src = (u8 *)TK_VRAM_BACKUP_ADDR;\n", ""),
+        ("    TkMn2InitWork();\n    memset((void *)TK_VRAM_BACKUP_ADDR, 0, TK_WORK_SIZE);\n", "    TkMn2InitWork();\n    port_menu_open();\n"),
+        ("    Sg_SetTkAntiEnable(1);\n    if (g_TkMenuMainSaTask != 0) {\n        g_TkMenuMainSaTask->leave.fn();\n    }\n    g_TkMenuMainSaTask = 0;\n}\n\nvoid AtelInitTotal",
+         "    Sg_SetTkAntiEnable(1);\n    if (g_TkMenuMainSaTask != 0) {\n        g_TkMenuMainSaTask->leave.fn();\n    }\n    g_TkMenuMainSaTask = 0;\n    port_menu_close();\n}\n\nvoid AtelInitTotal"),
+        ("void TkMenuStart(int request)\n{", "void port_menu_open(void);\nvoid port_menu_close(void);\n\nvoid TkMenuStart(int request)\n{"),
         ("    TkMenuDrawRect(0, 0, MENU_SCREEN_W, MENU_SCREEN_H, color0, color1);\n", "    port_menu_back(color0, color1);\n"),
         ("void TkMenuDrawAll(void)\n{", "void port_menu_back(u32 left, u32 right);\n\nvoid TkMenuDrawAll(void)\n{"),
         ("void TkMenuMainLoop(int mode)\n{", "void pace_files(void);\n\nvoid TkMenuMainLoop(int mode)\n{"),
@@ -432,21 +612,33 @@ PATCHES = {
     ],
     # no transfer back from the GS
     "src/game/yi/yiArc.c": [
+        # the length that the packet had on the disc stays (gfx_map_pack makes it shorter): yiOmd.c makes room for its vertices with it
+        ("    o->qwc = s->qwc;\n", "    o->qwc = s->qwc;\n    *(u32 *)o->pad_5C = s->qwc;\n"),
         ("    yiExecStoreImage(&sp, ctx->textureData);", "    sceGsExecStoreImage(&sp, ctx->textureData);"),
     ],
     # the effects' renderers (overlays/p1_md_vu0.h) share this block with the program's lighting functions and have the original places in it
     "src/game/op/op_md_scratch.h": [
         ("#if defined(_R5900) || defined(__R5900__)\n#define MODEL_EE_LAYOUT 1\n", "#if __SIZEOF_POINTER__ == 4\n#define MODEL_EE_LAYOUT 1\n"),
     ],
+    # with little memory the two files of a battle's map are read one after the other (game/src/game/yi/port_map.c)
+    "src/game/battle/ms_load.c": [
+        ("void yiBattleMapReadNB(int, int);\n", "void yiBattleMapReadNB(int, int);\nvoid port_map_read_both(int, int);\nint port_map_read_second(void);\n"),
+        ("                    yiBattleMapReadNB(fld, 0);\n", "                    port_map_read_both(1, fld);\n"),
+        ("                    yiFieldMapReadNB(fld, 0);\n", "                    port_map_read_both(0, fld);\n"),
+        ("            if ((yiGetRenderStatus() & 0x40) != 0) {\n", "            if ((yiGetRenderStatus() & 0x40) != 0 || port_map_read_second()) {\n"),
+    ],
+    # the map's packets get a short form while the room loads: game/src/game/yi/port_map.c
     # the renderer converts the map's packets where they lie (vu1_static_batch): the pieces of ground that battle effects cut out come from the new form
     "src/game/yi/yiOmd.c": [
+        ("        total_qwc += *(u32 *)(node + 0x48);\n", "        total_qwc += *(u32 *)(node + 0x5C);\n"),
+        ("        total += *(u32 *)(t + 0x48);\n", "        total += *(u32 *)(t + 0x5C);\n"),
         ("s32 yiExecVIFpacket(YiVifCtx *ctx, u32 *packet, u32 len)\n{\n",
          "int vu1_batch_vertices(const u32 *d, int at, u32 (*to)[4], int *words);\n\ns32 yiExecVIFpacket(YiVifCtx *ctx, u32 *packet, u32 len)\n{\n"),
         ("        cmd &= 0x7F;\n        if ((cmd & 0x60) == 0x60) {\n",
-         "        if (cmd == 0x77 || (cmd >= 0x79 && cmd <= 0x7F)) { /* as many triangles as the game takes; the next call goes on here (w4008 = the vertices so far) */\n"
+         "        if (cmd == 0x77 || (cmd >= 0x79 && cmd <= 0x7F) || cmd == 0x5D) { /* as many triangles as the game takes; the next call goes on here (w4008 = the vertices so far) */\n"
          "            YiVuQ *v = &ctx->vu[ctx->tops];\n            int words, n = vu1_batch_vertices(p - 1, ctx->w4008, (u32 (*)[4])(v + 10), &words);\n\n"
          "            v[0].w[0] = n / 3;\n            if (ctx->w4008 != 0) {\n                v[2].w[0] = 0; /* the texture came with the first ones */\n            }\n"
-         "            ctx->w4008 += n;\n            ctx->top = ctx->tops;\n            if (ctx->w4008 < (code.w & 0xFF)) {\n                return p - 1 - packet;\n            }\n"
+         "            ctx->w4008 += n;\n            ctx->top = ctx->tops;\n            if (words == 0) {\n                return p - 1 - packet;\n            }\n"
          "            ctx->w4008 = 0;\n            ctx->stat.f.dbf ^= 1;\n            ctx->tops = ctx->base + (ctx->stat.f.dbf ? ctx->offset : 0);\n"
          "            return p - 1 + words - packet;\n        }\n"
          "        cmd &= 0x7F;\n        if ((cmd & 0x60) == 0x60) {\n"),
@@ -500,8 +692,13 @@ PATCHES = {
     "src/game/particle/pppShapeTail.c": [("void pppKeShpTail2XDraw(", "static __attribute__((unused)) void ps2_pppKeShpTail2XDraw("),
                                              ("void pppKeShpTail3XDraw(", "static __attribute__((unused)) void ps2_pppKeShpTail3XDraw(")],
     "src/game/op/opu_color.c": [
-        ("(u8 *)((uptr)p[1] << 16)", "(u8 *)EE_ADDR((uptr)p[1] << 16)"),
-        ("(u_long128 *)((uptr)p[1] << 16)", "(u_long128 *)EE_ADDR((uptr)p[1] << 16)"),
+        # an effect gives a figure another image, which is not half as large (ch_texture.c)
+        ("        size = extent[0] * extent[1];\n        for (i = 0; i < size; i += 16) {\n",
+         "        size = extent[0] * extent[1];\n        for (i = 0; i < chr->textureLinkCount && (chr->textureLinks[i].imageIndex != pc[1] || !chr->textureLinks[i].pad13[0]); i++) {\n        }\n"
+         "        if (i < chr->textureLinkCount) {\n            for (i = 0; i < size; i++) {\n                ((u8 *)image)[i] = ((u8 *)source)[i / extent[0] * extent[0] * 4 + i % extent[0] * 2];\n            }\n"
+         "            pc += 3;\n            break;\n        }\n        for (i = 0; i < size; i += 16) {\n"),
+        ("(u8 *)((uptr)p[1] << 16)", "(u8 *)ee_host((uptr)p[1] << 16)"),
+        ("(u_long128 *)((uptr)p[1] << 16)", "(u_long128 *)ee_host((uptr)p[1] << 16)"),
     ],
     # the map's mask of the places where the player was: 64 cells in a row are drawn as the few pieces that differ
     "src/game/rc/bg/rcbgGuide.c": [
@@ -597,6 +794,13 @@ PATCHES = {
          "    if ((((caster->params.specialBuffs >> 3) & 1) || port_cheat_on(CHEAT_DAMAGE, casterId)) && (hit_flags & BTL_DAMAGE_HP)) {"),
         ("            dmg = p_dmg[i];\n            if (dmg < -max_dmg) {",
          "            dmg = port_cheat_damage(targetId, i, p_dmg[i]);\n            if (dmg < -max_dmg) {"),
+        ("        s32 *totals = &target->damageHp;\n        s32 *remaining = &target->params.hpBeforeDamage;\n", # the block before it has just ended
+         "        s32 *totals = &target->damageHp;\n        s32 *remaining = (dmg_arr[0] > 0 && dmg_arr[0] < target->params.hpBeforeDamage && port_cheat_kills(casterId, targetId)\n"
+         "            ? (void)(dmg_arr[0] = target->params.hpBeforeDamage, max_dmg = dmg_arr[0] > max_dmg ? dmg_arr[0] : max_dmg) : (void)0, &target->params.hpBeforeDamage);\n"),
+        ("((c->params.specialBuffs >> 4) & 1) || g_BtlDebugAlwaysCrit != 0) {", "((c->params.specialBuffs >> 4) & 1) || g_BtlDebugAlwaysCrit != 0 || port_cheat_on(CHEAT_CRITICAL, c->id)) {"),
+        ("    if ((r < hit && mode != 2) || btl.forceHit != 0) {", "    if (((r < hit || port_cheat_on(CHEAT_HIT, src->id)) && mode != 2) || btl.forceHit != 0) {"),
+        ("        if ((roll < stealRate || g_BtlDebugAlwaysHit != 0) && misses == 0) {", "        if ((roll < stealRate || g_BtlDebugAlwaysHit != 0 || (stealRate != 0 && port_cheat_on(CHEAT_STEAL, caster->id))) && misses == 0) {"),
+        ("            if (((brnd(10) % 255) < rate || btl.forceHit != 0) && misses == 0) {", "            if (((brnd(10) % 255) < rate || btl.forceHit != 0 || port_cheat_on(CHEAT_STEAL, caster->id)) && misses == 0) {"),
         ("        if ((c->params.specialBuffs >> 2) & 1) {\n            mp = 0;", "        if (((c->params.specialBuffs >> 2) & 1) || port_cheat_on(CHEAT_MP, id)) {\n            mp = 0;"),
         ("            if (hit && btl.f4F == 0) {\n",
          "            if (hit && btl.f4F == 0 && (((cmd->attackFlags >> 5) & 1) || !port_cheat_safe(targetId, j < 0 ? MsCheckStat(i) : MsCheckStatCount(j)))) {\n"),
@@ -608,19 +812,24 @@ PATCHES = {
         ("void MsSubHP(int id, BtlChr *c, int hp, int mp, int hitKind, int effectFlags, int displayFlags) {\n",
          "void MsSubHP(int id, BtlChr *c, int hp, int mp, int hitKind, int effectFlags, int displayFlags) {\n"
          "    hp = port_cheat_damage(id, 0, hp);\n"),
+        ("            if (target->overkillRemaining <= 0 && btl.noOverkill == 0) {", "            if ((target->overkillRemaining <= 0 || port_cheat_on(CHEAT_OVERKILL, sourceId)) && btl.noOverkill == 0) {"),
+        ("    if (rule != ESCAPE_FORBIDDEN && btl.f4F == 0 && (roll <", "    if (rule != ESCAPE_FORBIDDEN && btl.f4F == 0 && port_cheat_on(CHEAT_ESCAPE, id)) return 1;\n    if (rule != ESCAPE_FORBIDDEN && btl.f4F == 0 && (roll <"),
     ],
     "src/game/battle/ms_chr_param.c": [
         ("    MsLimitStatusProcess(chr_id, chr, -1);\n    params->currentHp",
-         "    port_cheat_gear(chr_id, params->abilityFlags);\n    MsLimitStatusProcess(chr_id, chr, -1);\n    params->currentHp"),
-        ("void MsSetRamChrParam(int chr_id)\n", "void port_cheat_gear(int id, u16 *flags);\n\nvoid MsSetRamChrParam(int chr_id)\n"),
+         "    port_cheat_gear(chr_id, params->abilityFlags);\n    port_cheat_states(chr_id, &params->baseAutoStatus.timed);\n    MsLimitStatusProcess(chr_id, chr, -1);\n    params->currentHp"),
+        ("void MsSetRamChrParam(int chr_id)\n", "void port_cheat_gear(int id, u16 *flags);\nvoid port_cheat_states(int id, u16 *timed);\n\nvoid MsSetRamChrParam(int chr_id)\n"),
     ],
     "src/game/battle/ms_reward.c": [
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
         ("        if (btlgetdata.participated[i] == 0 || c->", "        if ((btlgetdata.participated[i] == 0 && !port_cheat_share(i)) || c->"),
+        ("    for (i = 0; i < 8; i++) {\n    }\n    btlgetdata.valueC8 = 0;\n", # the results list only who was on the field at some time
+         "    for (i = 0; i < 8; i++) {\n        if (port_cheat_share(i) && btlgetdata.nextAP[i] != 0) {\n            btlgetdata.present[i] = 1;\n        }\n    }\n    btlgetdata.valueC8 = 0;\n"),
+        ("        btlgetdata.nextAP[idx] = MsCheckRange(btlgetdata.nextAP[idx] + add,", "        if (add > 0 && port_cheat_party(CHEAT_AP)) {\n            add = 99999;\n        }\n        btlgetdata.nextAP[idx] = MsCheckRange(btlgetdata.nextAP[idx] + add,"),
         ("|| (btl.forceHit != 0 && items->dropRates[i] != 0)) {",
-         "|| ((btl.forceHit != 0 || port_cheat[CHEAT_DROP]) && items->dropRates[i] != 0)) {"),
+         "|| ((btl.forceHit != 0 || port_cheat_party(CHEAT_DROP)) && items->dropRates[i] != 0)) {"),
         ("|| (btl.forceHit != 0 && items->equipmentRate != 0)) {",
-         "|| ((btl.forceHit != 0 || port_cheat[CHEAT_DROP_GEAR]) && items->equipmentRate != 0)) {"),
+         "|| ((btl.forceHit != 0 || port_cheat_party(CHEAT_DROP_GEAR)) && items->equipmentRate != 0)) {"),
     ],
     "src/game/battle/ms_turn.c": [
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
@@ -637,16 +846,53 @@ PATCHES = {
         ("            MsSaveItemUse(items[0], -1);\n            MsSaveItemUse(items[1], -1);", "            port_item_use(items[0], -1);\n            port_item_use(items[1], -1);"),
     ],
     "src/game/battle/ms_motion_event.c": [
-        ("        AddMonsterCapture(id, 1);\n    }\n    MsMessageCueRegist", "        AddMonsterCapture(id, port_cheat[CHEAT_TEN] ? 10 : 1);\n    }\n    MsMessageCueRegist"),
+        ("    if (reserve > 0) {\n", "    if (reserve > 0 && !host_small()) { /* only fills up the battle tables */\n"),
+        ("void MsMemCheckSum(int budget) {\n", "int host_small(void);\n\nvoid MsMemCheckSum(int budget) {\n"),
+        ("        AddMonsterCapture(id, 1);\n    }\n    MsMessageCueRegist", "        AddMonsterCapture(id, port_cheat_party(CHEAT_TEN) ? 10 : 1);\n    }\n    MsMessageCueRegist"),
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
+    ],
+    "src/game/battle/ms_native_action.c": [
+        ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
+        ("    return MsSaveItemUse(y, x);", "    return x < 0 ? port_item_use(y, x) : MsSaveItemUse(y, x);"),
+    ],
+    "src/game/menu/tk/tk_summon.c": [
+        ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
+        ("MsSaveItemUse(upgrade->materialId, -cost);", "port_item_use(upgrade->materialId, -cost);"),
+        ("MsSaveItemUse(upgrade->materialId, -upgrade->amount);", "port_item_use(upgrade->materialId, -upgrade->amount);"),
+    ],
+    # skipping scenes (port_skip.c), saving and loading at spheres and anywhere (port_sphere.c)
+    "src/game/atel/atel_native.c": [
+        ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
+        ("    AtelInvoke invoke;\n    int flags;\n\n    if ((opcode >> ATEL_NATIVE_TABLE_SHIFT)", "    AtelInvoke invoke;\n    int flags;\n\n    port_skip_native(opcode);\n    if ((opcode >> ATEL_NATIVE_TABLE_SHIFT)"),
+    ],
+    # a voice that is prepared and never started would keep the sound driver busy, and the loading of music waits for that
+    "src/game/snd/snd_stream.c": [
+        ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
+        ("    int first;\n    s32 second;\n\n    Atel_GetVoiceStreamParams(", "    int first;\n    s32 second;\n\n    if (port_skipping) {\n        return;\n    }\n    Atel_GetVoiceStreamParams("),
+    ],
+    "src/game/menu/to/to_seq.c": [
+        ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
+        ("    if (Sg_GetDispMode() != 0) {\n        TODapsDraw();\n", "    if (Sg_GetDispMode() != 0) {\n        TODapsDraw();\n        port_skip_draw();\n"),
+    ],
+    "src/game/atel/atel_cmd_msg.c": [
+        ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
+        ("    window->status = TO_MSG_OPENING;\n    flags = AtelSetUpMesWin(window, flags);\n", "    window->status = TO_MSG_OPENING;\n    port_sphere_choice(id, window, flags);\n    flags = AtelSetUpMesWin(window, flags);\n"),
+        ("                selection = choices[0];\n", "                selection = port_sphere_chosen(id, choices[0]);\n"),
+    ],
+    # the end of their memory has motions, chr/port_clip.c
+    "src/game/op/op_main.c": [
+        ("    g_OpEffectPacketCursor = g_OpEffectPacketBufPtr;\n    g_OpGlobalPacketCursor", "    {\n        extern void port_clip_packets(void);\n\n        port_clip_packets();\n    }\n"
+         "    g_OpEffectPacketCursor = g_OpEffectPacketBufPtr;\n    g_OpGlobalPacketCursor"),
     ],
     "src/game/abm/abmap_data.c": [
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
         ("            if (MsSaveItemUse(item, -1) == 0) {", "            if (port_item_use(item, -1) == 0) {"),
+        ("    g_AbmapOef = (struct Oef2Hdr *)g_OpEffectPacketBufPtr;\n", "    port_clip_lost();\n    g_AbmapOef = (struct Oef2Hdr *)g_OpEffectPacketBufPtr;\n"),
+        ("void AbmapLoadOef(void)\n{\n", "void port_clip_lost(void);\n\nvoid AbmapLoadOef(void)\n{\n"),
     ],
     "src/game/menu/tk/tk_kaizou.c": [
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
-        ("MsSaveItemUse(upgrade->materialId, -upgrade->amount);", "MsSaveItemUse(upgrade->materialId, -port_cost(upgrade->amount));"),
+        ("MsSaveItemUse(upgrade->materialId, -upgrade->amount);", "port_item_use(upgrade->materialId, -port_cost(upgrade->amount));"),
         ("        cost = upgrade->amount;", "        cost = port_cost(upgrade->amount);"),
         ("void MenuKaizou_DrawStatusBG(int level)\n{", "void port_menu_part(int x, int y, int w, int h, u32 left, u32 right);\n\nvoid MenuKaizou_DrawStatusBG(int level)\n{"),
         ("        TkMn2DrawRect(0, g_TkMenuKaizouIconPosY, MENU_SCREEN_W,",
@@ -661,22 +907,21 @@ PATCHES = {
          "#ifdef FFX_MSG_EARLY\n#define CONFIG_ROWS 9\n#define CONFIG_ITEMS g_TkMenuConfigRowListOtherLangHdd\n#else\n"
          "#define CONFIG_ROWS g_TkMenuConfigRows\n#define CONFIG_ITEMS g_TkMenuConfigRowList\n#endif\n",
          "#include \"ffx/op_pad.h\"\n#include \"ffx/port_keys.h\"\n\nvoid port_config_rows(void);\nu8 *port_config_text(int id);\n"
-         "u32 port_config_pad(u32 pressed, u32 repeated);\nint port_config_confirm(u32 pressed);\nint port_config_top(void);\n"
+         "int port_config_plain(void);\nint port_config_step(void);\nvoid config_leave(void);\nint port_config_confirm(u32 pressed);\nint port_config_top(void);\n"
          "void port_config_scroll_bar(void);\nvoid port_config_bar(int row, int x, int y, int width);\n"
-         "int port_config_values(MenuConfigItem *item, int row, FlagRec *plate);\nint port_config_wider(MenuConfigItem *item);\nint port_config_alone(MenuConfigItem *item, int row);\nint port_colors_step(u32 pressed, u32 repeated);\n"
+         "int port_config_wider(MenuConfigItem *item);\nint port_config_alone(MenuConfigItem *item, int row);\nint port_colors_step(u32 pressed, u32 repeated);\n"
          "int port_colors_draw(void);\n#include \"ffx/menu_queue.h\"\n\n/* Early releases always show nine rows, including the HDD option. */\n"
          "#ifdef FFX_MSG_EARLY\n#define CONFIG_ROWS 9\n#define CONFIG_ITEMS g_TkMenuConfigRowListOtherLangHdd\n#else\n"
          "#define CONFIG_ROWS g_TkMenuConfigRows\n#define CONFIG_ITEMS g_TkMenuConfigRowList\n#endif\n"),
-        ("        case 3:\n            if (rep & OP_PAD_UP) {", "        case 3:\n            if (port_colors_step(trg, rep)) {\n            } else if (rep & OP_PAD_UP) {"),
-        ("                if (trg & OP_PAD_RIGHT) {", "                if (port_config_pad(trg, rep) & OP_PAD_RIGHT) {"),
-        ("            } else {\n                if (trg & OP_PAD_LEFT) {", "            } else {\n                if (port_config_confirm(trg)) {\n                    SndSepPlaySimple(0x80000001);\n                }\n                if (port_config_pad(trg, rep) & OP_PAD_LEFT) {"),
+        ("        case 3:\n            if (rep & OP_PAD_UP) {", "        case 3:\n            if (port_colors_step(trg, rep) || port_config_step()) {\n            } else if (rep & OP_PAD_UP) {"),
+        ("                if (trg & OP_PAD_RIGHT) {", "                if ((trg & OP_PAD_RIGHT) && !port_config_plain()) {"),
+        ("            } else {\n                if (trg & OP_PAD_LEFT) {", "            } else {\n                if (port_config_confirm(trg)) {\n                    SndSepPlaySimple(0x80000001);\n                }\n                if ((trg & OP_PAD_LEFT) && !port_config_plain()) {"),
         ("                if (trg & OP_PAD_CROSS) {\n#ifdef FFX_MSG_EARLY\n                    SndSepPlaySimple(0x80000004);\n#endif\n",
-         "                if (trg & OP_PAD_CROSS) {\n                    config_row(CONFIG_ROWS, 0);\n#ifdef FFX_MSG_EARLY\n"
+         "                if (trg & OP_PAD_CROSS) {\n                    config_leave();\n#ifdef FFX_MSG_EARLY\n"
          "                    SndSepPlaySimple(0x80000004);\n#endif\n"),
         ("TkMn2DrawMesL(textX, textY, TkMenuConfigMes(item->title), 0);", "TkMn2DrawMesL(textX, textY, port_config_text(item->title), 0);"),
         ("    TkMn2DrawCommonPlateR(&plate);\n    textX", "    plate.rect[2] += port_config_wider(item);\n    TkMn2DrawCommonPlateR(&plate);\n    textX"),
         ("    plate.rect[0] += g_TkMenuConfigRowPos[0];\n", "    if (port_config_alone(item, row)) {\n        return;\n    }\n    plate.rect[0] += g_TkMenuConfigRowPos[0];\n"),
-        ("    dim = item->enabled == 0;\n", "    if (port_config_values(item, row, &plate)) {\n        return;\n    }\n    dim = item->enabled == 0;\n"),
         ("            TkMn2DrawEntryBar(row, textX, textY, width);", "            port_config_bar(row, textX, textY, width);"),
         ("    int i;\n\n    for (i = 0; i < CONFIG_ROWS; i++) {\n        MenuConfig_DrawOptionRow(0, 0, i);\n"
          "        TkMn2DrawKickSyncPacket2();\n    }\n",
@@ -685,9 +930,9 @@ PATCHES = {
          "        MenuConfig_DrawOptionRow(0, -top * (g_TkMenuConfigRowStepY - 5), i);\n        TkMn2DrawKickSyncPacket2();\n    }\n"
          "    port_config_scroll_bar();\n"),
         ("    MenuConfig_LoadLayout();\n}\n\nvoid MenuConfig_Open", "    port_config_rows();\n    MenuConfig_LoadLayout();\n}\n\nvoid MenuConfig_Open"),
+        ("void MenuConfig_SetEnglish(MenuConfigItem *item) {\n", "void MenuConfig_SetEnglish(MenuConfigItem *item) {\n    config_language(item->selection == 0);\n"),
     ],
     "src/game/menu/tk/tk_mn2.c": [
-        ("g_TkMn2DrawCursor < 0x2000000", "g_TkMn2DrawCursor < EE_ADDR(0x2000000)"),
         ("                    if (state == TK_ROW_KAIZOU && have < upgrade->amount) {", "                    if (state == TK_ROW_KAIZOU && have < port_cost(upgrade->amount)) {"),
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
     ],
@@ -748,6 +993,8 @@ PATCHES = {
     ],
     "src/game/op/op_effect.c": [
         ("        register u_long128 ones  = -1;", "        u_long128 ones = { ~0ULL, ~0ULL };"),
+        ("op_heap_init(g_OpuEtHeapBuf, 0x60000)", "op_heap_init(g_OpuEtHeapBuf, port_script_heap())"),
+        ("void opu_et_init(void)\n{", "int port_script_heap(void); /* port_ranges.c */\n\nvoid opu_et_init(void)\n{"),
     ],
     # link-time addresses are no constant expressions
     "src/game/op/opu/opu_model.c": [
@@ -755,7 +1002,17 @@ PATCHES = {
         ("    MDC_BREAK_SLOTS = 3,\n    MDC_BREAK_MODEL = MDC_BREAK_BASE + MDC_BREAK_SLOTS * MDC_BREAK_STRIDE\n};",
          "    MDC_BREAK_SLOTS = 3\n};\n#define MDC_BREAK_MODEL (MDC_BREAK_BASE + MDC_BREAK_SLOTS * MDC_BREAK_STRIDE)"),
     ],
+    # on a PSP-1000 figures have a part of the memory of the effects' particles in a battle (port_store.c)
+    "src/game/particle/eiProg/pppMain.c": [
+        ("void *pppMemAlloc(HHead *heap, HHead *sub, int size)\n{\n    void *p = pppAlloc(heap, size);\n",
+         "void *port_particles_alloc(HHead *h, void *p, int size);\nint port_particles_free(HHead *h, void *p);\n\n"
+         "void *pppMemAlloc(HHead *heap, HHead *sub, int size)\n{\n    void *p = port_particles_alloc(heap, pppAlloc(heap, size), size);\n"),
+        ("    if (p != 0) {\n        if (blk <= heap->last) {\n", "    if (p != 0 && !port_particles_free(heap, p)) {\n        if (blk <= heap->last) {\n"),
+    ],
     "src/game/op/opu/opu_battle.c": [
+        # the second work memory is where figures are in a battle of a PSP-1000; both are small
+        ("(void *)(uptr)EE_ADDR(0x01F80000)", "(void *)(uptr)EE_ADDR(port_packets_short ? 0x01F40000 : 0x01F80000)"),
+        ("void op_ota_encount1_draw(void *arg0, void *slot)\n{\n", "extern int port_packets_short; /* port_store.c */\n\nvoid op_ota_encount1_draw(void *arg0, void *slot)\n{\n"),
         ("ENC_RAYS = 2 * (512 + 416), ENC_RAY_ADDRESS = EE_ADDR(0x1D00000) };",
          "ENC_RAYS = 2 * (512 + 416) };\n#define ENC_RAY_ADDRESS EE_ADDR(0x1D00000)"),
     ],
@@ -863,6 +1120,9 @@ PATCHES = {
     ],
     # the battle effects' files: their native code and the pointers in their data (src/overlay.c)
     "src/game/battle/ms_effect.c": [
+        ("int MsEffectRead(int chr_id, int eff_id)\n{", "void port_store_need(const char *what);\n\nint MsEffectRead(int chr_id, int eff_id)\n{"),
+        ("                op_ovl_effect_init();\n                GetCD()->readFile(idx, (void *)BATTLE", "                op_ovl_effect_init();\n                port_store_need(\"an effect\");\n                GetCD()->readFile(idx, (void *)BATTLE"),
+        ("            op_ovl_effect_init();\n            GetCD()->readFile(idx, addr, MsEventEffectReadDone, 0);", "            op_ovl_effect_init();\n            port_store_need(\"an effect of the place\");\n            GetCD()->readFile(idx, addr, MsEventEffectReadDone, 0);"),
         ("void MsEffectReadDone(CdReadRequest *req) {\n", "void overlay_loaded(int index, int size);\n\nvoid MsEffectReadDone(CdReadRequest *req) {\n    overlay_loaded(req->file_id, req->size);\n"),
         ("void MsEventEffectReadDone(CdReadRequest *req) {\n", "void MsEventEffectReadDone(CdReadRequest *req) {\n    overlay_loaded(req->file_id, req->size);\n"),
     ],
@@ -977,13 +1237,14 @@ PATCHES = {
          "    g_MovieStrWork->w503CC = p3;\n    p4 = (prod * 0x180) + p3;\n    g_MovieStrWork->w503D0 = p4;\n    p5 = p4 + (((a * 6) + 5) << 4);\n"
          "    g_MovieStrWork->w503D4 = p5;\n    *(s32 *)p5 = 0x12345678;\n    end = g_MovieStrWork->w503D4 + sizeof(s32);\n",
          "    u8 *base = g_MovieStrWork->p506F4;\n    uptr end;\n\n    g_MovieStrWork->w503D4 = (sptr)base;\n    *(s32 *)base = 0x12345678;\n"
-         "    movie_memory(base + 64, (u8 *)(g_MovieStrWork->b5075F == 0 ? EE_ADDR(0x1EFFFFF) : EE_ADDR(0x1FA003F)) + 1, a * 16, b * 16, "
+         "    movie_memory(base + 64, (u8 *)(host_small() ? EE_ADDR(0x1DFFFFF) : g_MovieStrWork->b5075F == 0 ? EE_ADDR(0x1EFFFFF) : EE_ADDR(0x1FA003F)) + 1, a * 16, b * 16, "
          "g_MovieStrWork->w50758);\n    end = 0; /* movie_memory has checked it */\n"),
         ("        if (_movm_D_0030DDF0->b5075F != 0) {\n            _movm_D_0030DDF0->w50754 = 5;\n        }\n", ""),
-        # smaller read buffers: with figures in front of the movie the area ends earlier, and three pictures must fit behind them
+        # smaller read buffers: with figures in front of the movie the area ends earlier, and three pictures must fit behind them. On a PSP-1000 it ends where figures
+        # are (port_store.c); the largest chunk of the disc's movies has 140 KB
         ("    if (flag == 0) {\n        g_MovieStrWork->w506F8 = 0xE3000;\n        g_MovieStrWork->w506FC = 0xE4000;\n    } else {\n"
          "        g_MovieStrWork->w506F8 = 0xFF000;\n        g_MovieStrWork->w506FC = 0x100000;\n    }\n",
-         "    g_MovieStrWork->w506F8 = movie_file_on() ? 0x1000 : 0x9F000;\n    g_MovieStrWork->w506FC = movie_file_on() ? 0x1000 : 0xA0000;\n"),
+         "    g_MovieStrWork->w506F8 = movie_file_on() ? 0x1000 : host_small() ? 0x37000 : 0x9F000;\n    g_MovieStrWork->w506FC = movie_file_on() ? 0x1000 : host_small() ? 0x38000 : 0xA0000;\n"),
         # converted movies: the game's loop gets chunks without pictures and sound; one that cannot be played begins again as the next in the list
         ("int MovieRead(int fd, int n, u8 *buf, int *out, MovieStrWork *s)\n{\n    FlushCache(0);\n",
          "int MovieRead(int fd, int n, u8 *buf, int *out, MovieStrWork *s)\n{\n    if (MoviePort_Read(n, buf)) {\n        *out = 0;\n        return 1;\n    }\n    FlushCache(0);\n"),
@@ -1101,7 +1362,8 @@ PATCHES = {
     ],
     "src/game/yi/yiRender.c": [
         ("(u64)col[0] | ((u64)col[1] << 8) | ((u64)col[2] << 16)", "(u32)(int)col[0] | (u32)(int)col[1] << 8 | (u32)(int)col[2] << 16"), # 0 to 255: no doubles
-        ("void yiRender_draw(void *p, int v)\n{\n", "extern int gfx_skip;\n\nvoid yiRender_draw(void *p, int v)\n{\n"),
+        ("void yiRender_draw(void *p, int v)\n{\n", "extern int gfx_skip;\nvoid *port_map_frame(YiRenderWork *s, int group, u32 *quadwords); /* port_map_stream.c */\n\nvoid yiRender_draw(void *p, int v)\n{\n"),
+        ("                    r778_ref(s, s->grp[i].frames[s->grp[i].frame].packet, s->grp[i].frames[s->grp[i].frame].qwc);\n", "                    u32 quadwords;\n                    void *const picture = port_map_frame(s, i, &quadwords);\n\n                    r778_ref(s, picture, quadwords);\n"),
         ("    s->chainEnd = s->chain;\n    sceVu0MulMatrix(m50, s->screenMatrix.m, s->cameraMatrix.m);\n",
          "    s->chainEnd = s->chain;\n    if (gfx_skip) {\n        return;\n    }\n    sceVu0MulMatrix(m50, s->screenMatrix.m, s->cameraMatrix.m);\n"),
         # what the picture shows of the map's objects: game/src/game/yi/port_map.c
@@ -1132,7 +1394,7 @@ PATCHES = {
         ("(u64 *)(tag_addr | 0x20000000U)", "(u64 *)tag_addr"),
     ],
     # hotkeys, soft reset and boosters (game/src/game/port_keys.c)
-    # the International disc's language is chosen before the program begins (port_language.c)
+    # the International disc's language is an option of the port (port_language.c)
     "src/game/battle/ms_save.c": [
         ("#include \"common.h\"\n", "#include \"common.h\"\n#include \"ffx/port_keys.h\"\n"),
         ("void MsSetSaveConfigEnglish(int on) {\n    int lang = FFXGetLang();\n",
@@ -1159,19 +1421,45 @@ PATCHES = {
          "int TkCheckSoftWareReset(void)\n{\n"
          "    enum { RESET_BUTTONS = OP_PAD_SELECT | OP_PAD_START | OP_PAD_L1 | OP_PAD_R1 | OP_PAD_L2 | OP_PAD_R2 };\n    int ret = 1;\n"
          "    int i;\n\n    if (port_reset) {\n        return 1;\n    }\n#ifndef FFX_TARGET_JP\n"),
+        # game/src/game/chr/port_memory.c: the last character is as before the battle
+        ("        g_AtelCurCtrlWork->ucRecoveryFrames = 3;\n        ret = 1;\n", "        g_AtelCurCtrlWork->ucRecoveryFrames = 3;\n        port_copies_free();\n        ret = 1;\n"),
+        ("Chr *Ch_WorkSwap(Chr *pool);\n", "Chr *Ch_WorkSwap(Chr *pool);\nvoid port_copies_free(void);\n"),
         ("    AtelSetEventJumpNoFade(0x17, 0);\n", "    port_reset_done();\n    AtelSetEventJumpNoFade(0x17, 0);\n"),
     ],
     "src/game/battle/ms_battle.c": [
+        ("void MsBattleExe(int flag, int field, int enc, int grp)\n{", "void port_battle_effects(void); /* ms_effect_common.c */\nvoid port_store_leave(void);\nvoid port_store_back(void);\n\nvoid MsBattleExe(int flag, int field, int enc, int grp)\n{"),
+        ("        MsBtlChrGetMem();\n", "        port_battle_effects();\n        port_monster_commands(1);\n        MsBtlChrGetMem();\n"),
+        # the monsters' commands: with little memory only in battles
+        ("extern s32 g_MsVideoMode;\n", "extern s32 g_MsVideoMode;\nint host_small(void);\nvoid port_monster_commands(int on);\n"),
+        ("int MsBattlePreloadMenuText(int idx) {\n",
+         "void port_monster_commands(int on)\n{\n    int i;\n\n    if (!host_small()) {\n        return;\n    }\n    if (on && btl.monsterCommand2Table == 0) {\n        s_monsters = 1;\n        for (i = 4; i < 6; i++) {\n"
+         "            Kernel_LoadTables(i);\n            GetCD()->f8(0);\n        }\n        s_monsters = 0;\n    } else if (!on && btl.monsterCommand2Table != 0) {\n        user_free(btl.monsterCommand1Table, 5);\n"
+         "        user_free(btl.monsterCommand2Table, 5);\n        btl.monsterCommand1Table = btl.monsterCommand2Table = 0;\n    }\n}\n\nint MsBattlePreloadMenuText(int idx) {\n"),
+        ("int Kernel_LoadTables(int which) {\n", "static int s_monsters;\n\nint Kernel_LoadTables(int which) {\n"),
+        ("    case 4:\n        id = MsGetFileSize(13, 7, 19);\n", "    case 4:\n        if (host_small() && !s_monsters) {\n            break;\n        }\n        id = MsGetFileSize(13, 7, 19);\n"),
+        ("    case 5:\n        id = MsGetFileSize(13, 7, 20);\n", "    case 5:\n        if (host_small() && !s_monsters) {\n            break;\n        }\n        id = MsGetFileSize(13, 7, 20);\n"),
+        ("    user_free(btl.monsterCommand1Table, 5);\n    user_free(btl.monsterCommand2Table, 5);\n", "    port_monster_commands(0);\n    if (!host_small()) {\n        user_free(btl.monsterCommand1Table, 5);\n        user_free(btl.monsterCommand2Table, 5);\n    }\n"),
+        ("    MsEventEffectFree();\n    btl.encountRequest = 0;\n", "    MsEventEffectFree();\n    port_store_leave(); /* effects need that memory */\n    btl.encountRequest = 0;\n"),
+        ("void MsBtlBridgeBtl2Event(void) {\n    int flag;", "void port_store_back(void);\n\nvoid MsBtlBridgeBtl2Event(void) {\n    int flag;"),
+        ("    for (i = 0; i < 0x1F; i++) {\n        MsStatusEffectClear(i);\n    }\n    for (i = 0; i < 0x5D; i++) {\n        tmp = MsGetChr(i);\n        handle = tmp->chr;\n",
+         "    port_monster_commands(0);\n    port_store_back();\n    for (i = 0; i < 0x1F; i++) {\n        MsStatusEffectClear(i);\n    }\n    for (i = 0; i < 0x5D; i++) {\n        tmp = MsGetChr(i);\n        handle = tmp->chr;\n"),
         ("#ifdef FFX_BTL_US\n    g_MsBattleDataLang = 0;\n#else\n    g_MsBattleDataLang = MsGetSaveConfigEnglish();\n#endif\n",
          "    MsSetSaveConfigEnglish(0); /* the option decides */\n    g_MsBattleDataLang = MsGetSaveConfigEnglish();\n"),
         ("    int step;\n\n    if (btl.encountRequest == 2) {\n        return 0;\n    }\n", "    int step;\n\n    if (btl.encountRequest == 2 || boost_encounters == 1) {\n"
          "        return 0;\n    }\n    dt *= boost_encounters == 2 ? 2.0f : 1.0f;\n"),
         ("int MsBattleEncountExe(int field_id, int enc, float dt)\n{\n", "extern int boost_encounters;\n\nint MsBattleEncountExe(int field_id, int enc, float dt)\n{\n"),
     ],
+    "src/game/battle/ms_damage_info.c": [
+        ("    return MsGetExcelData(a & 0xFFF, g_MsRomMonCommand1Table, pos);\n", "    port_monster_commands(1);\n    return MsGetExcelData(a & 0xFFF, g_MsRomMonCommand1Table, pos);\n"),
+        ("    return MsGetExcelData(a & 0xFFF, g_KernelMonMagic2, pos);\n", "    port_monster_commands(1);\n    return MsGetExcelData(a & 0xFFF, g_KernelMonMagic2, pos);\n"),
+        ("BattleActionData *MsGetRomMonCommand1(int a, u8 **pos) {\n", "void port_monster_commands(int on); /* ms_battle.c */\n\nBattleActionData *MsGetRomMonCommand1(int a, u8 **pos) {\n"),
+    ],
     "src/game/battle/ms_battle_loop.c": [
         ("#include \"ffx/battle_excel.h\"\n", "#include \"ffx/battle_excel.h\"\n#include \"ffx/port_keys.h\"\n"),
         ("                cue->cueState = BTL_CUE_RUNNING;\n                c->inputCueIndex = 0;\n",
          "                cue->cueState = BTL_CUE_RUNNING;\n                port_turn();\n                c->inputCueIndex = 0;\n"),
+        ("    MsOrderInit();\n    for (i = 0; i < BTL_CHR_MAX; i++) {\n        c = MsGetChr(i);\n",
+         "    MsOrderInit();\n    for (i = 0; i < BTL_CHR_MAX; i++) {\n        c = MsGetChr(i);\n        if (port_cheat_on(CHEAT_TURN, i) && c->actionOn != 0) {\n            c->params.ctb = 0;\n        }\n"),
         ("                if (need_menu != 0) {\n                    if (MsCheckAutoInput(id, c) == 0 || btl.autoOff != 0) {\n",
          "                if (need_menu != 0 && boost_auto && id < 18) {\n                    MsSetBerserkCommand(id, c, &ent, cue->sub, 0);\n                    need_menu = 0;\n                }\n"
          "                if (need_menu != 0) {\n                    if (MsCheckAutoInput(id, c) == 0 || btl.autoOff != 0) {\n"),
@@ -1198,6 +1486,13 @@ PATCHES = {
     ],
     # loading goes on when the disc is ready, not once in a vertical blank (game/src/game/port_pace.c)
     "src/game/libmscd.c": [
+        # a file that is shorter than the packed one of the disc is there as it is, behind 5 bytes. No file of a disc is like that, and the original loses
+        # 5 bytes at the end of the whole sectors; ffxprep makes such ones for PSP_OPTIMIZED.BIN (Optimize.cs)
+        ("                memcpy(vrec->buffer.dst, vrec->buffer.dst + 5, aligned);\n", "                __builtin_memmove(vrec->buffer.dst, vrec->buffer.dst + 5, aligned - 5);\n"),
+        ("                memcpy(vrec->buffer.dst + aligned, g_CdReadBuffer, len - 5);\n", "                memcpy(vrec->buffer.dst + aligned - 5, g_CdReadBuffer, len);\n"),
+        ("void Cd_AllocHddInstallTable(void) {\n", "int host_small(void);\n\nvoid Cd_AllocHddInstallTable(void) {\n    int entries = host_small() ? 1 : 512; /* there is no hard disk */\n\n"),
+        ("user_malloc(512 * sizeof(HddInstallEntry), 10, g_CdSrcFileName, 0x203", "user_malloc(entries * sizeof(HddInstallEntry), 10, g_CdSrcFileName, 0x203"),
+        ("memset(g_CdHddInstallTable, 0, 512 * sizeof(HddInstallEntry));", "memset(g_CdHddInstallTable, 0, entries * sizeof(HddInstallEntry));"),
         ("        g_CdTaskGroup->enter.fn();\n        TkSyncV(0);\n", "        g_CdTaskGroup->enter.fn();\n        pace_load();\n"),
         ("        dst = p + out_sz - 1;\n        i = 0;\n        if (rem > 0) {\n            do {\n                *dst-- = p[rem - i - 1];\n"
          "                i++;\n            } while (i < rem);\n        }\n        dst++;\n", "        dst = __builtin_memmove(p + out_sz - rem, p, rem);\n"),
@@ -1215,11 +1510,26 @@ PATCHES = {
          "                return 1;\n",
          "                return 1;\n"),
     ],
+    "src/game/atel/atel_script.c": [
+        # long scripts in pages (port_script.c)
+        ("int Math_FacingWithin(", "#include \"port_script.h\"\n\nint Math_FacingWithin("),
+        ("int AtelFetchCommandMain(int forceOperand, u8 *pc) {\n    int opcode = pc[0];\n    int operand;\n",
+         "int AtelFetchCommandMain(int forceOperand, u8 *at) {\n    const u8 *pc = PORT_SCRIPT_AT(at);\n    int opcode = pc[0];\n    int operand;\n"),
+        ("        opcode = *(u8 *)AtelGetBindPC(actor, bind);\n", "        opcode = *PORT_SCRIPT_AT(AtelGetBindPC(actor, bind));\n"),
+    ],
     "src/game/atel/atel_event.c": [
+        ("    eventData = TkCdReadWithMallocWithMessage(ATEL_EVENT_FILE_GROUP, id * ATEL_FILES_PER_EVENT);\n",
+         "    eventData = port_script_event(id * ATEL_FILES_PER_EVENT);\n    if (eventData == 0) {\n        eventData = TkCdReadWithMallocWithMessage(ATEL_EVENT_FILE_GROUP, id * ATEL_FILES_PER_EVENT);\n    }\n"),
+        ("    AtelPs2DebugString(g_AtelSetupMsgLoadEvent);\n", "    AtelPs2DebugString(g_AtelSetupMsgLoadEvent);\n    port_store_next();\n"),
+        ("    AtelPs2DebugString(g_AtelSetupMsgLoadEventDone);\n", "    AtelPs2DebugString(g_AtelSetupMsgLoadEventDone);\n    port_store_room((u8 *)eventData, Sg_MemGetSize((u8 *)eventData));\n"),
+        ("void AtelEventSetUp(int id)\n{", "#include \"port_script.h\"\nvoid port_store_next(void); /* port_store.c */\nvoid port_store_room(const u8 *event, int size);\nint Sg_MemGetSize(u8 *p);\n\nvoid AtelEventSetUp(int id)\n{"),
         ("    if (gs->activeFrames < 3) {\n        on = 0;\n    }\n", "    if (gs->activeFrames < 3 || !boost_map) {\n        on = 0;\n    }\n"),
         ("void AtelDrawSemiTrans(void)\n{\n", "extern int boost_map;\n\nvoid AtelDrawSemiTrans(void)\n{\n"),
     ],
     "src/game/movie/moviefunc.c": [
+        ("#include \"ffx/chr_motion_names.h\"\n", "#include \"ffx/chr_motion_names.h\"\n#include \"ffx/menu_work_addr.h\"\nuptr port_movie_memory(void);\n"),
+        ("    g_MovieTaskGroup = sa_task_init2(1, (void *)EE_ADDR(0x1B00000), 0);\n", "    g_MovieTaskGroup = sa_task_init2(1, (void *)port_movie_memory(), 0);\n"),
+        ("        SaTaskGroup *group = sa_task_init2(1, (void *)EE_ADDR(0x1B00000), 0);\n", "        SaTaskGroup *group = sa_task_init2(1, (void *)port_movie_memory(), 0);\n"),
         ("    MovieGetBuildDateString();\n    printf_write();\n    BREAK();\n", "    host_fatal(\"a check of the game failed: libmscd.c or movie.c, line %d\", line);\n"),
         ("void movie_err(void *a, void *b, int line)\n", "void host_fatal(const char *format, ...) __attribute__((noreturn));\n\nvoid movie_err(void *a, void *b, int line)\n"),
         ("int Native_b003_MovieGetFrame(void)\n{\n#ifdef FFX_TARGET_JP\n    return g_MovieFrameNo;\n#else\n    if (!FFXGetVideoMode()) {\n"
@@ -1237,8 +1547,12 @@ PATCHES = {
         ("    if (!FFXGetVideoMode()) {\n        return g_MovieFrameNo;\n    }\n", ""),
         ("    if ((tmp >> 7) != 0) {\n        g_MovieDolbyFlag = 1;\n    } else {\n        g_MovieDolbyFlag = 0;\n    }\n",
          "    g_MovieDolbyFlag = 0; /* no digital sound output */\n"),
-        ("    MovieGetCdFileInfo(a0, &v80, &v84);\n", "    MovieGetCdFileInfo(a0, &v80, &v84);\n    GetCD()->f10(v80);\n    movie_file_begin(a0, GetCD()->f04(v84 + 1));\n"),
+        # before the game's own work gets its place: a long movie of the HD Remaster needs more
+        ("    s0 = sa_task_buff_size_get(1);\n", "    port_movie_memory(); /* the movie file's memory is free */\n    MovieGetCdFileInfo(a0, &v80, &v84);\n    GetCD()->f10(v80);\n    movie_file_begin(a0, GetCD()->f04(v84 + 1));\n    s0 = sa_task_buff_size_get(1);\n"),
         ("    g_MovieWorkBase = 0;\n    if (D_0058FE68 != 0) {\n", "    movie_close();\n    g_MovieWorkBase = 0;\n    if (D_0058FE68 != 0) {\n"),
+        ("buf + EE_ADDR(0x1B00000)", "buf + (sptr)g_MovieTaskGroup"),
+        ("base += EE_ADDR(0x1B00000);", "base += (sptr)group;"),
+        ("s0 += EE_ADDR(0x1B00000);", "s0 += (sptr)g_MovieTaskGroup;"),
     ],
 }
 

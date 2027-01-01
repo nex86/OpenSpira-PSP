@@ -2,11 +2,12 @@
  *   nub = left stick, L / R = L1 / R1, the others as they are
  *   SELECT held + L / R = L2 / R2 (lists by pages, turn order, tilt of the sphere grid); L3, R3 and the right stick have no other use in
  *   the game than its developers' tools and Lulu's overdrive, which takes the nub (game/patches.py)
- *   L held, then START = the port's own menu, the game does not see START; always, so that "Hotkeys" can be switched on again
- *   With "Hotkeys" on: L or R held first, then SELECT or START is one of the combinations below. SELECT held first keeps its meaning.
- *     L + SELECT skips a movie or scene, R + SELECT loads a save, R + START a Save Sphere; SELECT + START the port's menu, too
+ *   L held, then START = the port's own menu, L held, then SELECT = saving and loading as at a save sphere (port_sphere.c): always, and the game sees neither.
+ *   SELECT held first keeps its meaning. START in a scene: Triangle held for two seconds skips it (port_skip.c)
+ *   With "Hotkeys" on:
+ *     SELECT + START the port's menu, too
  *     L, R and SELECT together, in any order: a screenshot (shot.c). So SELECT waits a moment for the second shoulder button
- *     L + UP + TRIANGLE the free camera on and off; while it is on it has all the buttons but SELECT and START (freecam/freecam.c)
+ *     L + UP + TRIANGLE the free camera on and off, if "Free Camera" is on; while it is there it has all the buttons but SELECT and START (freecam/freecam.c)
  *   With "Save GE framedump" on, whatever "Hotkeys" is: L, R and START together, in any order: a file with all of the GE's picture (ge_dump.c). Then
  *     START waits a moment for the second shoulder button, too
  * The PSP's program needs more than the two vertical blanks of a PS2 frame, so the buttons are collected 50 times a second and given to
@@ -33,9 +34,9 @@ static uint16_t s_now, s_given;            /* held at the last poll, held as the
 static uint16_t s_on = 0, s_off = 0xFFFF;  /* seen pressed, seen released since the game last looked */
 static unsigned s_ignore;                  /* PSP buttons that do not count until they are let go */
 static int s_select, s_start, s_l, s_r, s_combo;
-static int s_wait, s_waits; /* polls since L or R + SELECT or START, and which key that is, 0 = the menu */
-static volatile int s_menu, s_keys;
-int pad_keys_on;
+static int s_wait, s_waits; /* polls since L + SELECT or START, and which key that is, 0 = the menu */
+static volatile int s_menu, s_first, s_keys;
+int pad_keys_on, freecam_wanted;
 volatile uint32_t pad_used;
 static uint8_t s_stick[8][2] = { { 0x80, 0x80 } };
 static unsigned s_sticks;
@@ -137,8 +138,8 @@ void pad_poll(void)
         b &= ~s_ignore;
         s_start = s_wait = 0;
     }
-    if ((b & both) && !s_select && !s_start && !s_combo && (pad_keys_on ? s_l == 4 || s_r == 8 : s_l == 4 && (b & PSP_CTRL_START))) {
-        s_waits = s_l == 4 ? (b & PSP_CTRL_START ? 0 : KEY_SKIP) : b & PSP_CTRL_START ? KEY_SPHERE : KEY_LOAD;
+    if ((b & both) && !s_select && !s_start && !s_combo && s_l == 4) {
+        s_waits = b & PSP_CTRL_START ? 0 : KEY_SPHERE;
         if ((ge_dump_keys || !(b & PSP_CTRL_START)) && ++s_wait < START_WAIT) {
             b &= ~both;
         } else {
@@ -149,7 +150,7 @@ void pad_poll(void)
         combine(s_waits);
         b &= ~s_ignore;
     }
-    if (pad_keys_on && (s_l == 4 || (!s_l && !s_select && (b & PSP_CTRL_LTRIGGER))) && (b & view) == view) {
+    if (freecam_wanted && (s_l == 4 || (!s_l && !s_select && (b & PSP_CTRL_LTRIGGER))) && (b & view) == view) {
         s_keys |= KEY_FREECAM;
         s_ignore |= view | PSP_CTRL_LTRIGGER;
         b &= ~s_ignore;
@@ -195,6 +196,7 @@ void pad_next(int last)
 {
     int intr = sceKernelCpuSuspendIntr();
     unsigned n = s_sticks > 0 ? s_sticks - 1 : 0;
+    uint16_t before = s_given;
 
     if (last) {
         s_given ^= (s_given & s_off) | (~s_given & s_on);
@@ -212,6 +214,8 @@ void pad_next(int last)
         s_out = (HostPad){ 0, 0x80, 0x80, 0x80, 0x80 };
     }
     if (port_skipping) {
+        if (s_given & ~before & START)
+            port_skip_stop();
         s_out = (HostPad){ last ? port_skip_buttons() : 0, 0x80, 0x80, 0x80, 0x80 };
     }
     sceKernelCpuResumeIntr(intr);
@@ -239,7 +243,15 @@ int pad_menu_requested(void)
 }
 
 int pad_menu_waits(void) { return s_menu; }
-void pad_menu_request(void) { s_menu = 1; } /* from the game's page Config */
+void pad_menu_request(int first) { s_first = first, s_menu = 1; } /* from the game's page Config */
+
+int pad_menu_first(void) /* it opens on its first page */
+{
+    int first = s_first;
+
+    s_first = 0;
+    return first;
+}
 
 /* after a menu of the port: buttons that are still held are not the game's */
 void pad_flush(void)

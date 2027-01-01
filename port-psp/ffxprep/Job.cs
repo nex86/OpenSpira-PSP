@@ -6,8 +6,12 @@ sealed class Job(CancellationToken stop, Action<string> say, Action<string> log,
     readonly Lock gate = new();
     long done, total = 1;
     public CancellationToken Stop { get; } = stop;
+    /// <summary>Movies that were made or compared in this run: the next disc shares them, and a memory stick is slow.</summary>
+    public readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Sure = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>In front of what is said now, e.g. "Disc 2 of 3: ".</summary>
+    public string Before = "";
 
-    public void Say(string text) { lock (gate) say(text); }
+    public void Say(string text) { lock (gate) say(Before + text); }
     public void Log(string text) { lock (gate) log(text); }
 
     /// <summary>A new part of the work with so many units.</summary>

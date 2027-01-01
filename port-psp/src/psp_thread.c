@@ -114,7 +114,7 @@ void host_clock(HostTime *t)
 /* ---------------------------------------------------------------- tasks: a thread for each, that hands over with semaphores */
 
 #define TASKS 12
-#define TASK_STACK 0x10000
+#define TASK_STACK (host_small() ? 0x4000 : 0x10000) /* 3 KB are used at most */
 
 typedef struct { void *task; SceUID thread, run, back; int busy; } Co;
 static Co s_co[TASKS];

@@ -1,6 +1,7 @@
 /* The International disc has all its texts twice, in Japanese and in English. On the PS2 a new game asks for one of them, and the game keeps the answer in the
- * save. Here the launcher's option "Language" has decided before the program begins (port_english): the environment of the texts is loaded in that language at the
- * start, the saves get it when they are loaded, and the question does not come (port). The other discs have one language each. */
+ * save. Here the option "Language" (port_english) decides, which the launcher has, too: the environment of the texts is loaded in that language at the start, the saves get
+ * it when they are loaded, and the question does not come (port). The game's own row "Language" of the page "Config" changes the option (config_language), and the game
+ * reads the texts anew when the page closes, as on the PS2. The other discs have one language each. */
 #include "common.h"
 #include "ffx/atel_expansion.h"
 #include "ffx/funcs_atel.h"

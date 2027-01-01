@@ -25,9 +25,9 @@
     <DebugType>none</DebugType>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
-  <!-- the readers of the C# port, unchanged: disc image, file table, movies and their decoder, the remaster's archive -->
+  <!-- the readers of the C# port, unchanged: disc image, file table, movies, the remaster's archive -->
   <ItemGroup>
-    <Compile Include="..\..\src\OpenSpira.PS2\GameSource.cs;..\..\src\OpenSpira.PS2\Ps2FfxMovie.cs;..\..\src\OpenSpira.PS2\Ps2FfxMovieDecoder.cs" LinkBase="Shared" />
+    <Compile Include="..\..\src\OpenSpira.PS2\GameSource.cs;..\..\src\OpenSpira.PS2\Ps2FfxMovie.cs" LinkBase="Shared" />
     <Compile Include="..\..\src\OpenSpira.PS2\Legacy\Iso9660.cs;..\..\src\OpenSpira.PS2\Legacy\Ps2Disc.cs;..\..\src\OpenSpira.PS2\Legacy\Ps2Lz.cs;..\..\src\OpenSpira.PS2\Legacy\Ps2Names.cs;..\..\src\OpenSpira.PS2\Legacy\Ps2Table.cs" LinkBase="Shared" />
     <Compile Include="..\..\src\OpenSpira.Core\Legacy\Vbf.cs" LinkBase="Shared" />
   </ItemGroup>

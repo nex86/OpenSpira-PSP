@@ -5,13 +5,13 @@ static u16 s_reverb[10][32]; /* registers of each mode; all 0 = silent */
 
 #define BLK_END (28u << 12)
 
-void spu_init(Spu *s, const u8 *smp, u32 smp_size) {
+void spu_init(Spu *s, const u8 *smp, u32 smp_size, s16 *reverb, s32 room) {
     memset(s, 0, sizeof *s);
     s->smp = smp;
     s->smp_size = smp_size;
     for (int c = 0; c < 2; c++) {
-        s->rv[c].buf = s->rvb_mem[c];
-        s->rv[c].size = SPU_RVB_SAMPLES;
+        s->rv[c].buf = reverb + c * room;
+        s->rv[c].room = s->rv[c].size = room;
         s->noise_level[c] = 1;
     }
 }
@@ -298,9 +298,13 @@ void spu_set_reverb_mode(Spu *s, int c, int mode) {
     const u16 *g = s_reverb[mode];
     int last = 0; /* the ring needs no more than its farthest place: a sample is written there first and read at the nearer ones later */
     for (int i = 10; i < 30; i++) last = g[i] > last ? g[i] : last;
-    r->mode = mode;
     r->size = last * 4 + 4;
-    memset(r->buf, 0, SPU_RVB_SAMPLES * sizeof(s16));
+    if (r->size > r->room) {
+        r->size = r->room;
+        mode = 0;
+    }
+    r->mode = mode;
+    memset(r->buf, 0, (size_t)r->room * sizeof(s16));
     r->pos = 0;
     r->active = 0;
     for (int i = 0; i < 32; i++) r->vol[i] = (s16)g[i];

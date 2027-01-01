@@ -11,10 +11,10 @@
 | SHA-256 of `ffprobe.exe` | `df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08` |
 | Licence | GNU General Public License version 3 (this build contains libx264 and other GPL parts); its `LICENSE` and `README.txt` stay next to the programs |
 | Source code | https://github.com/FFmpeg/FFmpeg/commit/74e4393595 ; the README.txt of the build lists the versions of the libraries in it |
-| Used for | H.264 (libx264) and AAC of the converted movies, reading the remaster's WebM files, the check of each finished file |
+| Used for | H.264 (libx264) and AAC of the HD movies, reading the remaster's WebM files, the check of each finished file |
 
-`ffxprep.exe` starts these programs with a command line and is not linked with them. Without them it still prepares the disc image; only the two
-kinds of movies need them. It looks for them in this order and checks both SHA-256 sums at each start:
+`ffxprep.exe` starts these programs with a command line and is not linked with them. Without them it still prepares the disc image; only the
+HD Remaster's movies need them. It looks for them in this order and checks both SHA-256 sums at each start:
 
 1. the folder `ffmpeg` next to `ffxprep.exe`,
 2. its own cache `%LOCALAPPDATA%\OpenSpira\ffmpeg-9.1`,
@@ -27,6 +27,12 @@ Leaving them out of the package avoids this; the program then gets them itself.
 
 H.264 and AAC are covered by patents in some countries. The converted files are for the player's own use.
 
+## at3tool (not included)
+
+Only for movies in the format PMF: Sony's encoder for ATRAC3plus, `at3tool.exe` with its `msvcr71.dll`. It is proprietary and **must not be put into a package**.
+`ffxprep.exe` starts it when the user has put both files into the folder `at3tool` next to it, or directly next to it. It is not loaded from anywhere, and MP4 movies do
+not need it. Tried with version 2.0.0.0 at 64, 128, 192 and 256 kbit/s.
+
 ## .NET 10 (inside `ffxprep.exe`)
 
 Runtime, class library and Windows Forms, MIT licence, © .NET Foundation and Contributors, https://github.com/dotnet/runtime and
@@ -34,7 +40,7 @@ https://github.com/dotnet/winforms
 
 ## Readers of OpenSpira (own work)
 
-`GameSource`, `Iso9660`, `Ps2Disc`, `Ps2Lz`, `Ps2Names`, `Ps2Table`, `Ps2FfxMovie`, `Ps2FfxMovieDecoder` and `Vbf` are compiled in unchanged from
+`GameSource`, `Iso9660`, `Ps2Disc`, `Ps2Lz`, `Ps2Names`, `Ps2Table`, `Ps2FfxMovie` and `Vbf` are compiled in unchanged from
 `src/OpenSpira.PS2` and `src/OpenSpira.Core`; see `THIRD_PARTY_NOTICES.md` of the repository.
 
 ## ffx-rust

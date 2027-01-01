@@ -93,12 +93,11 @@ static class Extract
     const int Chunk = 4 << 20, MaxFiles = 24, MaxRuns = 200; // the last two: src/disc.c
     public static long PartBytes = 1L << 30;                 // the tests use smaller ones
 
-    public static string Folder(Destination to, string disc) => Path.Combine(to.Gamedata, disc.Replace(".", "").Replace('_', '-'));
+    public static string Folder(Destination to, string disc) => Path.Combine(to.Gamedata, Destination.Serial(disc));
 
-    /// <summary>The numbers of the movies that have a converted file for this disc.</summary>
+    /// <summary>The numbers of the movies that have an HD file for this disc.</summary>
     public static HashSet<int> Converted(Destination to, string disc) =>
-        [.. new[] { "PS2", "HD" }.SelectMany(set => MovieIndex.Load(to.Movies(set), set).Movies
-            .Where(e => e.Discs.Split(',').Any(disc.StartsWith) && File.Exists(Path.Combine(to.Movies(set), e.File))).Select(e => e.Movie))];
+        [.. MovieIndex.Present(to, disc).Select(f => f.Entry.Movie)];
 
     /// <summary>What there is to write for this disc, in its order. without: the movies whose original pictures stay out.</summary>
     public static DiscIndex Layout(string image, string disc, HashSet<int> without)

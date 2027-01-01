@@ -58,6 +58,7 @@ def main():
     if in_japanese: # the disc's own table of its letters begins with the digits
         raw = next(d for d in files(disc) if d.startswith('０１２３４５６７８９　！'.encode('cp932')))[:2080]
         ctypes.memmove(library.g_TOSjisConvTable, raw, len(raw))
+        library.port_letters_keep()
         table = raw.decode('cp932', 'replace').ljust(1200, '?')
     for data in files(disc):
         if not in_japanese and b'\x74\x7C\x7E\x81\x88\x3A' not in data and b'\x54\x5C\x5E\x61\x68\x3A' not in data and b'\x5F\x7B\x70\x88\x62' not in data \

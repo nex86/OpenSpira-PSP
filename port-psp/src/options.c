@@ -5,6 +5,7 @@
 #include "ge_dump.h"
 #include "gfx.h"
 #include "host.h"
+#include "swap.h"
 #include "mc.h"
 #include "movie.h"
 #include "pace.h"
@@ -14,7 +15,6 @@
 #include "../game/include/ffx/port_keys.h"
 #include <psppower.h>
 #include <pspkernel.h>
-#include "../clock/clock.h"
 #include "paths.h"
 #include <psputility.h>
 #include <stdio.h>
@@ -22,7 +22,7 @@
 #include <string.h>
 
 int option_show, option_rate, option_menu = 1, port_english;
-static int s_save, s_clock, s_record, s_changed, s_disc;
+static int s_save = 2 /* PSP saves */, s_clock = 3 /* 333 MHz */, s_record, s_changed, s_disc;
 
 /* ---------------------------------------------------------------- the file */
 
@@ -41,137 +41,39 @@ void options_save(void)
 
 /* ---------------------------------------------------------------- the CPU's clock */
 
-/* 0 = the system's own. Above 333 MHz, the highest of the firmware, clock.prx sets it; nothing here chooses that by itself. Not every PSP stands
- * each of them: a file says that such a clock is new, and it goes away when the program has run with it for a while or ended well. If it
- * is there at a start, the PSP had stopped, and the setting goes back to 333 MHz. */
-static const int s_clocks[] = { 0, 222, 266, 333, 383, 403, 423, 443 };
+/* 0 = the system's own. 333 MHz is the highest that the firmware knows, and the highest here. */
+static const int s_clocks[] = { 0, 222, 266, 333 };
 #define CLOCKS (int)(sizeof s_clocks / sizeof *s_clocks)
-#define HIGHEST 3
-static int s_cpuFirst, s_busFirst, s_overFirst;
-static int s_over;                          /* MHz above 333, 0 = the firmware's clock */
-static int s_overWanted, s_overTries;       /* after a standby */
-static int s_fellBack, s_overError, s_proof; /* proof: seconds until the file goes away */
+static int s_cpuFirst, s_busFirst;
 
-static int marker(int make)
-{
-    char path[300];
-    int fd;
-
-    snprintf(path, sizeof path, "%s%sclock.txt", host_dir(), path_dir(DIR_CONFIG));
-    if (!make)
-        return host_remove(path);
-    fd = host_open(path, make > 0);
-    if (fd > 0)
-        host_close(fd);
-    return fd;
-}
-
-/* mhz: as in ClockRequest */
-static void over(int mhz)
-{
-    static ClockRequest r;
-    ClockRequest *argument = &r;
-    char path[300];
-    SceUID id;
-    int status = 0;
-
-    memset(&r, 0, sizeof r);
-    r.mhz = mhz;
-    r.error = -1;
-    s_overError = -1;
-    if (host_emulator())
-        return;
-    if (mhz > 333 && !s_proof) {
-        marker(1);
-        host_sync();
-        s_proof = 30;
-    }
-    snprintf(path, sizeof path, "%s" PATH_MODULE("clock"), host_dir());
-    id = sceKernelLoadModule(path, 0, NULL);
-    if (id >= 0) {
-        int started = sceKernelStartModule(id, sizeof argument, &argument, &status, NULL);
-
-        if (started < 0) {
-            sceKernelUnloadModule(id);
-            id = started;
-        }
-    }
-    s_overError = id < 0 ? id : r.error;
-    s_over = r.now;
-    host_log("clock: %d MHz wanted, %d now (%08x), model %d, registers %08x %08x %08x %08x\n", mhz, r.now, (unsigned)s_overError, r.model,
-             (unsigned)r.pll, (unsigned)r.factor, (unsigned)r.cpu, (unsigned)r.bus);
-}
-
-int clock_now(void) { return s_over ? s_over : scePowerGetCpuClockFrequencyInt(); }
+int clock_now(void) { return scePowerGetCpuClockFrequencyInt(); }
 
 int power_clock_with_wlan(int pll, int cpu, int bus); /* mpeg_stubs.S */
 
 static void clock_set(int cpu, int bus)
 {
-    int above = cpu > 333 ? cpu : 0, pll, r;
+    int r;
 
-    s_overError = 0;
-    s_overTries = 0;
-    if (above)
-        cpu = 333, bus = 166;
-    else if (s_over)
-        over(333);
-    pll = cpu > bus * 2 ? cpu : bus * 2;
-    if (above && scePowerGetCpuClockFrequencyInt() == cpu && scePowerGetBusClockFrequencyInt() == bus) {
-        over(above);
-        return;
-    }
     if (scePowerGetCpuClockFrequencyInt() == cpu && scePowerGetBusClockFrequencyInt() == bus)
         return;
-    r = power_clock_with_wlan(pll, cpu, bus);
+    r = power_clock_with_wlan(cpu > bus * 2 ? cpu : bus * 2, cpu, bus);
     host_log("clock: %d / %d MHz wanted (%08x), %d / %d MHz now\n", cpu, bus, r, scePowerGetCpuClockFrequencyInt(), scePowerGetBusClockFrequencyInt());
-    if (above)
-        over(above);
-}
-
-void clock_awake(void)
-{
-    s_over = 0; /* the firmware has set its own; the stick may not be ready yet to load the module */
-    if (s_clocks[s_clock] > 333 || (!s_clock && s_overFirst)) {
-        s_overWanted = s_clock ? s_clocks[s_clock] : s_overFirst;
-        s_overTries = 10;
-    } else {
-        clock_apply();
-    }
-}
-
-void clock_watch(void)
-{
-    if (s_overTries && !s_over) {
-        s_overTries--;
-        over(s_overWanted);
-        s_overTries = s_over ? 0 : s_overTries;
-    } else if (s_proof && !--s_proof) {
-        marker(0);
-    }
 }
 
 void clock_apply(void)
 {
     int mhz = s_clocks[s_clock];
 
-    clock_set(mhz ? mhz : s_overFirst ? s_overFirst : s_cpuFirst, mhz ? mhz / 2 : s_busFirst);
+    clock_set(mhz ? mhz : s_cpuFirst, mhz ? mhz / 2 : s_busFirst);
 }
 
-void clock_restore(void)
-{
-    clock_set(s_overFirst ? s_overFirst : s_cpuFirst, s_busFirst);
-    if (s_proof)
-        marker(0);
-    s_proof = 0;
-}
+void clock_restore(void) { clock_set(s_cpuFirst, s_busFirst); }
 
 void options_first(void)
 {
+    option_optimized = option_swap = host_small();
     s_cpuFirst = scePowerGetCpuClockFrequencyInt();
     s_busFirst = scePowerGetBusClockFrequencyInt();
-    over(0);
-    s_overFirst = s_over;
 }
 
 /* ---------------------------------------------------------------- what a change does, and the longer texts */
@@ -204,23 +106,11 @@ static const char *network_name(int i)
 
 static char s_text[200];
 
-static void clock_chosen(void)
-{
-    s_fellBack = 0;
-    clock_apply();
-}
-
 static const char *clock_help(void)
 {
-    int now = clock_now(), wanted = s_clocks[s_clock], bus = s_over ? s_over / 2 : scePowerGetBusClockFrequencyInt();
+    int now = clock_now(), wanted = s_clocks[s_clock], bus = scePowerGetBusClockFrequencyInt();
 
-    if (s_fellBack)
-        snprintf(s_text, sizeof s_text, "%d MHz was too much the last time: the PSP stopped. Set back to 333 MHz.", s_fellBack);
-    else if (wanted > 333 && !s_over)
-        snprintf(s_text, sizeof s_text, "%d MHz is not possible here (%08x). Now %d MHz.", wanted, (unsigned)s_overError, now);
-    else if (wanted > 333)
-        snprintf(s_text, sizeof s_text, "Now %d MHz, bus %d MHz. More than Sony allows: warmer, empties the battery faster, and the PSP may stop. Save often.", now, bus);
-    else if (wanted && abs(wanted - now) > 3)
+    if (wanted && abs(wanted - now) > 3)
         snprintf(s_text, sizeof s_text, "The custom firmware holds the clock at %d MHz (ARK: CPU Clock). Set it to Default there.", now);
     else
         snprintf(s_text, sizeof s_text, "Only while OpenSpira runs. Now %d MHz, bus %d MHz.", now, bus);
@@ -229,17 +119,13 @@ static const char *clock_help(void)
 
 static const char *movies_help(void)
 {
-    int n[2] = { movie_file_count(0, s_disc), movie_file_count(1, s_disc) }, set = movie_file_set;
+    const int n = movie_file_count(s_disc);
 
-    if (!set)
-        snprintf(s_text, sizeof s_text, "The disc's own movies, decoded by the CPU. An MP4 is played only where ffxprep.exe has left the original out.");
-    else if (!n[set - 1])
-        snprintf(s_text, sizeof s_text, "There are none on the memory stick (MOVIES/%s, see ffxprep.exe): the PS2's %s are shown.", set == 2 ? "HD" : "PS2",
-                 set == 2 && n[0] ? "MP4 movies" : "own movies");
-    else if (set == 2)
-        snprintf(s_text, sizeof s_text, "%d movies in MOVIES/HD, for the PSP's video decoder. The others are the PS2's: %d as MP4, the rest from the disc.", n[1], n[0]);
-    else
-        snprintf(s_text, sizeof s_text, "%d movies in MOVIES/PS2, for the PSP's video decoder. The others from the disc.", n[0]);
+    if (!movie_file_set)
+        return "The disc's own movies, decoded by the CPU. The HD Remaster's is played only where ffxprep.exe has left the original out.";
+    if (!n)
+        return "There are none on the memory stick (gamedata/movies/HD, see ffxprep.exe): the disc's own movies are shown.";
+    snprintf(s_text, sizeof s_text, "%d movies in gamedata/movies/HD, for the PSP's own video decoder. The others are the disc's.", n);
     return s_text;
 }
 
@@ -248,6 +134,17 @@ static const char *assets_help(void)
     return !psp_bin_count() ? "There are none (PSP.BIN): start ffxprep.exe again with your disc image. Until then title and logos are the disc's, stretched."
          : psp_bin_on ? "Title, logos and end pictures that ffxprep.exe has adapted to the PSP's wide screen. A change shows when they are loaded the next time."
                       : "Title, logos and end pictures are the disc's, stretched to the PSP's wide screen. A change shows when they are loaded the next time.";
+}
+
+int option_optimized, option_optimized_there, option_optimized_used;
+
+static const char *small_help(void)
+{
+    if (!option_optimized_there)
+        return "PSP_OPTIMIZED.BIN is not there: ffxprep.exe makes it, \"Optimize assets for PSP\".";
+    snprintf(s_text, sizeof s_text, "Smaller textures for less memory and more speed. The figures' were made for the %s. From the next start of the game on.",
+             option_optimized_there == 1000 ? "PSP-1000" : "PSP-2000 and 3000");
+    return s_text;
 }
 
 static const char *debug_help(void)
@@ -278,6 +175,9 @@ static const char *below_help(void)
 }
 
 static void rate_changed(void);
+static void option_set(int id, int v);
+
+static void cheats_changed(void) { port_cheats_forget(); } /* what was asked for does not happen any more */
 
 /* ---------------------------------------------------------------- the list */
 
@@ -307,9 +207,8 @@ static const Option s_options[OPTIONS] = {
         .help = "Every 5 minutes, as soon as the player walks around, and after each boss. It has a place of its own and never touches the other saves." },
     [OPT_PROMPTS] = { "Text Prompts", "text_prompts", &dialog_names, 2, NAMES("GAME", "PSP VSH OSK"), NAMES("game", "psp") },
     [OPT_HOTKEYS] = { "Hotkeys", "hotkeys", &pad_keys_on, 2, SWITCH,
-        .help = "L + Select: skip, R + Select: load, R + Start: Save Sphere, L + Up + Triangle: free camera, L + R + Select: screenshot. Always: L + Start, this menu." },
-    [OPT_CLOCK] = { "CPU clock", "cpu", &s_clock, CLOCKS, NAMES("System Default", "222 MHz", "266 MHz", "333 MHz", "383 MHz (overclock)", "403 MHz (overclock)",
-        "423 MHz (overclock)", "443 MHz (overclock)"), NAMES("default", "222", "266", "333", "383", "403", "423", "443"), .text = clock_help, .changed = clock_chosen },
+        .help = "Select + Start: Advanced Config, L + R + Select: screenshot. Always: L + Start: Advanced Config, L + Select: save and load, Start in a scene: skip it." },
+    [OPT_CLOCK] = { "CPU clock", "cpu", &s_clock, CLOCKS, NAMES("System Default", "222 MHz", "266 MHz", "333 MHz"), NAMES("default", "222", "266", "333"), .text = clock_help, .changed = clock_apply },
     [OPT_RATE] = { "Frame rate", "fps_", &option_rate, 2, NAMES("30", "25 (PAL, as on the PS2)"), NAMES("30", "25"),
         .changed = rate_changed,
         .help = "Pictures a second. 30: the speed of the American version. 25: the PAL disc's own, a sixth slower." },
@@ -336,8 +235,12 @@ static const Option s_options[OPTIONS] = {
         .help = "How far one sees grass and trees. The vegetation fades in and out softly at the end. Less is faster." },
     [OPT_SIGHT_FIGURES] = { "Object distance", "distance_objects", &gfx_sight[1], SIGHT,
         .help = "How far one sees characters, NPCs, monsters and things; large ones from farther away. They fade in and out softly. Less is faster." },
-    [OPT_ASSETS] = { "Use PSP optimized assets", "psp_assets", &psp_bin_on, 2, SWITCH, .text = assets_help },
-    [OPT_MOVIES] = { "Movies", "movies_", &movie_file_set, 3, NAMES("PS2 IPU ISO", "PS2 MP4", "HD Remaster MP4"), NAMES("iso", "ps2", "hd"), .text = movies_help },
+    [OPT_ASSETS] = { "Use PSP adapted graphics", "psp_assets", &psp_bin_on, 2, SWITCH, .text = assets_help },
+    [OPT_SMALL] = { "Use PSP optimized assets", "psp_optimized", &option_optimized, 2, SWITCH, .text = small_help },
+    [OPT_SWAP] = { "Use a swap file", "swap_file", &option_swap, 2, SWITCH,
+        .help = "swap.bin on the memory stick, 12 MB: memory that is seldom used goes there, also during standby. Off: large places can stop. From the next start of the game on." },
+    [OPT_MOVIES] = { "Movies", "movies_", &movie_file_set, 2, NAMES("PS2 (disc)", "HD Remaster"), NAMES("iso", "hd"), .text = movies_help },
+    [OPT_MASTER] = { "Master", "sound_master", &snd_master, 11, 0, 0, .changed = snd_levels, .help = "Volume of everything." },
     [OPT_MUSIC] = { "Music", "sound_music", VOLUME(0), .help = "Volume of the music." },
     [OPT_EFFECTS] = { "Effects", "sound_effects", VOLUME(1), .help = "Volume of steps, menus, battles and surroundings." },
     [OPT_VOICES] = { "Voices", "sound_voices", VOLUME(2), .help = "Volume of the spoken words outside of the movies." },
@@ -364,34 +267,38 @@ static const Option s_options[OPTIONS] = {
         .help = "L + R + Start saves one picture with all graphics data and memory as logs/frame_<time>.dump, about 30 MB, to find faults. The game stops for that long." },
     [OPT_REGIONS] = { "Saves of all regions", "all_regions", &mc_regions, 2, SWITCH,
         .help = "Lists for loading also show the saves of other versions of the game, such as those in saves/SLPS-25088. They are never changed." },
-    CHEAT(LIFE, "Party invincible", "invincible",
-        "No damage and no bad status for the party and the aeons."),
-    CHEAT(DAMAGE, "Always 9999 damage", "damage",
-        "Each hit and each healing of the party and the aeons is 9999."),
-    CHEAT(MP, "No MP cost", "mp",
-        "Magic and abilities of the party and the aeons cost no MP."),
-    CHEAT(OVERDRIVE, "Overdrive always full", "overdrive",
-        "For the party and the aeons."),
-    CHEAT(FIRST, "Always first strike", "first_strike",
-        "The party has the first turns, from the next battle on."),
-    CHEAT(AP3, "Triple AP", "triple_ap",
-        "For everybody in the party, from the next battle on."),
-    CHEAT(SHARE, "AP for the whole party", "shared_ap",
-        "Also for those who did not take a turn, unless they are knocked out or petrified."),
-    CHEAT(GIL, "Double gil", "double_gil",
-        "As with the ability Gillionaire, from the next battle on."),
-    CHEAT(THIEF, "Steal rare items", "master_thief",
-        "As with the ability Master Thief, from the next battle on."),
-    CHEAT(DROP, "Monsters always drop items", "drop_items",
-        "All that have something to drop."),
-    CHEAT(DROP_GEAR, "Monsters always drop equipment", "drop_equipment",
-        "All that have something to drop."),
-    CHEAT(TEN, "A capture counts ten", "capture_ten",
-        "For the monster arena: one capture is enough for each kind."),
-    CHEAT(ITEMS, "Unlimited items", "items",
-        "Used items stay, in battle, in the menu and on the Sphere Grid. Sold ones do not."),
-    CHEAT(QUARTER, "Customize for a quarter", "customize",
-        "A weapon's ability needs only a quarter of the items."),
+    [OPT_FREECAM] = { "Free Camera", "free_camera", &freecam_wanted, 2, SWITCH,
+        .help = "L + Up + Triangle while you play: fly with the nub, the four signs look around, L and R up and down." },
+    [OPT_CHEATS_ON] = { "Cheats", "cheats", &port_cheats_on, 2, SWITCH, .changed = cheats_changed, .help = "The main switch: while it is off, the cheats below have no effect." },
+    CHEAT(LIFE, "Party Invincible", "invincible", "No damage and no bad status for the party and the aeons."),
+    CHEAT(RISE, "Auto-Life", "auto_life", "Who falls gets up again, each time."),
+    CHEAT(HASTE, "Auto-Haste", "haste", "The party and the aeons always have Haste."),
+    CHEAT(SHIELD, "Auto-Protect and Shell", "protect_shell", "The party and the aeons always have both."),
+    CHEAT(REGEN, "Auto-Regen", "regen", "The party and the aeons always have Regen."),
+    CHEAT(DAMAGE, "Always 9999 Damage", "damage", "Each hit and healing of the party and the aeons is 9999."),
+    CHEAT(BREAK, "Break Damage Limit", "break_damage", "Up to 99999, as with the ability. From the next battle on."),
+    CHEAT(CRITICAL, "Always Critical Hits", "critical", "Where an attack can be a critical hit."),
+    CHEAT(HIT, "Always Hit", "always_hit", "No attack of the party and the aeons misses."),
+    CHEAT(KILL, "One-Hit Kills", "one_hit", "Each hit of the party and the aeons defeats a monster. Bosses, too."),
+    CHEAT(MP, "No MP Cost", "mp", "Magic and abilities of the party and the aeons are free."),
+    CHEAT(OVERDRIVE, "Overdrive Always Full", "overdrive", "For the party and the aeons."),
+    CHEAT(FIRST, "Always First Strike", "first_strike", "The party has the first turns, from the next battle on."),
+    CHEAT(TURN, "Always Your Turn", "always_turn", "The party acts again and again, the monsters never."),
+    CHEAT(ESCAPE, "Always Escape", "escape", "Flee and Escape work, unless the battle forbids it."),
+    CHEAT(AP3, "Triple AP", "triple_ap", "For everybody in the party who gets some."),
+    CHEAT(AP, "99,999 AP", "ap_99999", "For each monster, for all who get AP from it."),
+    CHEAT(SHARE, "AP for the Whole Party", "shared_ap", "Also for those who took no turn, unless knocked out."),
+    CHEAT(GIL, "Double Gil", "double_gil", "As with the ability Gillionaire."),
+    CHEAT(OVERKILL, "Always Overkill", "overkill", "More AP and items for each monster."),
+    CHEAT(DROP, "Monsters Drop Items", "drop_items", "All that have something to drop, always."),
+    CHEAT(DROP_GEAR, "Monsters Drop Equipment", "drop_equipment", "All that have something to drop, always."),
+    CHEAT(STEAL, "Always Steal", "always_steal", "Each time, and as often as you like from the same monster."),
+    CHEAT(THIEF, "Steal Rare Items", "master_thief", "As with the ability Master Thief."),
+    CHEAT(TEN, "A Capture Counts Ten", "capture_ten", "One capture is enough for each kind of monster."),
+    CHEAT(ITEMS, "Unlimited Items", "items", "Used items stay. Sold ones do not."),
+    CHEAT(QUARTER, "Customize for a Quarter", "customize", "A weapon's ability needs only a quarter of the items."),
+    CHEAT(WALK, "Walk Faster", "walk_faster", "Twice as fast in the field."),
+    CHEAT(GOALS, "Blitzball: No Goals", "no_goals", "The goals of the other team do not count."),
 };
 
 /* ---------------------------------------------------------------- one of them */
@@ -413,14 +320,14 @@ static const char *key_of(const Option *o)
 
 static uint8_t s_usual[OPTIONS]; /* what the program begins with */
 
-/* those that are for each disc: the movies are the MP4s if there are any; pictures are left out below 25 a second of 30, below 20 of 25 */
+/* those that are for each disc: the movies are the HD Remaster's if there are any; pictures are left out below 25 a second of 30, below 20 of 25 */
 static int usual(int id)
 {
     const char *key = s_options[id].key;
 
     if (!key || key[strlen(key) - 1] != '_')
         return s_usual[id];
-    return id == OPT_SKIP ? 1 : id == OPT_SKIP_BELOW ? (option_rate ? 20 : 25) - 1 : id == OPT_MOVIES && s_disc && movie_file_count(0, s_disc) > 0;
+    return id == OPT_SKIP ? 1 : id == OPT_SKIP_BELOW ? (option_rate ? 20 : 25) - 1 : id == OPT_MOVIES && s_disc && movie_file_count(s_disc) > 0;
 }
 
 static void read_option(const Option *o)
@@ -441,24 +348,15 @@ void options_load(void)
 {
     int i;
 
+    if (atoi(config_get("cpu", "")) > 333) /* of versions up to 0.1.11 */
+        setting("cpu", "333");
+    if (!config_get("save_mode", "")[0]) /* before 0.1.12 a memory card was the default, which the file did not say: who plays already finds the saves again */
+        setting("save_mode", !strcmp(config_get("setup", ""), "done") ? "card" : "psp");
     for (i = 0; i < OPTIONS; i++) {
-        int bad = 0;
-
         s_usual[i] = *s_options[i].value;
         read_option(&s_options[i]); /* one that is not in the file stays as the program has it */
-        if (i == OPT_CLOCK && !host_emulator() && marker(-1) > 0) {
-            marker(0);
-            if (s_clocks[s_clock] > 333) {
-                bad = s_clocks[s_clock];
-                s_clock = HIGHEST;
-                setting("cpu", "333");
-                host_log("clock: the last start with %d MHz did not end well\n", bad);
-            }
-        }
         if (s_options[i].changed)
             s_options[i].changed();
-        if (bad)
-            s_fellBack = bad;
     }
     port_colors_set(config_get("window_colors", ""));
     options_save();
@@ -469,9 +367,8 @@ void options_disc(const char *serial)
     int i;
 
     s_disc = serial ? region_find(serial) : 0;
-    if (s_disc) { /* the indexes are read now, not from the menu during a movie */
-        movie_file_count(0, s_disc);
-        movie_file_count(1, s_disc);
+    if (s_disc) { /* the index is read now, not from the menu during a movie */
+        movie_file_count(s_disc);
     }
     for (i = 0; i < OPTIONS; i++)
         if (s_options[i].key && s_options[i].key[strlen(s_options[i].key) - 1] == '_') {
@@ -480,36 +377,15 @@ void options_disc(const char *serial)
         }
 }
 
-int config_row(int row, int step)
-{
-    static const uint8_t ids[CONFIG_ROWS] = { OPT_MUSIC, OPT_EFFECTS, OPT_VOICES, OPT_FILMS, OPT_AUTOSAVE, OPT_HOTKEYS, OPT_SPEED, OPT_CHARGE, OPT_ENCOUNTERS, OPT_AUTO };
-
-    if (row >= CONFIG_ROWS) {
-        int i;
-
-        for (i = 0; row == CONFIG_RESET && i < CONFIG_ROWS; i++)
-            if (option_there(ids[i]))
-                option_reset(ids[i]);
-        if (row == CONFIG_RESET) {
-            port_colors_reset();
-            config_colors();
-        }
-        options_save();
-        return 0;
-    }
-    if (!option_there(ids[row]))
-        return -1;
-    if (step)
-        option_step(ids[row], step);
-    return *s_options[ids[row]].value;
-}
+void config_leave(void) { options_save(); }
+void config_language(int english) { option_set(OPT_LANGUAGE, english); }
 
 void config_colors(void) { setting("window_colors", port_colors_text()); }
 
 int port_language(void) { return ee_region == REGION_DE ? LANGUAGE_GERMAN : ee_region == REGION_INT && !port_english ? LANGUAGE_JAPANESE : LANGUAGE_ENGLISH; }
 
 int option_there(int id) { return (!s_options[id].key || key_of(&s_options[id]) != 0) && (id != OPT_AUTOSAVE || s_save == 2 /* PSP saves */)
-        && (id != OPT_RATE || region_pal(s_disc)) && (id != OPT_LANGUAGE || s_disc == REGION_INT); }
+        && (id != OPT_RATE || region_pal(s_disc)) && (id != OPT_LANGUAGE || s_disc == REGION_INT) && (id != OPT_SWAP || host_small()); }
 const char *option_label(int id) { return s_options[id].label; }
 int option_choices(int id) { return s_options[id].choices; }
 int option_slider(int id)
@@ -588,9 +464,11 @@ void options_reset(void)
     options_save();
 }
 
+int option_usual(int id) { return *s_options[id].value == usual(id); }
+
 void option_reset(int id)
 {
-    if (*s_options[id].value != usual(id))
+    if (!option_usual(id))
         option_set(id, usual(id));
 }
 
@@ -606,4 +484,81 @@ void option_step(int id, int step)
         v = (v + o->choices) % o->choices;
     }
     option_set(id, v);
+}
+
+/* ---------------------------------------------------------------- the same in the menu while playing */
+
+static const struct { short id; const char *label, *help; const char *const *names; int choices; } s_play[] = {
+    { OPT_REGIONS, "Saves of All Regions", "On: the load screen also shows the saves of the other versions of the game. They are never changed.", 0, 0 },
+    { OPT_LOD_VEGETATION, "Vegetation LOD", 0, 0, 0 },
+    { OPT_SIGHT_VEGETATION, "Vegetation Distance", 0, 0, 0 },
+    { OPT_SIGHT_FIGURES, "Object Distance", 0, 0, 0 },
+    { OPT_SKIP_BELOW, "Frameskip Below", 0, 0, 0 },
+    { OPT_ASSETS, "PSP Adapted Graphics", 0, 0, 0 },
+    { OPT_SMALL, "PSP Optimized Assets", 0, 0, 0 },
+    { OPT_SWAP, "Swap File", 0, 0, 0 },
+    { OPT_EFFECTS, "Effects", "Volume of the sound effects.", 0, 0 },
+    { OPT_VOICES, "Voices", "Volume of the voices.", 0, 0 },
+    { OPT_FILMS, "Movies", "Volume of the movies, with their music and voices.", 0, 0 },
+    { OPT_SPEED, "Game Speed", "The whole game runs faster, but not its movies.", 0, 0 },
+    { OPT_CHARGE, "Supercharge", "HP, MP and Overdrive are full at the start of each turn.", 0, 0 },
+    { OPT_ENCOUNTERS, "Random Battles", 0, NAMES("Normal", "None", "Double"), 0 },
+    { OPT_MAP, "Map in the Corner", "On: as the game's own setting has it.", 0, 0 },
+    { OPT_CLOCK, "CPU Clock", 0, 0, 0 },
+    { OPT_RECORD, "Record Speed", 0, 0, 0 },
+    { OPT_DUMP, "GE Framedump", 0, 0, 0 },
+    { OPT_SHOW, "Info on Screen", "FPS: frames per second. All: also the number of the event and the position.", NAMES("Off", "FPS", "All"), 3 }, /* the launcher has one more */
+};
+
+static int play_of(int id)
+{
+    int i;
+
+    for (i = (int)(sizeof s_play / sizeof *s_play) - 1; i >= 0 && s_play[i].id != id; i--) {}
+    return i;
+}
+
+static int switched_off(int id) { return id >= OPT_CHEATS && !port_cheats_on; }
+
+const char *play_label(int id)
+{
+    int i = play_of(id);
+
+    return i >= 0 ? s_play[i].label : option_label(id);
+}
+
+const char *play_help(int id)
+{
+    int i = play_of(id);
+
+    return switched_off(id) ? "The cheats are off." : i >= 0 && s_play[i].help ? s_play[i].help : option_help(id);
+}
+
+int play_usable(int id) { return !switched_off(id); }
+
+int play_choices(int id)
+{
+    int i = play_of(id);
+
+    return i >= 0 && s_play[i].choices ? s_play[i].choices : option_choices(id);
+}
+
+int play_at(int id) { return option_at(id) < play_choices(id) ? option_at(id) : play_choices(id) - 1; }
+
+const char *play_choice(int id, int at)
+{
+    int i = play_of(id);
+
+    return i >= 0 && s_play[i].names ? s_play[i].names[at] : option_choice(id, at);
+}
+
+const char *play_value(int id) { return play_choice(id, 0) ? play_choice(id, play_at(id)) : option_value(id); }
+
+void play_step(int id, int step, int round)
+{
+    int n = play_choices(id), v = play_at(id) + step;
+
+    if (!play_usable(id) || (option_slider(id) && !round && (v < 0 || v >= n)))
+        return;
+    option_set(id, (v + n) % n);
 }

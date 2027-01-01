@@ -247,10 +247,11 @@ static char s_nihongo[] = "ウィンドウカラー\0ウィンドウの背景の
 
 static u8 *text_of(int n)
 {
-    static char *texts[T_HELP_COMMANDS + 5]; /* each stays where it is, its code may be shorter */
+    static char *s_texts[LANGUAGES][T_HELP_COMMANDS + 5]; /* each stays where it is, its code may be shorter */
+    const int language = port_language();
+    char **texts = s_texts[language];
 
     if (texts[0] == 0) {
-        const int language = port_language();
         char *text = language == LANGUAGE_JAPANESE ? s_nihongo : language == LANGUAGE_GERMAN ? s_deutsch : s_english;
         int i;
 

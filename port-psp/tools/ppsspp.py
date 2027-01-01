@@ -7,6 +7,7 @@ usage: ppsspp.py <PPSSPP folder> <seconds> [action ...]      actions run in orde
   player[:<s>] (waits until the player can walk)
   stick:<x>:<y>[:<s>]  profile:<s>             tap:<button>:<n>[:<s> down and up]         turn:<turns>[:<s> each]  (the nub in a circle)
   sample:<n>   (n samples of the main thread in emulated time; needs the first action "sample")      writes:<hex addr>:<size>:<n>   (who writes there: the next n times)
+  set:<address>:<n>  (32 bits; address as for read)
   read:<hex addr>:<n>  ee:<PS2 addr>|*<PS2 addr>+<offset>:<n>  back:<thread id>        log (what the program printed; always at the end)
 Buttons: cross circle triangle square up down left right start select ltrigger rtrigger, several at once with +
 The PPSSPP copy must be portable (no installed.txt) with RemoteDebuggerOnStartup = True and the program in memstick/PSP/GAME/OPENSPIRA.
@@ -218,7 +219,7 @@ def main():
     # effects:<first>:<last>[:<caster>:<target>], commands,
     # start (to the title without the launcher)
     # overdrive:<command>:<frames after the jump>, movie:<number>:<frames after the jump>, menu:<mode>:<frames after the jump>
-    # memory:<KB> (that much less is there), usage:<s> (what the memory is used for, in the log)
+    # sound:<KB> (the small form of the sound module), memory:<KB> (that much less is there), usage:<s> (what the memory is used for, in the log)
     # drawlimit:<n> (at most n pictures a second), quick: nothing more (it was a CPU of 1998 MHz): the emulated CPU always runs at the 333 MHz of a PSP
     # profile, profile_ge (L + start then writes logs/profile_<n>.csv), wlan (the debugging connection on 127.0.0.1, code 1234)
     config = os.path.join(os.path.dirname(eboot), "config")
@@ -227,7 +228,7 @@ def main():
     if os.path.exists(note) and not there:
         os.remove(note)
     lines, quick = [], False
-    while actions and actions[0].split(":")[0] in ("jump", "battle", "full", "auto", "watch", "fast", "effects", "commands", "start", "overdrive", "movie", "story", "then", "party", "originals", "menu", "profile", "profile_ge", "wlan", "drawlimit", "crash", "casts", "nodamage", "limits", "standby", "memory", "usage", "quick", "tour", "btour", "stour", "lod", "point", "autosave", "roam") or actions and actions[0] == "sample":  # see src/debug.c
+    while actions and actions[0].split(":")[0] in ("jump", "battle", "full", "auto", "watch", "fast", "effects", "commands", "start", "overdrive", "movie", "story", "then", "party", "originals", "smallmovies", "menu", "profile", "profile_ge", "wlan", "drawlimit", "crash", "casts", "nodamage", "limits", "standby", "memory", "usage", "heap", "heapsize", "quick", "tour", "btour", "stour", "lod", "point", "autosave", "roam", "sound", "small_gfx", "forget", "stop", "figures", "mapform") or actions and actions[0] == "sample":  # see src/debug.c
         v = actions.pop(0).split(":")
         if v[0] == "jump":
             v = (v + ["0", "-1"][len(v) - 2:] if len(v) < 4 else v)[1:4]
@@ -309,6 +310,9 @@ def main():
                 with open(v, "wb") as f:
                     for at in range(0x08800000, 0x0C000000, 0x100000):
                         f.write(base64.b64decode(d.send("memory.read", address=at, size=0x100000).get("base64", "")).ljust(0x100000, b"\0"))
+            elif k == "vram2":  # how many bytes that are not 0 are in the 2 MB of the GE's memory that a PSP-1000 does not have
+                print("vram2: %d bytes" % sum(len(b) - b.count(0) for b in (
+                    base64.b64decode(d.send("memory.read", address=at, size=0x40000)["base64"]) for at in range(0x04200000, 0x04400000, 0x40000))))
             elif k == "who":  # the characters of the room: id, distance, place
                 f = Field(d, name)
                 print("player", f.player())
@@ -474,6 +478,8 @@ def main():
                     x, _, plus = at[1:].partition("+")
                     m = d.send("memory.read", address=base + int(x, 16), size=4)
                     base, at = int.from_bytes(base64.b64decode(m["base64"]), "little"), plus or "0"
+                elif int(at, 16) >= 0x1B00000:  # ee_mem leaves out what the PS2 has before it (src/ee_mem.h); the heap is not here at all
+                    base -= 0x1B00000 - 0x797000
                 if put:
                     new, count, stride = bytes.fromhex(put[0]), int(put[1]), int(put[2], 0)
                     m = d.send("memory.read", address=base + int(at, 16), size=max(stride * count, len(new)))
@@ -484,12 +490,6 @@ def main():
                     continue
                 m = d.send("memory.read", address=base + int(at, 16), size=int(n or 64))
                 print(at, base64.b64decode(m.get("base64", "")).hex(" ", 4) or m)
-            elif k == "pages":  # how much of the game's memory was ever written: 4-KB pages that are not all zero, of the 256 in each MB
-                base, used = name.base + name.a[name.n.index("ee_mem")] - EE_LO, []
-                for at in range(EE_LO, 0x2000000, 0x100000):
-                    m = b"".join(base64.b64decode(d.send("memory.read", address=base + at + i, size=0x40000)["base64"]) for i in range(0, 0x100000, 0x40000))
-                    used.append(sum(1 for i in range(0, 0x100000, 4096) if m[i:i + 4096].count(0) != 4096))
-                print("pages: %d KB of %d KB" % (sum(used) * 4, len(used) * 1024), " ".join("%x:%d" % (3 + i, n) for i, n in enumerate(used)))
             elif k in ("off", "on"):  # off:<function> makes it return at once, on:<function> undoes that: which one draws this?
                 at = name.base + name.a[name.n.index(v)]
                 if k == "off":
@@ -497,6 +497,9 @@ def main():
                 d.send("cpu.stepping", "cpu.stepping")
                 d.send("memory.write", address=at, base64=name.saved[v] if k == "on" else base64.b64encode(struct.pack("<2I", 0x03E00008, 0)).decode())
                 d.send("cpu.resume", "cpu.resume")
+            elif k == "set":
+                at, _, n = v.partition(":")
+                d.send("memory.write_u32", address=int(at, 16) + (name.base if at[0] == "+" else 0), value=int(n, 0))
             elif k == "read":  # read:<address>[:<bytes>]; with a + before the address it is one of the program file, as psp-nm shows it
                 at, _, n = v.partition(":")
                 m = d.send("memory.read", address=int(at, 16) + (name.base if at[0] == "+" else 0), size=int(n or 64))

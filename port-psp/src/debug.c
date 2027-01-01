@@ -15,7 +15,8 @@
  *   watch                writes to the log what the battle does
  *   movie <number> <n> <flags>  plays one of the disc's movies n frames after the jump; from 104 on: loads the movie for the screens in the room.
  *                        Flags as in the rooms' scripts: 10000 = the figures stand in front of it (32, 46, 70, 72)
- *   originals            plays the disc's movies also where ffxprep.exe has converted them
+ *   originals            plays the disc's movies and never the HD Remaster's
+ *   smallmovies          plays the HD Remaster's movies as on a PSP-1000
  *   menu <mode> <n>      opens a menu n frames after the jump: 80000 + a character = its name, 80020 = a word, 100000 load, 200000 save;
  *                        up to 4 of these lines
  *   trace <n>            (built with TRACE=1) writes the packets of the n-th frame after the jump to gfx.txt
@@ -40,6 +41,16 @@
  *   limits <0 or 1>      1 = the overdrive gauges of the party and the aeons are always full in a battle
  *   play                 each frame the game's state in debug_look, and the commands of debug_do (game/src/game/port_debug.c)
  *   memory <KB>          takes this much memory away at the start: 4096 leaves as much as a PSP gives (the emulator has 4 MB more)
+ *   heapsize <KB>        the game's own heap gets so much instead of 17 MB
+ *   sound <KB>           the small form of the sound module, as on a PSP-1000, with this much memory for the samples; 0 = the full form
+ *   small_gfx <n>        the renderer as on a PSP-1000, also on others: 1 the compact GS memory + 2 the smaller sizes (plan.c) + 4 a GE with 2 MB; 0 = nothing of it
+ *   forget <n> [<from>]  every n pictures, from picture <from> on, all that the renderer can make again is lost (gfx_forget): the pictures must stay the same
+ *   stop <n>             the game stands still n frames after the jump's first picture with a scene: two runs then show the same one, if nothing in it is by chance
+ *   heap                 for each room or battle of a tour, otherwise every 200 frames: what the game's own heap needs
+ *   figures <0 or 1>     1 = the figures get only the memory that they use, as on a PSP-1000 (game/src/game/chr/port_memory.c), 0 = not even there
+ *   heap                 for each room or battle of a tour: what the game's own heap needs
+ *   mapform <0 to 2>     the map's packets get a short form while a room loads: 0 = never, 1 = small vertices, 2 = with an index, too, and a
+ *                        battle's map is read as on a PSP-1000 (gfx_map_short.h)
  *   usage <s>            every s seconds: free memory, the textures' memory, the stacks
  *   sample               calls debug_sample() about 1000 times a second, where tools/ppsspp.py stops for its profile
  *   overdrive <command> <n>  opens the input window of an overdrive n frames after the jump (in a battle): 3060..3063 Tidus,
@@ -50,9 +61,11 @@
 #include "gfx.h"
 #include "ee_mem.h"
 #include "pace.h"
+#include "plan.h"
 #include "profile.h"
 #include "launcher.h"
 #include "paths.h"
+#include "snd.h"
 #include "config.h"
 #include "../game/include/ffx/port_keys.h"
 #include <pspkernel.h>
@@ -93,6 +106,10 @@ void TOBtlInitAuronLimitWindow(void);
 void TOBtlOpenAuronLimitWindow(int kind);
 void TOBtlInitLuluLimitWindow(void);
 void TOBtlOpenLuluLimitWindow(int command);
+
+extern int port_heap_watch; /* game/src/game/port_heap.c */
+extern int port_small_figures; /* game/src/game/chr/port_memory.c */
+void port_heap_report(const char *what);
 
 static int s_crash = -1, s_crashKind;
 static int s_overdrive, s_overdriveFrame = -1, s_menu[4], s_menuFrame[4], s_menus;
@@ -148,7 +165,7 @@ static void sampler(void *unused)
     }
 }
 
-static int s_standby, s_standbyFor;
+static int s_standby, s_standbyFor, s_forget, s_forgetFrom, s_stop = -1, s_begun;
 
 static void standby(void *unused) /* what the PSP does, seen from the program */
 {
@@ -218,20 +235,29 @@ static void read_settings(const char *path)
         s_full |= !strncmp(line, "full", 4);
         sscanf(line, "party %d %d %d", &s_party[0], &s_party[1], &s_party[2]);
         movie_file_original |= !strncmp(line, "originals", 9);
+        movie_file_small |= !strncmp(line, "smallmovies", 11);
         s_watch |= !strncmp(line, "watch", 5);
         s_play |= !strncmp(line, "play", 4);
         if (!strncmp(line, "fast", 4)) {
             host_vsync_fast();
         }
+        sscanf(line, "sound %d", &snd_samples);
         s_profiler |= !strncmp(line, "profile", 7);
         sscanf(line, "drawlimit %d", &pace_limit);
         sscanf(line, "lod %d %d %d %d %d %d", &gfx_lod[LOD_MESH], &gfx_lod[LOD_VEGETATION], &gfx_lod[LOD_FIGURES], &gfx_sight[0], &gfx_sight[1], &gfx_lod_grid);
         if (sscanf(line, "memory %d", &n) == 1) {
             host_memory_take(n);
         }
+        sscanf(line, "small_gfx %d", &plan_small);
+        sscanf(line, "forget %d %d", &s_forget, &s_forgetFrom);
+        sscanf(line, "stop %d", &s_stop);
         if (sscanf(line, "usage %d", &n) == 1) {
             host_usage(n);
         }
+        sscanf(line, "mapform %d", &gfx_map_short);
+        port_heap_watch |= !strncmp(line, "heap", 4);
+        sscanf(line, "heapsize %d", &ee_heapKb);
+        sscanf(line, "figures %d", &port_small_figures);
         prof_hold_ge |= !strncmp(line, "profile_ge", 10);
         if (sscanf(line, "debugging=%7[a-z]", way) == 1)
             debug_way = !strcmp(way, "stick") ? DEBUG_STICK : !strcmp(way, "wlan") ? DEBUG_WLAN : !strcmp(way, "usb") ? DEBUG_USB : DEBUG_OFF;
@@ -273,6 +299,8 @@ void debug_init(void)
     char path[300];
     int fd;
 
+    port_small_figures = host_small();
+    gfx_map_short = host_small();
     config_path(path, sizeof path);
     read_settings(path);
     snprintf(path, sizeof path, "%s%s" NAME_COMMANDS_OLD, host_dir(), path_dir(DIR_CONFIG));
@@ -417,8 +445,8 @@ int debug_load(int row, int *story); /* the save's room; -1 = there is none, -2 
 static void tour(void)
 {
     static ProfSum work;
+    static char name[16];
     char parts[200];
-    char name[16];
     int i;
 
     if (s_battles && s_left == s_stay && debug_battle_loads()) {
@@ -426,6 +454,9 @@ static void tour(void)
     }
     if (s_left > 0) {
         s_left--;
+        if (s_left == 2 && port_heap_watch) {
+            port_heap_report(name);
+        }
         if (s_left == 100) {
             prof_work(&work, parts, sizeof parts);
         } else if (s_left == 40) {
@@ -475,6 +506,7 @@ static void tour(void)
             s_left = 1 << 30;
             return;
         }
+        snprintf(name, sizeof name, "%d", s_tour);
         host_log("tour: room %d (%d bytes)\n", s_tour, TkCdSize(12, s_tour * 18));
         AtelSetEventJump2(s_tour, 0, 0);
         s_tour += s_step;
@@ -521,6 +553,15 @@ void debug_frame(void)
     if (s_padFrames > 0)
         s_padFrames--;
     movie();
+    if (s_forget && (int)debug_frames >= s_forgetFrom && debug_frames % s_forget == 0) {
+        static int told;
+
+        if (!told++) {
+            host_log("debug: forgets from picture %u on\n", (unsigned)debug_frames);
+        }
+        gfx_forget();
+        plan_spoil();
+    }
     if (s_play) {
         if (debug_do[0] == 4) {
             debug_story(s_story = debug_do[3]);
@@ -562,6 +603,8 @@ void debug_frame(void)
     if (s_tour >= 0 && debug_frames >= (s_battles ? 90 : 30)) {
         prepare();
         tour();
+    } else if (port_heap_watch && debug_frames % 200 == 0) {
+        port_heap_report("now");
     }
     if (s_roam[3] && debug_frames >= 30) {
         prepare();
@@ -599,6 +642,17 @@ void debug_frame(void)
     debug_trace = s_trace >= 0 && (int)debug_frames - s_jumped == s_trace;
     if (s_run && !--s_run)
         s_hold = 1;
+    if (s_stop > 0 && s_jumped) {
+        static uint32_t before;
+
+        s_begun |= before && !s_tries && gfx_stats.vertices - before > 1000;
+        before = gfx_stats.vertices;
+        s_stop -= s_begun;
+    } else if (!s_stop) {
+        s_stop = -1;
+        host_log("debug: stopped\n");
+        s_hold = 1;
+    }
     while (s_hold) {
         s_held = 1;
         host_delay(5000);

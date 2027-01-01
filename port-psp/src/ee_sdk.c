@@ -63,7 +63,7 @@ int ReferSemaStatus(int id, SemaParam *p)
     return id;
 }
 
-int CreateThread(ThreadParam *p) { return host_thread_create(p->entry, p->initPriority, 0x8000, "game"); }
+int CreateThread(ThreadParam *p) { return host_thread_create(p->entry, p->initPriority, host_small() ? 0x3000 : 0x8000, "game"); }
 void StartThread(int id, void *arg) { host_thread_start(id, arg); }
 void DeleteThread(int id) { host_thread_delete(id); }
 void TerminateThread(int id) {} /* always followed by DeleteThread */

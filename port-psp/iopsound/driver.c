@@ -271,7 +271,8 @@ static void note_start(Driver *d, DrvTrack *tr, DrvVoice *v, const u8 *kv) {
     int vi = v->core * 24 + v->idx;
     u32 ssa = (rg ? rg->smp_off : 0) + tr->bank_spu;
     spu_set_ssa(d->spu, vi, ssa);
-    spu_set_lsa(d->spu, vi, (rg && (rg->flags & 0x10)) ? ssa + 0x2000 : ssa + (rg ? rg->loop_off : 0));
+    if (rg && (rg->flags & REGION_TAIL)) spu_set_lsa(d->spu, vi, iop_tail_start(vi, ssa, (tr->f0 & 0x180000) == 0x180000));
+    else spu_set_lsa(d->spu, vi, (rg && (rg->flags & 0x10)) ? ssa + 0x2000 : ssa + (rg ? rg->loop_off : 0));
     u32 a = region_adsr(rg);
     const s8 *o = tr->adsr_ovr;
     if (!(o[0] & 0x80)) a = (a & 0xffff80ffu) | ((u32)(u8)o[0] << 8);
@@ -1184,7 +1185,6 @@ static void voice_update(Driver *d) {
 }
 
 /* ------------------------------------------------------------------ streams */
-#define SILENT_STOP 0x5030u /* a block of silence that ends the voice */
 #define ST_RING(core) (0x5100u + (u32)(core) * 0x1af00u)
 
 /* func_00CCCC, func_00E0A4 */
@@ -1297,9 +1297,10 @@ static void stream_service(Driver *d, int n) {
         return;
     }
     u32 l = SILENT_STOP, r = SILENT_STOP;
+    const u8 *head = s->pos;
+    if (s->state == 0 && s->linear && (head[0] != 'V' || head[1] != 'S')) s->state = 1; /* the game's memory has something else now */
     if (s->state == 1) s->state = 2;
     else {
-        const u8 *head = s->pos;
         stream_fill(d, n, s->half);
         l = ST_RING(n) + (u32)s->half * 0x1000 + 0x20;
         r = (s->flags & 1) ? l + 0x800 : l;
@@ -1782,7 +1783,7 @@ void drv_reverb_mode(Driver *d, int core, int mode) {
     if (core == 0) d->reverb_mode = mode;
     spu_set_reverb_mode(d->spu, core, mode);
     spu_set_evol(d->spu, core, 0, 0);
-    iop_spu_sync(d->spu->rv[core].buf, SPU_RVB_SAMPLES * sizeof(s16));
+    iop_spu_sync(d->spu->rv[core].buf, (u32)d->spu->rv[core].room * sizeof(s16));
 }
 
 void drv_play_mode(Driver *d, int mode) {

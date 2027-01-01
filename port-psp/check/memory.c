@@ -1,4 +1,4 @@
-/* MEMORY.PRX: a kernel module of OpenSpira Check. Reads once which modules the system has loaded and how it has divided the memory, changes nothing.
+/* MEMORY.PRX: a kernel module of PSP memory check, and modules/memory.prx of OpenSpira. Reads once which modules the system has loaded and how it has divided the memory, changes nothing.
  * The numbers of the functions are those of firmware 6.60 and 6.61; the places in the description of a module come from uofw (include/loadcore.h). */
 #include <pspkernel.h>
 #include "memory.h"
@@ -13,6 +13,19 @@ static void *find(const char *module, const char *library, u32 nid)
     u32 a = sctrlHENFindFunction(module, library, nid);
 
     return a >= 0x88000000 && a < 0x88800000 && !(a & 3) ? (void *)a : 0;
+}
+
+static void chips(MemoryReport *m)
+{
+    int (*tachyon)(void) = find("sceLowIO_Driver", "sceSysreg_driver", 0xE2A5D1EE);
+    int (*baryon)(int *) = find("sceSYSCON_Driver", "sceSyscon_driver", 0x7EC5A957);
+    int (*pommel)(int *) = find("sceSYSCON_Driver", "sceSyscon_driver", 0xE7E87741);
+    int v = 0;
+
+    m->tachyon = tachyon ? tachyon() : 0;
+    m->baryon = baryon && baryon(&v) >= 0 ? v : 0;
+    v = 0;
+    m->pommel = pommel && pommel(&v) >= 0 ? v : 0;
 }
 
 static void look(MemoryReport *m)
@@ -64,7 +77,13 @@ static void look(MemoryReport *m)
 int module_start(SceSize size, void *args)
 {
     if (size == sizeof(MemoryReport *))
-        look(*(MemoryReport **)args);
+    {
+        MemoryReport *m = *(MemoryReport **)args;
+
+        look(m);
+        if (m->wish)
+            chips(m);
+    }
     return 0;
 }
 

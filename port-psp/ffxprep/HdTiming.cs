@@ -1,14 +1,18 @@
 namespace FfxPrep;
 
-/// <summary>The remaster's movies (list "us") compared with those of the PAL discs by their pictures and sound (tools/compare_movies.py): whether they run in
+/// <summary>The remaster's movies (list "us") compared with those of the PAL discs and of International by their pictures and sound: whether they run in
 /// step from the first to the last picture, how many milliseconds the remaster's is later, and its number of pictures. Only those are used.
 /// The sound is the same to 0.1 ms from the beginning to the end in all 52; where the search for a picture found several places (slow scenes), pairs of
 /// pictures were compared by eye. In each of them the same recording of the sound begins 24.3 ms later; the conversion leaves these out.</summary>
 static class HdTiming
 {
-    /// <summary>All movies of a set together.</summary>
+    /// <summary>All movies together.</summary>
     public static double Seconds => Known.Values.Sum(k => k.Pictures) / 30.0;
     public const string SoundBefore = "0.02433"; // seconds
+
+    /// <summary>Those that can take the place of this disc's own.</summary>
+    public static Dictionary<int, (bool Same, int Cue, int Pictures)> For(string disc) =>
+        disc.StartsWith("SCES") || disc.StartsWith("SLUS") || disc == "SLPS_250.88" ? Known.Where(k => k.Value.Same).ToDictionary() : [];
 
     public static readonly Dictionary<int, (bool Same, int Cue, int Pictures)> Known = new()
     {

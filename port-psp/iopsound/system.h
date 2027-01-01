@@ -4,18 +4,20 @@
 #include "iops.h"
 
 #define SPU_RAM_LOW 0x5000u                       /* nothing below is ever used */
-#define SPU_RAM_HIGH (0x200000u - 0xade0u)        /* above: the second reverb area, which spu2.c keeps for itself */
+#define SPU_RAM_HIGH (0x200000u - 0xade0u)        /* above: the second reverb area, which spu2.c keeps for itself. IopsSizes.samples may end earlier */
 
 /* --- iops.c */
 extern const IopsHost *iop_host;
 extern Driver iop_drv;
-void iops_init(const IopsHost *host, Spu *spu);
+uint32_t iops_memory(const IopsSizes *size);      /* bytes for iops_init */
+void iops_init(const IopsHost *host, Spu *spu, const IopsSizes *size, uint8_t *memory);
 void iops_tick(void);                             /* one interrupt: in the render thread or, if os_remote(), on the other CPU */
 void iops_levels(const int *level);               /* the same: music, effects, voices, 0..256 */
 void iops_mix(int32_t *mix, int frames);          /* the same: adds the straight stream (a movie's sound) */
 void iops_after(void);                            /* render thread, when the other CPU is ready: what it had to say to the game and the loader */
 void iops_rpc(int function, const void *send, int sendSize, void *receive, int receiveSize);
 void iops_transfer(const void *data, uint32_t address, int size);
+void iops_shouts(uint32_t sector, uint32_t size);
 uint32_t iops_count(void);
 void iops_loader(void);                           /* loader thread: waits for one job and does it */
 void iops_usage(IopsStats *stats);

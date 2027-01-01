@@ -6,6 +6,7 @@
  * loose vertices get their places in each picture. */
 #include "gfx_int.h"
 #include "gfx_skin.h"
+#include "plan.h"
 #include <malloc.h>
 #include <math.h>
 #include <string.h>
@@ -20,12 +21,11 @@ _Static_assert(sizeof(RestBone) == 20 && sizeof(Envelope) == 12 && sizeof(ClothG
 
 enum { STILL, LOOSE, BONES = 122, BATCHES = 512, NEVER = 1 << 30 }; /* the first two of the table do not move: vertices without a bone, and those of the cloth */
 #define BONE_SIZE 128                       /* of ChrSlot, its matrix is at 64 */
-#define SKIN_BYTES (1400 << 10)             /* of all, with those of gfx_vu1.c */
 #define SKINS 64
 typedef struct { const SourceModel *key; float size; int corners; } Measure;
 static Skin *s_skins[SKINS];
 static Measure s_measures[256 + 7]; /* a model's place, and the seven behind it */
-int skin_bytes;
+int skin_bytes;                             /* with model_bytes of gfx_vu1.c up to plan.models */
 static struct { const char *key; uint32_t frame; } s_failed[64]; /* there may be memory for them later. frame 0: the GE can not move them */
 
 /* ---------------------------------------------------------------- how a model becomes a skin */
@@ -651,7 +651,7 @@ static int cut_parts(Work *w, const SourceModel *m)
                 }
                 w->bunches += k, r->hi = w->bunches, start = pieces;
             }
-            w->run[w->runs++] = (FigureRun){ p->flags, p->material, p->texture, w->bunches, w->bunches, 0 };
+            w->run[w->runs++] = (FigureRun){ p->flags, p->material, p->texture, 0, w->bunches, w->bunches, 0 };
         }
         for (b = blocks(p); next_block(&b); ) {
             SourceVertex *c = &w->corner[w->corners];
@@ -663,6 +663,7 @@ static int cut_parts(Work *w, const SourceModel *m)
                     return 0;
                 }
                 c[k].position = w->same ? w->same[c[k].position] : c[k].position;
+                run_reaches(&w->run[w->runs - 1], c[k].u, c[k].v);
             }
             if (!b.strips) {
                 for (k = 0; k + 2 < b.count; k += 3) { /* these turn the other way than the strips */
@@ -886,7 +887,11 @@ static Skin *make_skin(const Figure *f, const SourceFile *file, int model, int c
     }
     bytes = file->bones * sizeof *rest + BONES * sizeof *w.make.bone + corners * (sizeof *w.corner + sizeof *w.piece) + m->positions * sizeof *w.vertex + BATCHES * sizeof *w.bunch
           + m->parts * sizeof *w.run + (form ? m->positions * 4 + 1024 : 0) + 128;
-    if (bytes > 1200 << 10) {
+    if (bytes > 1200 << 10 || bytes > plan.vertices - (64 << 10)) {
+        return 0;
+    }
+    if (bytes + 16 > ge_most()) { /* another picture may have room */
+        s_noMemory = 1;
         return 0;
     }
     temporary = ge_vertices(bytes);
@@ -985,7 +990,7 @@ static Skin *make_skin(const Figure *f, const SourceFile *file, int model, int c
     }
     bytes = sizeof *s + w.runs * sizeof *s->run + 64 + w.make.bones * sizeof *s->bone + (hanging ? (w.make.bones + 1) * sizeof *s->kept : 0) + w.bunches * sizeof *s->batch + hanging * sizeof *s->hold
           + loose * 2 + looseCorners * 4 + words * 4 + 32 + vertices;
-    drop_skins(SKIN_BYTES - bytes - model_bytes);
+    drop_skins(plan.models - bytes - model_bytes);
     s = memalign(64, bytes);
     if (!s) {
         drop_skins(0), drop_models(0);

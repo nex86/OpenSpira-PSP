@@ -97,12 +97,19 @@ static class Tools
             to.Write(b, 0, n);
     }
 
-    /// <summary>Runs a helper. feed writes to its input; line gets the lines of its output. Throws with its last messages when it fails.</summary>
-    public static void Run(string program, IEnumerable<string> arguments, Action<Stream>? feed, Action<string>? line, CancellationToken stop)
+    /// <summary>Sony's encoder for ATRAC3plus, only for PMF files. It cannot be given away with this program: the user puts at3tool.exe and the msvcr71.dll that it
+    /// needs into the folder "at3tool" next to it. Null: not there.</summary>
+    public static string? At3Folder => Places().FirstOrDefault(p => File.Exists(Path.Combine(p, "at3tool.exe")) && File.Exists(Path.Combine(p, "msvcr71.dll")));
+    static IEnumerable<string> Places() => [At3ForTest ?? Path.Combine(AppContext.BaseDirectory, "at3tool"), AppContext.BaseDirectory];
+    public static string? At3ForTest;
+    public static string At3Missing => $"PMF movies need at3tool.exe and msvcr71.dll in {Path.Combine(AppContext.BaseDirectory, "at3tool")}. They are not a part of this program. MP4 works without them.";
+
+    /// <summary>Runs a helper: one of FFmpeg's, or a path without ".exe". line gets the lines of its output. Throws with its last messages when it fails.</summary>
+    public static void Run(string program, IEnumerable<string> arguments, Action<string>? line, CancellationToken stop, string? at = null)
     {
         var start = new ProcessStartInfo(Path.Combine(folder, program + ".exe"), arguments)
         {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true, RedirectStandardInput = feed != null,
+            WorkingDirectory = at ?? "", UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true,
             StandardErrorEncoding = Encoding.UTF8, StandardOutputEncoding = Encoding.UTF8,
         };
         using var p = Process.Start(start) ?? throw new IOException($"{program} does not start");
@@ -123,17 +130,10 @@ static class Tools
         p.BeginOutputReadLine();
         Files.Try(() => p.PriorityClass = ProcessPriorityClass.BelowNormal);
         using var kill = stop.Register(() => { try { p.Kill(true); } catch (InvalidOperationException) { } });
-        if (feed != null)
-            try
-            {
-                using var to = p.StandardInput.BaseStream;
-                feed(to);
-            }
-            catch (IOException) { } // it ended early: the messages below say why
         p.WaitForExit();
         stop.ThrowIfCancellationRequested();
         if (p.ExitCode != 0)
             lock (errors)
-                throw new IOException($"{program}: {string.Join(" / ", errors)}");
+                throw new IOException($"{Path.GetFileName(program)}: {string.Join(" / ", errors)}");
     }
 }

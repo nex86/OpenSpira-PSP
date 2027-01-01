@@ -5,7 +5,7 @@
 #define PSP_BIN_PICTURE 0x54434950 /* "PICT": 256 colors in the order of the GS, 272 lines of 512 bytes, of which 480 are seen */
 #define PSP_BIN_PAGE 0x45474150 /* "PAGE": 272 lines of 512 bytes, for the map of the world (key 121700) with the colors in front; key = disc group, file, sheet */
 
-extern int psp_bin_on;                      /* the option "Use PSP optimized assets" */
+extern int psp_bin_on;                      /* the option "Use PSP adapted graphics" */
 
 int psp_bin_open(const char *folder);       /* reads its list; the file is open only while something is read. Returns the number of entries */
 int psp_bin_count(void);

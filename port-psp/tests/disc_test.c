@@ -314,6 +314,56 @@ static void data_fault_test(void)
     unlink(in_dir("INDEX.TXT"));
 }
 
+/* PSP_OPTIMIZED.BIN: its sectors take the place of the disc's, all others stay; each wrong bit in its head or list switches it off as a whole */
+static void optimized_test(void)
+{
+    static const uint32_t list[3][3] = { { 505, 3, 1 }, { 508, 1, 4 }, { 1000, 2, 5 } };
+    static uint8_t file[7 * SECTOR], b[600 * SECTOR], want[1201 * SECTOR];
+    uint32_t *head = (uint32_t *)(file + 24);
+    int i, at, size;
+
+    good_data();
+    memcpy(want, s_art, sizeof want);
+    memcpy(file, "OPSOPT 1SCES-50490", 18);
+    memcpy(file + 40, list, sizeof list);
+    head[0] = 1000, head[1] = 3, head[2] = 7, head[3] = crc(0, (const uint8_t *)list, sizeof list);
+    for (i = SECTOR; i < 7 * SECTOR; i++)
+        file[i] = i * 7 ^ i >> 8;
+    for (i = 0; i < 3; i++)
+        memcpy(want + list[i][0] * SECTOR, file + list[i][2] * SECTOR, list[i][1] * SECTOR);
+    CHECK(!disc_open(s_dir) && !disc_optimized(s_dir, "SCES-50490", 1), "there is no such file");
+    save("PSP_OPTIMIZED.BIN", file, sizeof file);
+    CHECK(disc_optimized(s_dir, "SCES-50490", 0) == 1000, "looked at");
+    CHECK(!disc_read(505, 1, b) && !memcmp(b, s_art + 505 * SECTOR, SECTOR), "it is used without being switched on");
+    CHECK(disc_optimized(s_dir, "SCES-50490", 1) == 1000, "switched on");
+    for (i = 0; i < 20000; i++) {
+        at = 500 * SECTOR + i * 7919 % (12 * SECTOR), size = i * 104729 % (6 * SECTOR) + 1;
+        if (i & 1)
+            at += 494 * SECTOR; /* over the border of two files, too */
+        if (at / SECTOR >= 994 && at + size > 1006 * SECTOR)
+            continue;
+        CHECK((at / SECTOR >= 900 && at < 1000 * SECTOR) || (disc_pread(at, b, size) == size && !memcmp(b, want + at, size)), "bytes %d %d", at, size);
+    }
+    CHECK(!disc_read(500, 400, b) && !memcmp(b, want + 500 * SECTOR, 400 * SECTOR), "a long read over all of them");
+    CHECK(!disc_optimized(s_dir, "SCES-50492", 1), "of another disc");
+    for (i = 0; i < (40 + (int)sizeof list) * 8; i++) {
+        const int form = i / 8 >= 24 && i / 8 < 28, tail = i / 8 >= 19 && i / 8 < 24; /* for which PSP; behind the end of the disc's name */
+
+        file[i / 8] ^= 1 << i % 8;
+        save("PSP_OPTIMIZED.BIN", file, sizeof file);
+        file[i / 8] ^= 1 << i % 8;
+        CHECK(form || tail || !disc_optimized(s_dir, "SCES-50490", 1), "wrong bit %d is not noticed", i);
+    }
+    save("PSP_OPTIMIZED.BIN", file, sizeof file - 1);
+    CHECK(!disc_optimized(s_dir, "SCES-50490", 1) && !disc_read(505, 1, b) && !memcmp(b, s_art + 505 * SECTOR, SECTOR), "cut off");
+    disc_close();
+    unlink(in_dir("PSP_OPTIMIZED.BIN"));
+    for (i = 0; i < DATA_FILES; i++)
+        unlink(in_dir(data_files[i].name));
+    unlink(in_dir("INDEX.TXT"));
+    puts("  PSP_OPTIMIZED.BIN");
+}
+
 /* the real disc: a read is the image's, or it touches the sectors before the game's files, of which only a part was taken */
 static void data_test(const char *image, const char *folder)
 {
@@ -415,6 +465,7 @@ int main(int argc, char **argv)
         make_image();
         folder_test();
         data_fault_test();
+        optimized_test();
     } else if (argc == 4 && !strcmp(argv[1], "data")) {
         data_test(argv[2], argv[3]);
     } else {

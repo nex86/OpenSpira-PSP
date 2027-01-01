@@ -46,4 +46,23 @@ static inline unsigned number(const SourceVertex *v, int normal) /* in the table
 }
 
 /* What the port makes of parts that only differ in being strips or not */
-typedef struct { uint8_t flags, material, texture; uint16_t lo, hi; const uint32_t *list; } FigureRun; /* it has the vertices lo to hi - 1 */
+typedef struct { uint8_t flags, material, texture, reach; uint16_t lo, hi; const uint32_t *list; } FigureRun; /* it has the vertices lo to hi - 1 */
+
+/* reach: how large a texture must be that has all places of the run, as TW | TH << 4; 15 = also places before its begin. Such a run needs no texture that
+ * repeats; else the GE's filter would bring the other side of the texture into a face that ends at its border. */
+static inline int reach_of(int place)
+{
+    int k = 0;
+
+    while (k < 15 && (place < 0 || place > 16 << k)) {
+        k++;
+    }
+    return k;
+}
+
+static inline void run_reaches(FigureRun *r, int u, int v)
+{
+    const int a = reach_of(u), b = reach_of(v);
+
+    r->reach = ((r->reach & 15) > a ? r->reach & 15 : a) | (r->reach >> 4 > b ? r->reach >> 4 : b) << 4;
+}

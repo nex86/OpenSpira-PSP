@@ -27,7 +27,27 @@ sealed class Destination(string root)
         return wanted;
     }
 
-    public string Movies(string set) => Path.Combine(Root, "MOVIES", set);
+    /// <summary>SCES-50490 for SCES_504.90: the name of a disc's folders.</summary>
+    public static string Serial(string disc) => disc.Replace(".", "").Replace('_', '-');
+
+    /// <summary>The cameras of each disc, and below HD the converted movies: SHARED, with its index.txt.</summary>
+    public string MoviesRoot => Path.Combine(Gamedata, "movies");
+    public string HdRoot => Path.Combine(MoviesRoot, "HD");
+    public string Movies(string place) => Path.Combine(HdRoot, place);
+
+    /// <summary>Where versions before 0.1.9 put them: MOVIES\HD\SCES-50490, up to 0.1.5 MOVIES\HD.</summary>
+    public string OldRoot => Path.Combine(Root, "MOVIES");
+    public List<string> OldMovies(string disc) =>
+        [.. Folders(Path.Combine(OldRoot, "HD")).OrderByDescending(f => Path.GetFileName(f).Equals(Serial(disc), StringComparison.OrdinalIgnoreCase)).ThenBy(f => f), Path.Combine(OldRoot, "HD")];
+
+    /// <summary>A sentence about the disc's movies as MP4, which earlier versions made, or null. They are the user's: nothing here touches them.</summary>
+    public string? Unused()
+    {
+        var there = new[] { Path.Combine(MoviesRoot, "PS2"), Path.Combine(OldRoot, "PS2") }.Where(Directory.Exists)
+            .Select(f => (Folder: f, Files: Directory.GetFiles(f, "*", SearchOption.AllDirectories))).Where(f => f.Files.Any(n => n.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))).ToList();
+        return there.Count == 0 ? null
+            : $"The PS2 movies converted to MP4 in {string.Join(" and ", there.Select(f => f.Folder))} ({Plan.Text(there.Sum(f => f.Files.Sum(n => new FileInfo(n).Length)))}) are not used by OpenSpira any more and can be deleted by hand.";
+    }
 
     const string Own = "OPENSPIRA";
 

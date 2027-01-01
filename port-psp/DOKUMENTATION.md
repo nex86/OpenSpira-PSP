@@ -1,6 +1,6 @@
 # OpenSpira für die PSP – Dokumentation
 
-Stand: 30.12.2026, Version 0.1.5 (Entwicklungsstand)
+Stand: 01.01.2027, Version 0.1.1.27 (Entwicklungsstand; neuer als 0.1.14, `ffxprep.exe` vergleicht den Zeitpunkt des Baus, nicht die Nummer)
 
 Diese Datei erklärt den Port als Ganzes: was er ist, was läuft, wie er aufgebaut ist, wie man ihn baut und testet und womit es weitergeht.
 Einzelheiten und Prüfergebnisse stehen in `STATUS.md`, der Testplan für die echte PSP in `HARDWARE_TEST.md`.
@@ -16,8 +16,8 @@ OpenSpira für die PSP ist ein nativer Port von Final Fantasy X (PlayStation 2) 
   verschieden ist, steht in der Tabelle in `src/region.c`.
 - Die beiden europäischen Discs teilen sich ein Programm, USA und International haben je ein eigenes, weil Adressen, Tabellen und Teile des Spielcodes anders sind.
   `boot/boot.c` lädt das zur gewählten Disc passende; der Launcher startet bei einem Wechsel neu.
-- International hat alle Texte zweimal. Welche Sprache gilt, legt der Launcher fest (GAME > „Language“, `port_english`); die Frage beim neuen Spiel entfällt
-  (`game/src/game/port_language.c`), geladene Saves bekommen die gewählte Sprache.
+- International hat alle Texte zweimal. Welche Sprache gilt, legt der Launcher fest (GAME > „Language“, `port_english`) oder im Spiel die Zeile „Language“ der Seite Config,
+  ohne Neustart; die Frage beim neuen Spiel entfällt (`game/src/game/port_language.c`), geladene Saves bekommen die gewählte Sprache.
 
 ## 2. Stand auf einen Blick
 
@@ -27,10 +27,10 @@ OpenSpira für die PSP ist ein nativer Port von Final Fantasy X (PlayStation 2) 
 | Tempo auf der PSP, 333 MHz | die meisten gemessenen Räume 27–30 Bilder/s, Lagerfeuer 25; einzelne Stellen darunter (Abschnitt 7) |
 | Räume | alle Räume mit Daten auf der Disc von 16 bis 401 im Emulator besucht |
 | Kämpfe | alle Kampfszenen 0–449 laufen im Emulator, dazu Beschwörungen und die Overdrives aller sieben Figuren |
-| Filme | Originalfilme der Disc mit Ton; umgewandelte Filme bisher nur im Emulator |
+| Filme | Originalfilme der Disc mit Ton; HD-Filme (MP4, wahlweise PMF) mit dem Decoder der Firmware |
 | Spielstände | Memory Card (99 Plätze), Raw (500), PSP-Savedata (999) mit Autosave; byte-gleich mit PS2, PCSX2 und OpenSpira für Windows. Im Launcher, Seite TOOLS: Umwandeln zwischen PSP-Saves und Memory Cards, Kopieren zwischen Karten, Löschen |
 | Vollständigkeit | alle Funktionen des Spiels und alle 584 Programme der Kampfeffekte sind übersetzt oder ersetzt (`tools/check_complete.sh`) |
-| Nicht auf der PSP geprüft | Speichern und Autosave, umgewandelte Filme, Standby, Takte über 333 MHz |
+| Nicht auf der PSP geprüft | Speichern und Autosave, HD-Filme ganz bis zum Ende, Standby |
 
 ## 3. Wie die Arbeit auf die PSP verteilt ist
 
@@ -80,7 +80,7 @@ Die PS2 rechnet Positionen, Richtungen und Farben auf VU0 und VU1. Auf der PSP �
 ## 4. Aufbau
 
 ```
-eigene Disc (ISO) ── ffxprep.exe (PC) ──> Memory Stick: gamedata/, MOVIES/
+eigene Disc (ISO) ── ffxprep.exe (PC) ──> Memory Stick: gamedata/, gamedata/movies/
                                                │
 Decomp (MIT) ── prepare_decomp.py ──> angepasster Spielcode ─┐
 game/ (Änderungen des Ports) ────────────────┘              ├─ psp-gcc ──> OpenSpira.prx, data/overlays.bin (UK, Deutschland)
@@ -96,9 +96,9 @@ src/ (ersetzt die PS2-Hardware) ────────────────
 | `gen/` | erzeugte Tabellen mit Adressen und Zeigern der PS2-Programmdatei; nur Adressen, keine Spieldaten |
 | `iopsound/` | der Ton: Programm des PS2-Klangprozessors, rechnet auf der Media Engine. Seine Tabellen berechnet `tools/sound_tables.py` beim Bauen; zwei kommen von der Disc des Spielers (`irx.h`) |
 | `boot/` | `EBOOT.PBP`: prüft den Speicher und lädt das eigentliche Programm |
-| `crash/`, `profiler/`, `usblink/`, `mefirm/`, `clock/` | kleine Kernelmodule: Absturzbericht, Zeitmessung, USB, Übergabe der Media Engine, Takt |
+| `crash/`, `profiler/`, `usblink/`, `mefirm/` | kleine Kernelmodule: Absturzbericht, Zeitmessung, USB, Übergabe der Media Engine |
 | `freecam/` | die freie Kamera, ein kleines Modul, das nur geladen ist, solange sie an ist |
-| `check/` | „OpenSpira Check“: sucht den Grund, wenn das Programm nicht startet |
+| `check/` | „PSP memory check“: eigene App mit der Liste aller Module und Plugins und den Angaben zur PSP (`summarize.txt`); sucht auch den Grund, wenn das Programm nicht startet |
 | `ffxprep/` | „OpenSpira PSP Gamedata Prepare Tool“ für Windows (C#), mit Debug-Monitor |
 | `tools/` | Bauen, Verpacken, Testen, Auswerten |
 | `tests/`, `test/` | Prüfungen auf dem PC, im Emulator und auf der PSP |
@@ -110,15 +110,16 @@ src/ (ersetzt die PS2-Hardware) ────────────────
 |---|---|
 | `psp_main.c`, `psp_thread.c` | Start, Dateien, Threads, Zeit |
 | `paths.h`, `paths.c` | alle Namen im Programmordner an einer Stelle; findet die Ordner des Spielers in jeder Schreibweise |
-| `ee_sdk.c`, `ee_mem.c` | Systembibliothek der PS2; der Speicher des PS2-Programms mit umgerechneten Zeigern |
+| `ee_sdk.c`, `ee_mem.c` | Systembibliothek der PS2; der Speicher des PS2-Programms mit umgerechneten Zeigern: Variablen und fester Arbeitsbereich im Programm, der Heap (17 MB) erst beim Start angefordert (`ee_memory`), Umrechnung mit `ee_ps2`/`ee_host` |
 | `gfx.c` | liest die Grafikpakete des Spiels (DMA, VIF, GIF) und zeichnet 2D und Effekte |
 | `gfx_vu1.c` | die beiden VU1-Programme: Figuren und Landschaften |
 | `gfx_mem.c` | Grafikspeicher der PS2, Übertragungen, Texturen |
 | `gfx_ge.c` | die Grafikeinheit der PSP |
 | `region.c` | die unterstützten Discs und was bei ihnen verschieden ist |
+| `ulv.c` | nur PSP-1000: Umgehung des Prozessorfehlers mit `ulv.q` |
 | `overlay.c` | Programme der Kampfeffekte aus `data/overlays.bin` (`usa.bin`, `international.bin`) |
 | `snd.c` | Verbindung zum Klangmodul; holt ihm beim Start zwei Tabellen von der Disc |
-| `movie*.c` | Originalfilme (IPU) und umgewandelte Filme (MP4) |
+| `movie*.c` | Originalfilme (IPU) und HD-Filme (MP4: `movie_mp4.c`, PMF: `movie_pmf.c`) |
 | `disc.c` | liest die aufbereiteten Spieldaten |
 | `mc.c`, `savedata.c`, `picture.c` | Memory Cards, PSP-Spielstände, Vorschaubild |
 | `launcher.c`, `options.c`, `ui.c`, `dialog.c` | Launcher, Einstellungen, Menüs, Systemdialoge |
@@ -138,11 +139,13 @@ Die ersten Zeilen jeder Datei erklären, was sie tut. Kommentare im Code sind en
 | `data/overlays.bin` | Programme der Kampfeffekte. **Muss vom selben Bau sein wie `OpenSpira.prx`**; das Programm prüft das jetzt gleich beim Start |
 | `data/usa.prx`, `usa.bin`, `data/international.prx`, `international.bin` | dasselbe für SLUS-20312 und SLPS-25088; nur nötig, wenn die Disc benutzt wird |
 | `modules/iopsound.prx`, `meboot.prx`, `mefirm.prx` | Ton und Media Engine |
-| `modules/crash.prx`, `profiler.prx`, `usblink.prx`, `clock.prx` | Absturzbericht, Zeitmessung, USB, Takt |
+| `modules/crash.prx`, `profiler.prx`, `usblink.prx` | Absturzbericht, Zeitmessung, USB |
 | `modules/freecam.prx` | freie Kamera (nur geladen, solange sie an ist) |
 | `VERSION.TXT` | Liste der Programmdateien mit Größe und SHA-256 (Fassung 2, mit Ordnern) |
-| `gamedata/`, `MOVIES/` | Spieldaten und Filme, von `ffxprep.exe` aus der eigenen Disc gemacht |
+| `gamedata/`, `gamedata/movies/` | Spieldaten je Disc und Filme für alle Discs, von `ffxprep.exe` aus der eigenen Disc gemacht |
 | `gamedata/<Disc>/PSP.BIN` | Titelbild, Logos, Weltkarte, Hilfe- und Arenaseiten der eigenen Disc, für 480 × 272 umgerechnet, dazu die drei Tastenseiten mit einer PSP statt des PS2-Controllers (3,2 MB, 24 Einträge), ebenfalls von `ffxprep.exe`. Nie in einem Paket |
+| `gamedata/<Disc>/PSP_OPTIMIZED.BIN` | Figuren der eigenen Disc mit kleineren Texturen (PAL-UK 102 MB), von `ffxprep.exe`, Häkchen „Optimize assets for PSP (required for PSP-1000)“; benutzt mit der Option „Use PSP optimized assets“; mit ihr hält das Programm auch die großen Texturen von Karten und Effekten nur halb so breit und hoch. Nie in einem Paket |
+| `swap.bin` | nur auf einer PSP-1000 (12 MB, legt das Programm selbst an): selten gebrauchter Speicher und der Inhalt während des Standby. Kann gelöscht werden, wenn das Spiel nicht läuft. Nie in einem Paket |
 | `config/settings.ini`, `config/debug.cfg` | Einstellungen; Testzeilen, nur zum Entwickeln, in keinem Paket |
 | `saves/`, `memorycards/` | Spielstände |
 | `logs/` | `startup.log`, `crash.log`, `hang.log`, `openspira.log`, `record_1.log` …, `profile_1.csv` …, `benchmark.log`, `test.log` |
@@ -167,7 +170,7 @@ Einen Decomp aus Git nimmt der Bau ebenso; er muss auf der Revision in `decomp.r
 | Ziel | Ergebnis |
 |---|---|
 | `make` | das Programm mit allen Modulen |
-| `make check` | „OpenSpira Check“ |
+| `make check` | „PSP memory check“ |
 | `make vfpu-test` | Vergleich der Figurenberechnung (VFPU) mit C, eigenes PSP-Programm |
 | `make crash-test` | Prüfung des Befehls-Dekoders im Absturzmodul |
 | `make test-disc`, `make test-usb` | Prüfungen auf dem PC |
@@ -189,7 +192,7 @@ Ein vollständiges Paket macht `tools/package.py`, diese Quellcode-ZIP macht `to
 ## 6. Installieren und spielen
 
 1. `ffxprep.exe` starten, eigenes ISO und Memory Stick wählen, „Start“. Der Ordner `OPENSPIRA` muss neben `ffxprep.exe` liegen.
-2. Auf der PSP: Spiel > Memory Stick > OpenSpira. Beim ersten Start fragt eine Einrichtung in fünf Schritten nach dem Nötigsten.
+2. Auf der PSP: Spiel > Memory Stick > OpenSpira. Beim ersten Start kommt zuerst die Speicherliste, dann eine Einrichtung in sieben Schritten.
 
 Steuerung: Nub oder Steuerkreuz bewegen, L/R = L1/R1, Select + L/R = L2/R2, **L halten + Start = Menü von OpenSpira** (auch: Hauptmenü > Config, letzte Zeile). L beim Start halten öffnet den Launcher.
 Alle weiteren Tasten, Booster und Einstellungen: `STATUS.md`, Abschnitt „Einstellungen, Tasten, Booster“.
@@ -246,6 +249,7 @@ mit den damaligen Voreinstellungen (LOD „Medium“).
 Beschwörungen: Valefor 29–30, Ifrit und Ixion mindestens 24, Shiva 28–30 mit kurzen Einbrüchen bis 18, Bahamut mindestens 24, Anima 22–25. Yojimbo und Magus sind nicht gemessen.
 
 Der umgebaute PPSSPP (`psp3000-timing`) trifft diese Werte in den verglichenen Räumen auf etwa 5–10 %. Seine Zahlen sind Schätzungen und stehen überall als „Emulator“ da.
+Bis zum 31.12.2026 kannte sein Zeitmodell die verkleinerten Fassungen der Texturen nicht und gab dem Grafikchip in Räumen mit viel Landschaft viel zu viel Zeit (Raum 105: 40,8 statt 14,8 ms).
 
 ## 8. Was man über die PSP wissen muss
 
@@ -254,7 +258,9 @@ Der umgebaute PPSSPP (`psp3000-timing`) trifft diese Werte in den verglichenen R
 - Die GE liest Knochen und Eckpunkte erst später als die CPU sie schreibt: Wer sie zu früh überschreibt, bringt sie zum Stehen (`ge_wait`).
 - **Der Emulator verzeiht, was die PSP nicht verzeiht:** Adressen ab `0x80000000`, falsch ausgerichtete Zugriffe, mehr als zehn offene Dateien, Module mit einem
   Abschnitt über 32 MB.
-- Die PSP-2000/3000 hat 64 MB, für das Programm bleiben etwa 52. Die PSP-1000 hat zu wenig und wird nicht unterstützt.
+- Die PSP-2000/3000 hat 64 MB, für das Programm bleiben etwa 52. Die PSP-1000 hat davon 24 MB und 4 MB, die das System verleiht. Dort lädt das Programm vieles erst bei Bedarf und lagert
+  selten Gebrauchtes nach `swap.bin` aus; wie, steht in `STATUS.md`, „PSP-1000“.
+- Die PSP-1000 hat einen Fehler, den kein anderes Modell und kein Emulator hat: `ulv.q` zerstört ein FPU-Register. `src/ulv.c` ändert dort beim Start das Programm im Speicher, `tools/check_ulv.py` prüft jeden Bau.
 - 4 MB Grafikspeicher (`crash.prx` schaltet die zweiten 2 MB frei): zwei bis drei Bilder, Tiefe, Effekte, rund 1,6 MB für Texturen.
 - Landschaftstexturen sind oft Ausschnitte (CLAMP des GS, Modus 2) eines gemeinsamen Puffers, in dem auch bewegte Texturen liegen. Umgewandelt wird nur der
   Ausschnitt (`region_clamp` in `gfx_mem.c`), sonst wird jeder mit der bewegten zusammen neu gemacht (Raum 191 im Emulator: 45,2 statt 28,2 ms je Bild).
@@ -273,7 +279,7 @@ Der umgebaute PPSSPP (`psp3000-timing`) trifft diese Werte in den verglichenen R
 
 1. **Grafikfehler:** Liste am Ende von `STATUS.md`, große zuerst.
 2. **Tempo:** Räume und Kämpfe über 33 ms (`STATUS.md`, „Tempo“).
-3. **Auf der PSP prüfen, was dort nie lief:** `HARDWARE_TEST.md`. Vor allem Speichern und Autosave, umgewandelte Filme, Standby und Taktwechsel, 25 Bilder/s.
+3. **Auf der PSP prüfen, was dort nie lief:** `HARDWARE_TEST.md`. Vor allem Speichern und Autosave, HD-Filme, Standby und Taktwechsel, 25 Bilder/s.
 4. Spielbarkeit: einzelne Kampfbefehle (`STATUS.md`, „Offen: Spielbarkeit“).
 
 **Wieder einsteigen:** diese Datei und `STATUS.md` lesen, mit `make` bauen, Lagerfeuer (349), Raum 243, Raum 69 und einen Kampf im Emulator ansehen. Nach jeder

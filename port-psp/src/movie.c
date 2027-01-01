@@ -13,7 +13,7 @@
 #define HALF_FRAME (RATE / 50)          /* of the game: a picture comes with the frame that is nearest to its time */
 
 enum { FREE, WAITING, DECODING, DONE };
-typedef struct { uint8_t *planes; const uint8_t *chunk, *reference; int number, state, width; } Picture;
+typedef struct { uint8_t *planes; const uint8_t *chunk, *reference; int number, state, width, mixed; } Picture;
 
 static Picture s_picture[PICTURES];
 static Picture *s_shown, *s_reference;  /* s_reference: the last intra picture, also one that waits */
@@ -22,7 +22,7 @@ static const uint8_t *s_intra, *s_inter, *s_matrix; /* s_matrix: the one that th
 static int s_lock, s_work, s_done;      /* semaphores: this file's variables, a job for the decoder, the end of a job */
 static SceUID s_decoder;
 static struct { IpuStream *stream; const uint8_t *intra; int width, height, format, result; void *out; } s_tiles;
-static struct { int decoded, late, bad; uint32_t time, longest; } s_stats;
+static struct { int decoded, mixed, late, bad; uint32_t time, longest; } s_stats;
 
 static int16_t *s_ring;                 /* BLOCKS blocks; block n is in the place n % BLOCKS */
 static int s_block[BLOCKS], s_nextBlock, s_blockFrames, s_volume;
@@ -79,12 +79,14 @@ static int decoder(SceSize size, void *args)
             matrices(s_intra, s_inter);
             start = host_time_us();
             bad = ipu_picture(p->chunk, p->reference, p->planes);
+            p->mixed = ipu_mixed(p->planes, p->width, s_height);
             sceKernelDcacheWritebackRange(p->planes, IPU_PICTURE_BYTES(p->width, s_height));
             start = host_time_us() - start;
             if (bad && s_stats.bad++ < 8) {
                 host_log("movie: picture %d has a wrong code\n", p->number);
             }
             s_stats.decoded++;
+            s_stats.mixed += p->mixed;
             s_stats.time += start;
             s_stats.longest = start > s_stats.longest ? start : s_stats.longest;
             p->state = DONE;
@@ -170,6 +172,7 @@ void movie_memory(uint8_t *start, uint8_t *end, int width, int height, int block
     }
     s_pictures = i;
     s_height = height;
+    host_log("movie: %d x %d, sound from %x, pictures from %x: %d of %d KB, %d KB left\n", width, height, (unsigned)(uintptr_t)s_ring - (unsigned)ee_host(0x1B00000), (unsigned)((uintptr_t)start - i * bytes) - (unsigned)ee_host(0x1B00000), i, bytes >> 10, (int)(end - start) >> 10);
 }
 
 static int heard(void);
@@ -329,7 +332,7 @@ void movie_background(const IpuStream *chunk, int number, const uint8_t *intra, 
             tiles_done();
         }
     }
-    movie_draw_planes(planes + (s_back.shown ? s_back.place ^ 1 : s_back.place) * bytes, width, height, 1);
+    movie_draw_planes(planes + (s_back.shown ? s_back.place ^ 1 : s_back.place) * bytes, width, height, PLANES_WIDE);
 }
 
 /* its memory is about to be used for something else */
@@ -489,7 +492,7 @@ void movie_close(void)
     movie_file_end();
     forget_pictures();
     if (s_stats.decoded) {
-        host_log("movie: %d pictures, %d too late, %d with wrong codes, %u us each, %u at most\n", s_stats.decoded, s_stats.late, s_stats.bad,
+        host_log("movie: %d pictures, %d of two moments, %d too late, %d with wrong codes, %u us each, %u at most\n", s_stats.decoded, s_stats.mixed, s_stats.late, s_stats.bad,
                  (unsigned)(s_stats.time / s_stats.decoded), (unsigned)s_stats.longest);
     }
     s_stats.decoded = 0;
@@ -520,12 +523,12 @@ static void color_tables(void)
     sceKernelDcacheWritebackRange(s_colors, sizeof s_colors);
 }
 
-void movie_draw_planes(const uint8_t *planes, int width, int height, int wide)
+void movie_draw_planes(const uint8_t *planes, int width, int height, int how)
 {
     if (!s_colors[LUMA][255]) {
         color_tables();
     }
-    gfx_planes(planes, width, height, s_colors, wide);
+    gfx_planes(planes, width, height, s_colors, how);
 }
 
 void movie_draw(void)
@@ -558,6 +561,6 @@ void movie_draw(void)
         host_sema_wait(s_done); /* the first one */
     }
     if (best) {
-        movie_draw_planes(best->planes, best->width, s_height, 0);
+        movie_draw_planes(best->planes, best->width, s_height, best->mixed ? PLANES_MIXED : 0);
     }
 }

@@ -24,4 +24,4 @@ int port_menu_disc(struct menu_disc *d);                /* 0: not loaded yet */
 int port_colors_corners(unsigned to[4]);
 extern int port_quiet;                  /* 1: in the game's pause, which has made the effects and the speech silent itself (patches.py, snd_status.c) */
 extern volatile int port_menu_closed;   /* counts how often the port's menu was open: the page Config reads its rows again */
-void pad_menu_request(void);            /* src/pad.c: it opens after the next picture, as with L + START */
+void pad_menu_request(int first);       /* src/pad.c: it opens after the next picture, as with L + START; first: on its first page */

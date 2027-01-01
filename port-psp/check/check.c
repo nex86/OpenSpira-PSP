@@ -1,14 +1,18 @@
-/* "OpenSpira Check": a small program of its own for a PSP on which OpenSpira does not start. It looks at the system, compares OpenSpira's files with
- * VERSION.TXT, loads each module without starting it, shows who has the memory (MEMORY.PRX) and what the player can change about it, and writes all of it with the logs that OpenSpira left into one file, REPORT.TXT beside its
- * EBOOT.PBP. Then it can start OpenSpira without the XMB: if the system refuses, it shows the error number, and OpenSpira writes each step
- * of its start to logs/startup.log, which the next run of this program puts into the report.
- * The report has no game data, saves, names or addresses. Each line is on the memory stick before the next step begins. */
+/* "PSP memory check": a small program of its own that comes with OpenSpira. It lists what the PSP is and who has its memory (MEMORY.PRX): the plugins, the
+ * custom firmware and the system's modules, what is left for programs, and what the player can switch off. All of it goes to summarize.txt next to the
+ * EBOOT.PBP. Nothing on the PSP is changed.
+ * With X it also looks for the reason when OpenSpira does not start: it compares OpenSpira's files with VERSION.TXT, loads each module without starting it
+ * and adds the logs that OpenSpira left. Then it can start OpenSpira without the XMB: if the system refuses, it shows the error number, and OpenSpira writes
+ * each step of its start to logs/startup.log, which the next check puts into summarize.txt.
+ * The file has no game data, saves, names, serial numbers or addresses of the player. In the check each line is on the memory stick before the next step. */
 #include <kubridge.h>
 #include <pspctrl.h>
 #include <pspdebug.h>
 #include <pspkernel.h>
 #include <psploadexec_kernel.h>
 #include <psppower.h>
+#include <psprtc.h>
+#include <psputility.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -17,7 +21,10 @@
 #include <strings.h>
 #include <systemctrl.h>
 #include <systemctrl_se.h>
-#include "memory.h"
+#define INVENTORY_CHIPS
+#include "../src/inventory.h"
+#include "../src/inventory_text.h"
+#include "../src/need.h"
 #include "../src/paths.h"
 
 PSP_MODULE_INFO("OpenSpiraCheck", PSP_MODULE_USER, 1, 0);
@@ -27,17 +34,40 @@ PSP_HEAP_SIZE_KB(512);
 #define RECORDING "debugging=stick\r\n" /* a debug.cfg with nothing else is this program's own */
 
 static char s_report[256], s_places[4][160];
-static int s_placeCount, s_faults;
+static int s_placeCount, s_faults, s_unsaved;
 static uint8_t s_buffer[128 * 1024] __attribute__((aligned(64)));
 
-static void save(const void *data, int size)
+/* While the list is made its lines are collected: to open the file for each one takes seconds */
+static char s_held[8192];
+static int s_hold, s_heldSize;
+
+static void put(const void *data, int size)
 {
     int fd = sceIoOpen(s_report, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
 
-    if (fd >= 0) {
-        sceIoWrite(fd, data, size);
+    if (fd < 0 || sceIoWrite(fd, data, size) != size)
+        s_unsaved = 1;
+    if (fd >= 0)
         sceIoClose(fd);
+}
+
+static void flush(void)
+{
+    if (s_heldSize)
+        put(s_held, s_heldSize);
+    s_heldSize = 0;
+}
+
+static void save(const void *data, int size)
+{
+    if (!s_hold) {
+        put(data, size);
+        return;
     }
+    if (s_heldSize + size > (int)sizeof s_held)
+        flush();
+    memcpy(s_held + s_heldSize, data, size); /* a line has at most 600 bytes */
+    s_heldSize += size;
 }
 
 static void note(const char *format, ...) /* only in the report */
@@ -215,32 +245,109 @@ static void list(const char *folder, int depth) /* names and sizes */
     sceIoDclose(d);
 }
 
+/* --- the list: each row is on the screen and in the file --- */
+
+enum { COLUMNS = 67, ROWS = 420, SHOWN = 33 };
+#define WHITE 0xffffff
+#define GREY 0xa8a8a8
+#define GOLD 0x4fc8ff /* blue, green, red */
+#define GREEN 0x60e060
+#define RED 0x6060ff
+#define BAR 0x502810
+
+typedef struct { uint32_t color; char text[COLUMNS + 1]; } Row;
+static Row s_row[ROWS];
+static int s_rows;
+
+static void row(uint32_t color, const char *format, ...)
+{
+    char text[200];
+    va_list a;
+
+    va_start(a, format);
+    vsnprintf(text, sizeof text, format, a);
+    va_end(a);
+    note("%s\r\n", text); /* all of it, also what is too long for the screen */
+    if (s_rows < ROWS) {
+        s_row[s_rows].color = color;
+        snprintf(s_row[s_rows++].text, COLUMNS + 1, "%s", text);
+    }
+}
+
+static void head(const char *text)
+{
+    row(WHITE, "%s", "");
+    row(GOLD, "%s", text);
+}
+
+static unsigned kb(uint32_t bytes) { return (bytes + 1023) / 1024; }
+
+static void amount(uint32_t color, const char *name, unsigned size, const char *what) /* in KB */
+{
+    row(color, what && *what ? "  %-32s %6u KB  %s" : "  %-32s %6u KB", name, size, what);
+}
+
+static void drive(const char *device, const char *name)
+{
+    struct { uint32_t clusters, free, sectors, bytes, count; } d;
+    void *at = &d;
+    uint64_t one;
+
+    memset(&d, 0, sizeof d);
+    if (sceIoDevctl(device, 0x02425818, &at, sizeof at, NULL, 0) < 0 || !d.clusters)
+        return;
+    one = (uint64_t)d.bytes * d.count;
+    row(WHITE, "  %-20s %u MB, %u MB free, clusters of %u KB", name, (unsigned)(d.clusters * one >> 20), (unsigned)(d.free * one >> 20), (unsigned)(one >> 10));
+}
+
+static const char *s_unitNames[] = { "PSP-1000", "PSP-2000", "PSP-3000", "PSP-3000", "PSP Go", "PSP (model 6)", "PSP-3000", "PSP-3000", "PSP-3000", "PSP-3000", "PSP Street (E1000)" };
+
 static void system_info(void)
 {
-    static const char *const models[] = { "PSP-1000", "PSP-2000", "PSP-3000", "PSP-3000", "PSP Go", "(5)", "PSP-3000", "PSP-3000", "PSP-3000", "PSP-3000", "PSP Street" };
-    unsigned fw = sceKernelDevkitVersion();
-    int model = kuKernelGetModel(), ids[64], count = 0, i;
-    SceKernelModuleInfo m;
+    static const char *const languages[] = { "Japanese", "English", "French", "Spanish", "German", "Italian", "Dutch", "Portuguese", "Russian", "Korean", "Chinese, traditional",
+        "Chinese, simplified" };
+    const unsigned fw = sceKernelDevkitVersion();
+    const int model = kuKernelGetModel(), cpu = scePowerGetCpuClockFrequency(), bus = scePowerGetBusClockFrequency();
+    int value;
+    ScePspDateTime t;
 
-    show("Firmware %u.%u%u, %s (%d), CFW %08X %08X\n", fw >> 24, fw >> 16 & 15, fw >> 8 & 15,
-         model >= 0 && model < 11 ? models[model] : "PSP?", model, (unsigned)sctrlHENGetVersion(), (unsigned)sctrlSEGetVersion());
-    show("Free memory %u KB, largest block %u KB\n", (unsigned)sceKernelTotalFreeMemSize() / 1024, (unsigned)sceKernelMaxFreeMemSize() / 1024);
-    note("start type %X, CPU %d MHz, bus %d MHz\r\n", kuKernelInitApitype(), scePowerGetCpuClockFrequency(), scePowerGetBusClockFrequency());
-    if (sceKernelGetModuleIdList(ids, sizeof ids, &count) >= 0) {
-        for (i = 0; i < count && i < 64; i++) {
-            memset(&m, 0, sizeof m);
-            m.size = sizeof m;
-            if (sceKernelQueryModuleInfo(ids[i], &m) >= 0)
-                note("module %s %08X %X\r\n", m.name, m.text_addr, m.text_size);
-        }
+    row(GOLD, "PSP memory check, from OpenSpira %s", VERSION);
+    if (sceRtcGetCurrentClockLocalTime(&t) >= 0)
+        row(GREY, "%04d-%02d-%02d %02d:%02d, written to summarize.txt", t.year, t.month, t.day, t.hour, t.minute);
+    head("This PSP");
+    row(WHITE, "  %-20s %s (number %d)", "Model", model >= 0 && model < (int)(sizeof s_unitNames / sizeof *s_unitNames) ? s_unitNames[model] : "unknown", model);
+    row(WHITE, "  %-20s %s", "Memory built in", model == 0 ? "32 MB" : "64 MB");
+    row(WHITE, "  %-20s %u.%u%u", "Firmware", fw >> 24, fw >> 16 & 15, fw >> 8 & 15);
+    row(WHITE, "  %-20s %s (%08X, %08X)", "Custom firmware", size_of("ms0:/PSP/SAVEDATA/ARK_01234") >= 0 || size_of("ef0:/PSP/SAVEDATA/ARK_01234") >= 0 ? "ARK" : "another one",
+        (unsigned)sctrlHENGetVersion(), (unsigned)sctrlSEGetVersion());
+    row(WHITE, "  %-20s CPU %d MHz, bus %d MHz", "Clock at the start", cpu, bus);
+    note("  start type %X\r\n", kuKernelInitApitype());
+    if (scePowerIsBatteryExist() > 0) {
+        value = scePowerGetBatteryLifePercent();
+        row(WHITE, "  %-20s %d%%, %s", "Battery", value, scePowerIsPowerOnline() > 0 ? scePowerIsBatteryCharging() > 0 ? "charging" : "external power" : "in use");
+        value = scePowerGetBatteryVolt();
+        if (value > 0)
+            row(WHITE, "  %-20s %d.%02d V, %d degrees Celsius", "", value / 1000, value % 1000 / 10, scePowerGetBatteryTemp());
+        value = scePowerGetBatteryRemainCapacity();
+        if (value > 0)
+            row(WHITE, "  %-20s %d mAh left", "", value);
+    } else {
+        row(WHITE, "  %-20s none, external power", "Battery");
     }
+    drive("ms0:", "Memory stick");
+    if (model == 4)
+        drive("ef0:", "Internal storage");
+    if (!sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &value) && value >= 0 && value < (int)(sizeof languages / sizeof *languages))
+        row(WHITE, "  %-20s %s", "Language", languages[value]);
+    if (!sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_BUTTON_SWAP, &value))
+        row(WHITE, "  %-20s %s", "Button to confirm", value ? "X" : "O");
 }
 
 /* --- the memory: who has it, and what the player can change --- */
 
-#define SPARE_KB 16384 /* what boot.c wants beside the program */
-
 static MemoryReport s_memory;
+static Plugin s_plugin[PLUGINS];
+static int s_plugins;
 
 static uint32_t segments(const char *path) /* the memory that a module takes, 0 = unknown; also for a packed one (~PSP) */
 {
@@ -265,116 +372,174 @@ static uint32_t segments(const char *path) /* the memory that a module takes, 0 
     return end;
 }
 
-/* The lines of a PLUGINS.TXT that are on: where the plugin runs, and what it takes there. A name without a device lies in the file's folder. */
-static uint32_t plugins(const char *path)
+static int larger(const void *a, const void *b)
 {
-    static char text[8192];
-    char file[256], *line, *next, *name, *on;
-    uint32_t size, sum = 0;
-    int fd = sceIoOpen(path, PSP_O_RDONLY, 0777), n, here;
+    const int x = *(const int *)a, y = *(const int *)b;
 
-    n = fd < 0 ? 0 : sceIoRead(fd, text, sizeof text - 1);
-    if (fd >= 0)
-        sceIoClose(fd);
-    text[n > 0 ? n : 0] = 0;
-    for (line = text; line; line = next) {
-        next = strchr(line, '\n');
-        if (next)
-            *next++ = 0;
-        line += strspn(line, " \t");
-        line[strcspn(line, "\r")] = 0;
-        name = strchr(line, ',');
-        for (n = 0; line[n] && line[n] != ','; n++)
-            line[n] |= line[n] >= 'A' && line[n] <= 'Z' ? 32 : 0;
-        on = name ? strchr(name + 1, ',') : 0;
-        if (*line == '#' || *line == ';' || !on)
-            continue;
-        *name++ = *on++ = 0;
-        name += strspn(name, " \t");
-        on += strspn(on, " \t");
-        if (strncasecmp(on, "on", 2) && *on != '1' && strncasecmp(on, "true", 4) && strncasecmp(on, "enabled", 7))
-            continue;
-        name[strcspn(name, " \t")] = 0;
-        snprintf(file, sizeof file, "%.*s%s", strchr(name, ':') ? 0 : (int)(strrchr(path, '/') + 1 - path), path, name);
-        size = segments(file);
-        here = strstr(line, "always") || strstr(line, "all") || strstr(line, "game") || strstr(line, "homebrew") || strstr(line, "app") || strchr(line, '/');
-        show("  plugin %s (%s): %u KB, %s\n", strrchr(name, '/') ? strrchr(name, '/') + 1 : name, line, (unsigned)(size + 1023) / 1024,
-             here ? "loaded WITH OpenSpira" : "not loaded with OpenSpira");
-        if (here)
-            sum += size;
-    }
-    return sum;
+    return s_memory.module[x].size != s_memory.module[y].size ? (s_memory.module[x].size < s_memory.module[y].size ? 1 : -1) : x - y;
 }
 
-static int of_sony(const char *name)
+/* the modules of one kind, the largest first */
+static void modules_of(int kind, const char *title)
 {
-    return !strncmp(name, "sce", 3) || !strncmp(name, "vsh", 3) || !strncmp(name, "Sce", 3);
+    static int order[MEMORY_MODULES];
+    const MemoryReport *m = &s_memory;
+    char text[80];
+    int i, n = 0;
+    unsigned sum = 0;
+
+    for (i = 0; i < m->count; i++)
+        if (inventory_kind(s_plugin, s_plugins, m->module[i].name) == kind) {
+            order[n++] = i;
+            sum += kb(m->module[i].size);
+        }
+    snprintf(text, sizeof text, "%s: %d loaded, %u KB", title, n, sum);
+    head(text);
+    qsort(order, n, sizeof *order, larger);
+    for (i = 0; i < n; i++) {
+        const char *name = m->module[order[i]].name, *what = kind == OF_FIRMWARE ? inventory_purpose(name) : 0;
+        const int p = kind == OF_PLUGIN ? inventory_plugin(s_plugin, s_plugins, name) : -1, takes = inventory_counts(m, m->module[order[i]].text);
+
+        amount(p >= 0 && takes ? RED : WHITE, p >= 0 ? s_plugin[p].file : name, kb(m->module[order[i]].size), p >= 0 ? takes ? "from the programs" : "system's memory" : what);
+    }
+    if (kind == OF_PLUGIN)
+        for (i = 0; i < s_plugins; i++)
+            if (!s_plugin[i].loaded)
+                row(GREY, "  %-32s switched on, but not loaded now", s_plugin[i].file);
+    if (!n && (kind != OF_PLUGIN || !s_plugins))
+        row(GREY, "  None");
 }
 
 static void memory(const char *own)
 {
     static const char *const use[MEMORY_PARTITIONS] = { "", "kernel", "PROGRAMS", "kernel", "kernel", "lent to dialogs", "programs again", "", "kernel, held back", "held back",
         "", "held back", "" };
-    static const char *const lists[] = { "ms0:/SEPLUGINS/PLUGINS.TXT", "ef0:/SEPLUGINS/PLUGINS.TXT", "ms0:/PSP/SAVEDATA/ARK_01234/PLUGINS.TXT",
-        "ef0:/PSP/SAVEDATA/ARK_01234/PLUGINS.TXT" };
-    MemoryReport *m = &s_memory, *link = m;
+    static char text[8192];
+    const int small = kuKernelGetModel() == 0;
+    MemoryReport *m = &s_memory;
+    SceKernelModuleInfo self = { .size = sizeof self };
     char path[256];
-    uint32_t need = 0, with = 0, spare = 0, have, others = 0;
-    int id, i, status;
+    unsigned mine = 768, need = 0, have, left = kb(sceKernelTotalFreeMemSize()), held = 0, others = 0, all; /* mine: this program's heap and stack */
+    int i, error, number = 0, left_file = -1;
 
-    show("\nMemory\n");
+    if (sceKernelQueryModuleInfo(sceKernelGetModuleIdByAddress(memory), &self) >= 0)
+        mine += kb(self.text_size + self.data_size + self.bss_size);
     snprintf(path, sizeof path, "%.*sMEMORY.PRX", (int)(strrchr(own, '/') + 1 - own), own);
-    id = sceKernelLoadModule(path, 0, NULL);
-    if (id >= 0) {
-        sceKernelDcacheWritebackInvalidateRange(m, sizeof *m);
-        i = sceKernelStartModule(id, sizeof link, &link, &status, NULL);
-        if (i < 0)
-            note("  MEMORY.PRX not started: %08X\r\n", i);
+    error = inventory_read(path, m);
+    if (error) {
+        snprintf(path, sizeof path, "%.*smodules.txt", (int)(strrchr(own, '/') + 1 - own), own);
+        if (!inventory_file(path, m, &left_file))
+            error = 0;
     }
-    if (id < 0 || m->done != 1)
-        show("  The list is not complete (%08X, %d).\n", id, m->done);
+    if (m->tachyon || m->baryon || m->pommel)
+        row(WHITE, "  %-20s Tachyon %08X, Baryon %08X, Pommel %08X", "Chips", (unsigned)m->tachyon, (unsigned)m->baryon, (unsigned)m->pommel);
+    left = left_file >= 0 ? (unsigned)left_file : left;
+    s_plugins = inventory_plugins(s_plugin, m, text, sizeof text);
+    for (i = 7; i < MEMORY_PARTITIONS; i++)
+        if (m->partition[i].result >= 0 && m->partition[i].start >= 0x88800000)
+            held += m->partition[i].free / 1024;
+    have = m->partition[2].size ? kb(m->partition[2].size) : left + mine;
+    for (i = 0; i < m->count; i++)
+        if (!inventory_ours(m->module[i].name) && (m->module[i].text & 0x0fffffff) - (m->partition[2].start & 0x0fffffff) < m->partition[2].size)
+            others += kb(m->module[i].size);
+
+    head("Memory for programs");
+    amount(WHITE, "All together", have, "");
+    amount(WHITE, "Plugins and modules in it", others, "");
+    amount(WHITE, "This program", mine, "");
+    if (have > others + mine + left)
+        amount(WHITE, "Buffers of system and plugins", have - others - mine - left, "");
+    amount(GREEN, "Free", left, "");
+    amount(WHITE, "Largest free block", left_file >= 0 ? left : kb(sceKernelMaxFreeMemSize()), "");
+    if (held)
+        amount(GREY, "Held back by the firmware", held, "");
+    if (m->partition[1].size)
+        amount(GREY, "Free in the system's memory", m->partition[1].free / 1024, "not for programs");
+
     if (s_placeCount) {
-        snprintf(path, sizeof path, "%s/OpenSpira.prx", s_places[0]);
-        need = (segments(path) + 1023) / 1024;
+        snprintf(path, sizeof path, "%s/" PATH_PROGRAM, s_places[0]);
+        need = kb(segments(path));
     }
-    for (i = 1; i < MEMORY_PARTITIONS; i++) {
-        if (m->partition[i].result < 0 || !m->partition[i].start)
-            continue;
-        note("  part %2d %08X %6u KB, free %6u KB, largest %6u KB, attribute %X  %s\r\n", i, (unsigned)m->partition[i].start, (unsigned)m->partition[i].size / 1024,
-             (unsigned)m->partition[i].free / 1024, (unsigned)m->partition[i].largest / 1024, (unsigned)m->partition[i].attribute, use[i]);
-        if (i > 6 && m->partition[i].start >= 0x88800000)
-            spare += m->partition[i].free / 1024;
+    if (!need)
+        need = NEED_PROGRAM;
+    all = left + mine;
+    i = m->partition[11].result >= 0 && m->partition[11].free >= NEED_EXTRA << 10 ? NEED_EXTRA : 0;
+    head("Is that enough for OpenSpira?");
+    {
+        const unsigned least = need + (small ? NEED_START_SMALL + NEED_SMALL_REST + NEED_SMALL_GAME : NEED_START + NEED_LARGE - i);
+        const unsigned whole = need + (small ? NEED_START_SMALL + NEED_SMALL_REST + NEED_SMALL_ALL : NEED_START + NEED_LARGE_ALL - i);
+
+        amount(WHITE, "It can have", all, "");
+        amount(WHITE, "It needs", whole, s_placeCount ? "" : "(about)");
+        if (all >= whole)
+            row(GREEN, small ? "  Yes. The PSP-1000 is experimental: large places can still stop." : "  Yes");
+        else
+            row(RED, all >= least ? "  Only just, %u KB are missing for everything" : "  No, %u KB are missing", (all >= least ? whole : least) - all);
     }
+
+    for (i = 0; i < m->count && !(inventory_plugin(s_plugin, s_plugins, m->module[i].name) >= 0 && inventory_counts(m, m->module[i].text)); i++) {}
+    if (i < m->count)
+        row(RED, "  Red: takes memory from OpenSpira, can be switched off");
+    head("Suggestions for more free memory");
+    if (!small && have < 40 * 1024)
+        row(WHITE, "  %d. XMB, Custom Firmware Settings, Use Extra Memory: Auto or MAX", ++number);
     for (i = 0; i < m->count; i++) {
-        int foreign = !of_sony(m->module[i].name), low = (m->module[i].text & 0x0fffffff) >= 0x08800000;
+        const int p = inventory_plugin(s_plugin, s_plugins, m->module[i].name);
 
-        note("  module %-27s %08X %7u bytes, attribute %04X%s%s\r\n", m->module[i].name, (unsigned)m->module[i].text, (unsigned)m->module[i].size,
-             (unsigned)m->module[i].attribute, foreign ? ", not Sony's" : "", low ? ", in the memory for programs" : "");
-        if (low && strncmp(m->module[i].name, "OpenSpira", 9) && strcmp(m->module[i].name, "sceKernelLibrary"))
-            others += m->module[i].size;
+        if (p >= 0 && inventory_counts(m, m->module[i].text))
+            row(RED, "  %d. The plugin %s: %u KB and its buffers", ++number, s_plugin[p].file, kb(m->module[i].size));
     }
-    for (i = 0; i < (int)(sizeof lists / sizeof *lists); i++)
-        with += plugins(lists[i]);
+    if (!number)
+        row(WHITE, "  Nothing");
 
-    have = m->partition[2].size / 1024;
-    if (!have)
-        have = sceKernelTotalFreeMemSize() / 1024;
-    show("  Programs have %u KB, OpenSpira itself takes %u KB\n", (unsigned)have, (unsigned)need);
-    show("  Modules of others in it: %u KB\n", (unsigned)(others + 1023) / 1024);
-    show("  Free but held back by the firmware: %u KB\n", (unsigned)spare);
-    show("\nWhat you can change:\n");
-    i = 0;
-    if (have < 40 * 1024)
-        show("  %d. Extra memory is off: XMB, Custom Firmware Settings,\n     Use Extra Memory: Auto or MAX.\n", ++i);
-    else if (need && have < need + SPARE_KB)
-        show("  %d. Set Use Extra Memory to MAX, %u KB are missing.\n", ++i, (unsigned)(need + SPARE_KB - have));
-    if (with)
-        show("  %d. Switch off the plugins marked WITH: %u KB.\n", ++i, (unsigned)(with + 1023) / 1024);
-    if (!i)
-        show("  Nothing: extra memory is on, no plugin takes any.\n");
-    if (spare >= 256)
-        show("  (The %u KB held back are for OpenSpira's developer to use.)\n", (unsigned)spare);
+    if (error) {
+        head("The list of the modules cannot be read");
+        row(RED, "  %08X, %d. It needs a custom firmware for 6.60 or 6.61.", (unsigned)error, m->done);
+    } else {
+        modules_of(OF_PLUGIN, "Plugins");
+        modules_of(OF_CFW, "Custom firmware");
+        modules_of(OF_FIRMWARE, "Firmware of the PSP");
+    }
+
+    /* for the developer: only in the file */
+    note("\r\nDetails: the parts of the memory\r\n");
+    for (i = 1; i < MEMORY_PARTITIONS; i++)
+        if (m->partition[i].result >= 0 && m->partition[i].start)
+            note("  part %2d %08X %6u KB, free %6u KB, largest %6u KB, attribute %X  %s\r\n", i, (unsigned)m->partition[i].start, (unsigned)m->partition[i].size / 1024,
+                 (unsigned)m->partition[i].free / 1024, (unsigned)m->partition[i].largest / 1024, (unsigned)m->partition[i].attribute, use[i]);
+    note("\r\nDetails: all modules, in the order of loading\r\n");
+    for (i = 0; i < m->count; i++)
+        note("  module %-27s %08X %7u bytes, attribute %04X%s\r\n", m->module[i].name, (unsigned)m->module[i].text, (unsigned)m->module[i].size,
+             (unsigned)m->module[i].attribute, inventory_counts(m, m->module[i].text) ? ", in the memory for programs" : "");
+    note("\r\nDetails: the plugins that are switched on\r\n");
+    for (i = 0; i < s_plugins; i++)
+        note("  %s in %s, module %s, %s\r\n", s_plugin[i].file, s_pluginLists[s_plugin[i].list], s_plugin[i].module, s_plugin[i].loaded ? "loaded" : "not loaded now");
 }
+
+static void draw(int top)
+{
+    int i;
+
+    for (i = 0; i <= SHOWN; i++) {
+        const Row *r = top + i < s_rows ? &s_row[top + i] : 0;
+        char text[COLUMNS + 1];
+
+        pspDebugScreenSetXY(0, i);
+        if (i == SHOWN) {
+            snprintf(text, sizeof text, "Up/Down, L/R: scroll   %sO: end   %d%%", s_placeCount ? "X: check OpenSpira   " : "", s_rows > SHOWN ? top * 100 / (s_rows - SHOWN) : 100);
+            pspDebugScreenSetBackColor(BAR);
+            pspDebugScreenSetTextColor(WHITE);
+        } else {
+            snprintf(text, sizeof text, "%s", r ? r->text : "");
+            pspDebugScreenSetBackColor(r && r->color == GOLD ? BAR : 0);
+            pspDebugScreenSetTextColor(r ? r->color : WHITE);
+        }
+        pspDebugScreenPrintf("%-67s", text);
+    }
+    pspDebugScreenSetBackColor(0);
+    pspDebugScreenSetTextColor(WHITE);
+}
+
 
 /* PSP/GAME/OPENSPIRA, or a category's folder with it */
 static void find(void)
@@ -631,7 +796,7 @@ static void start(const char *folder)
     sceIoMkdir(path, 0777);
     if (size_of(place(folder, 0)) < 0)
         write_new(place(folder, 0), RECORDING);
-    write_new(place(folder, 1), "started by OpenSpira Check\r\n"); /* where this file is, the steps of the start go into it */
+    write_new(place(folder, 1), "started by PSP memory check\r\n"); /* where this file is, the steps of the start go into it */
     snprintf(path, sizeof path, "%s/EBOOT.PBP", folder);
     show("\nStarting %s ...\n", path);
     memset(&p, 0, sizeof p);
@@ -645,25 +810,13 @@ static void start(const char *folder)
     show("The system refuses to start it: %08X\n", r);
 }
 
-int main(int argc, char **argv)
+/* why does OpenSpira not start? */
+static void check_program(void)
 {
-    const char *own = argc > 0 ? argv[0] : "ms0:/PSP/GAME/OSCHECK/EBOOT.PBP";
-    const char *slash = strrchr(own, '/');
-    SceCtrlData pad;
-    int i, old = 0;
+    int i;
 
-    snprintf(s_report, sizeof s_report, "%.*sREPORT.TXT", slash ? (int)(slash + 1 - own) : 0, own);
-    pspDebugScreenInit();
-    sceIoRemove(s_report);
-    show("OpenSpira Check, version 4\n\n");
-    system_info();
-    scePowerSetClockFrequency(333, 333, 166); /* the checksums take a while */
-    find();
-    if (!s_placeCount) {
-        show("\nOpenSpira is not on this memory stick (PSP/GAME/OPENSPIRA).\n");
-        s_faults++;
-    }
-    memory(slash ? own : "ms0:/PSP/GAME/OSCHECK/EBOOT.PBP");
+    pspDebugScreenClear();
+    s_faults = 0;
     for (i = 0; i < s_placeCount; i++) {
         show("\n%s\n", s_places[i]);
         start_file(s_places[i]);
@@ -684,16 +837,72 @@ int main(int argc, char **argv)
     copy("ms0:/PSP/SAVEDATA/ARK_01234/PLUGINS.TXT", 8000);
     copy("ms0:/PSP/SAVEDATA/ARK_01234/SETTINGS.TXT", 8000);
     note("\r\n----- end, %d faults\r\n", s_faults);
-    show("\n%s\nThe report is saved: %s\n", s_faults ? "There are faults, see above." : "No fault found.", s_report);
-    show("\n%sO: back to the XMB\n", s_placeCount ? "X: start OpenSpira without the XMB\n" : "");
+    show("\n%s\nAdded to %s\n", s_faults ? "There are faults, see above." : "No fault found.", s_report);
+    show("\nX: start OpenSpira without the XMB\nO: back to the list\n");
+}
+
+static unsigned pressed(void) /* waits for a button; the directions and shoulder buttons repeat */
+{
+    static unsigned old;
+    static int held;
+    SceCtrlData pad;
+    unsigned hit;
+
     for (;;) {
-        sceKernelDelayThread(20000);
+        sceKernelDelayThread(16000);
         sceCtrlPeekBufferPositive(&pad, 1);
-        if (!old && pad.Buttons & PSP_CTRL_CROSS && s_placeCount)
-            start(s_places[0]);
-        if (!old && pad.Buttons & PSP_CTRL_CIRCLE)
+        pad.Buttons &= PSP_CTRL_UP | PSP_CTRL_DOWN | PSP_CTRL_LEFT | PSP_CTRL_RIGHT | PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_CROSS | PSP_CTRL_CIRCLE;
+        hit = pad.Buttons & ~old;
+        held = pad.Buttons && pad.Buttons == old ? held + 1 : 0;
+        old = pad.Buttons;
+        if (held > 20 && held % 3 == 0)
+            hit = pad.Buttons & ~(PSP_CTRL_CROSS | PSP_CTRL_CIRCLE);
+        if (hit)
+            return hit;
+    }
+}
+
+int main(int argc, char **argv)
+{
+    const char *own = argc > 0 && strrchr(argv[0], '/') ? argv[0] : "ms0:/PSP/GAME/MEMORYCHECK/EBOOT.PBP";
+    unsigned hit = 0;
+    int top = 0, last;
+
+    snprintf(s_report, sizeof s_report, "%.*ssummarize.txt", (int)(strrchr(own, '/') + 1 - own), own);
+    pspDebugScreenInit();
+    pspDebugScreenPuts("Looking at the PSP ...\n");
+    sceIoRemove(s_report);
+    s_hold = 1;
+    system_info();
+    flush();
+    scePowerSetClockFrequency(333, 333, 166); /* the checksums take a while */
+    find();
+    memory(own);
+    s_hold = 0;
+    flush();
+    if (s_unsaved && s_rows > 1) {
+        s_row[1].color = RED;
+        snprintf(s_row[1].text, sizeof s_row[1].text, "summarize.txt could not be written. Is the memory stick full?");
+    }
+    last = s_rows > SHOWN ? s_rows - SHOWN : 0;
+    pspDebugScreenClear();
+    for (;;) {
+        draw(top);
+        hit = pressed();
+        if (hit & PSP_CTRL_CIRCLE)
             break;
-        old = pad.Buttons & (PSP_CTRL_CROSS | PSP_CTRL_CIRCLE);
+        if (hit & PSP_CTRL_CROSS && s_placeCount) {
+            check_program();
+            do {
+                hit = pressed();
+                if (hit & PSP_CTRL_CROSS)
+                    start(s_places[0]);
+            } while (!(hit & PSP_CTRL_CIRCLE));
+            pspDebugScreenClear();
+            continue;
+        }
+        top += hit & PSP_CTRL_DOWN ? 1 : hit & PSP_CTRL_UP ? -1 : hit & (PSP_CTRL_RIGHT | PSP_CTRL_RTRIGGER) ? SHOWN - 1 : hit & (PSP_CTRL_LEFT | PSP_CTRL_LTRIGGER) ? 1 - SHOWN : 0;
+        top = top < 0 ? 0 : top > last ? last : top;
     }
     sceKernelExitGame();
     return 0;

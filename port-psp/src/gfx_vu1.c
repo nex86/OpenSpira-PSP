@@ -7,6 +7,7 @@
 #include "gfx_skin.h"
 #include "dialog.h"
 #include <math.h>
+#include "plan.h"
 #include <malloc.h>
 #include <pspgu.h>
 #include <pspkernel.h>
@@ -92,7 +93,7 @@ static void fog(const Vec *f, float lo, float hi)
     ge_setf(G_FOG_SLOPE, slope * (1 / 255.0f));
 }
 
-/* times: what the raw value 32768 is in textures, 0 = 2048 texels */
+/* times: what the raw value 32768 is in textures, 0 = 2048 texels, -1 = 1024: the texture is half as large as the model thinks */
 static float s_scale[4]; /* of the texture: width, height, left, top */
 
 /* 1 / a power of two, which a texture's sizes are */
@@ -113,7 +114,7 @@ static void texture_scale(int ctx, int times)
         return;
     }
     if (version != gs_version || before != (uint32_t)(times << 1 | ctx)) {
-        int w = times ? times << BITS(gs[R_TEX0 + ctx], 26, 4) : 2048, h = times ? times << BITS(gs[R_TEX0 + ctx], 30, 4) : 2048;
+        int w = times > 0 ? times << BITS(gs[R_TEX0 + ctx], 26, 4) : 2048 >> -times, h = times > 0 ? times << BITS(gs[R_TEX0 + ctx], 30, 4) : w;
 
         const float a = inverse(t->w), b = inverse(t->h);
 
@@ -159,7 +160,8 @@ static struct {
 /* What the port makes of a model when it is drawn for the first time: each different vertex once, and a list of commands with the corners as numbers of
  * these vertices, which the GE calls, for each run of parts that only differ in being strips or not. For a picture the CPU then only has to do with
  * the different vertices and with a few runs. */
-typedef struct { uint8_t a[17]; int8_t mode, fix; uint64_t tex0; } SourceTexture; /* ChrTextureInfo; mode, fix: the halves of ALPHA */
+typedef struct { uint8_t a[17]; int8_t mode, fix; uint8_t half; uint64_t tex0; } SourceTexture; /* ChrTextureInfo; mode, fix: the halves of ALPHA; half: see Ch_TextureReMapping */
+static inline int figure_scale(const void *textures, int texture) { return texture >= 0 ? -((const SourceTexture *)textures + texture)->half : 0; }
 /* Four vertices: what is the same in nearly each picture, in the order of FigureVertex. position: its number in the table, times 16 if the model is not wide */
 typedef struct { int16_t uv[4][2], normal[4][2]; struct { uint16_t position; int16_t nz; } rest[4]; } __attribute__((aligned(16))) Four;
 typedef struct Model {
@@ -176,8 +178,7 @@ typedef struct Model {
 } Model;
 #define MODELS 64
 static Model *s_models[MODELS];
-int model_bytes;
-#define MODEL_BYTES (1400 << 10) /* of all; the campfire needs 600 KB at once. They lie in the C library's heap (psp_main.c) */
+int model_bytes;             /* up to plan.models; the campfire needs 600 KB at once. They lie in the C library's heap (psp_main.c) */
 /* those for which there was no memory: to try it again for each part would take a second for a picture */
 static struct { const SourceModel *key; uint32_t frame; } s_failed[8];
 
@@ -313,7 +314,7 @@ static Model *make_model(const Figure *f)
         }
     }
     bytes = sizeof *m + source->parts * (sizeof *m->run + 12) + strips * 4 + ((count + 3) & ~3) * (sizeof *m->four / 4 + 2) + 16 + corners * 2;
-    drop_models(MODEL_BYTES - bytes - skin_bytes);
+    drop_models(plan.models - bytes - skin_bytes);
     m = malloc(bytes);
     if (!m) {
         drop_models(0);
@@ -352,12 +353,15 @@ static Model *make_model(const Figure *f)
                 *list++ = G_RETURN << 24;
             }
             r++;
-            *r = (FigureRun){ p->flags, p->material, p->texture, 0xFFFF, 0, list };
+            *r = (FigureRun){ p->flags, p->material, p->texture, 0, 0xFFFF, 0, list };
             *list++ = G_BASE << 24 | ((uint32_t)to >> 8 & 0xF0000);
             *list++ = G_IADDR << 24 | ((uint32_t)to & 0xFFFFFF);
             triangles = 0;
         }
         for (b = blocks(p); next_block(&b); ) {
+            for (k = 0; k < b.count; k++) {
+                run_reaches(r, b.vertex[k].u, b.vertex[k].v);
+            }
             if (b.strips) {
                 for (k = 0; k < b.lengths; k++) {
                     *list++ = G_PRIM << 24 | GU_TRIANGLE_STRIP << 16 | b.length[k];
@@ -678,7 +682,7 @@ static int prepare_figure(const GfxFigure *g, int ctx)
         prepare_skin(g, skin);
         return 1;
     }
-    if (!m) {
+    if (!m || !f->positions || !f->normals) { /* not made for the CPU (port_memory.c) */
         return 0;
     }
     s_figure.run = m->run, s_figure.runs = m->runs;
@@ -749,15 +753,15 @@ static __attribute__((noinline)) void figure_shadow(const GfxFigure *g, const Fi
     int passes;
 
     ge_alpha = 0x80;
-    ge_distant = 1;
+    ge_distant = ge_islands = 1;
     passes = ge_state(ctx, prim);
-    ge_distant = 0;
+    ge_distant = ge_islands = 0;
     if (!passes) {
         return;
     }
     ge_view(&s_figure.shadowView, s_figure.shadowKey);
     ge_projection(0, s_figure.shadowDepth[0], s_figure.shadowDepth[1]);
-    texture_scale(ctx, 0);
+    texture_scale(ctx, g->how & FIGURE_TEXTURED ? figure_scale(g->textures, run->texture) : 0);
     ge_set(G_LIGHTING, 0);
     ge_set(G_MATERIAL, g->shadowColor);
     ge_set(G_MATERIAL_ALPHA, 0xFF);
@@ -800,9 +804,9 @@ static __attribute__((noinline)) void figure_reflection(const Figure *f, const F
         Ch_PacketBuildSpecLight(packet);
     }
     ge_alpha = c[3];
-    ge_distant = 1;
+    ge_distant = ge_islands = 1;
     passes = ge_state(ctx, prim);
-    ge_distant = 0;
+    ge_distant = ge_islands = 0;
     if (!passes) {
         return;
     }
@@ -830,6 +834,15 @@ static __attribute__((noinline)) void figure_reflection(const Figure *f, const F
     ge_set(G_MATERIAL_ALPHA, figure_alpha(c[3]));
     cull(side);
     draw_figure(run, v - run->lo, passes);
+}
+
+/* whether a run's texture repeats */
+static inline void figure_wrap(const GfxFigure *g, const FigureRun *r)
+{
+    const uint64_t tex0 = gs[R_TEX0 + 1], clamp = gs[R_CLAMP + 1];
+    const int half = ((const SourceTexture *)g->textures + r->texture)->half, inside = (r->reach & 15) <= (int)BITS(tex0, 26, 4) + half && r->reach >> 4 <= (int)BITS(tex0, 30, 4) + half;
+
+    ge_set(G_TEXTURE_WRAP, inside ? 0x101 : (BITS(clamp, 0, 2) == 1 || BITS(clamp, 0, 2) == 2) | (BITS(clamp, 2, 2) == 1 || BITS(clamp, 2, 2) == 2) << 8);
 }
 
 /* what the program for figures (vu/vu1_prog1.vsm) does with a model, see gfx_figure.h */
@@ -873,15 +886,18 @@ void gfx_figure(const GfxFigure *g)
             int passes;
 
             ge_alpha = g->alpha > 0 ? (int)g->alpha : 0;
-            ge_distant = 1;
+            ge_distant = ge_islands = 1;
             passes = ge_state(ctx, prim | (r->flags & 2 && g->how & FIGURE_TEXTURED ? 0x110 : 0));
-            ge_distant = 0;
+            ge_distant = ge_islands = 0;
             if (passes) {
                 ge_view(&s_figure.view, s_figure.key);
                 vu1_depth[0] = s_figure.depth[0], vu1_depth[1] = s_figure.depth[1];
                 ge_projection(0, vu1_depth[0], vu1_depth[1]);
                 fog(vec(38), s_figure.distance, s_figure.distance); /* of its origin: a figure is small. The setup packet has the fog (Ch_PacketBuildDrawSetup) */
-                texture_scale(ctx, 0);
+                texture_scale(ctx, figure_scale(g->textures, texture));
+                if (r->flags & 2 && g->how & FIGURE_TEXTURED) {
+                    figure_wrap(g, r);
+                }
                 ge_set(G_LIGHTING, 1);
                 ge_set(G_VERTEX_COLOR, 0);
                 ge_set(G_EMISSIVE, 0);
@@ -962,9 +978,9 @@ void gfx_figure_ice(const GfxFigure *g, const GfxIce *ice)
                 prepare_figure(g, ctx);
             }
             ge_alpha = (int)alpha;
-            ge_distant = !shines;
+            ge_distant = ge_islands = !shines;
             passes = ge_state(ctx, prim);
-            ge_distant = 0;
+            ge_distant = ge_islands = 0;
             if (!passes || !ge_texture) {
                 continue;
             }
@@ -977,7 +993,7 @@ void gfx_figure_ice(const GfxFigure *g, const GfxIce *ice)
                 ge_set(G_MATERIAL, 0x808080);
                 ge_set(G_MATERIAL_ALPHA, figure_alpha(alpha * ge_alphaScale / 256 + ge_alphaAdd));
             } else {
-                texture_scale(ctx, 0);
+                texture_scale(ctx, figure_scale(g->textures, texture));
                 ge_set(G_VERTEX_COLOR, 0);
                 ge_set(G_EMISSIVE, 0);
                 ge_set(G_AMBIENT_ALPHA, 0xFF);
@@ -1936,6 +1952,8 @@ static int converted(uint32_t *p, int words)
 
 static MapVertex s_mapVertices[3 * 128];
 
+#include "gfx_map_short.h"
+
 /* During many battle effects the whole map gets other colors: color * vector 6 + vector 7. The GE does it if nothing gets lighter than its
  * lights can (1 = done). */
 static int tint_begin(void)
@@ -2108,22 +2126,18 @@ static inline void way_of(const int16_t *by, float weight, int *u, int *v)
 
 static inline float clamped(float weight) { return weight <= 0 ? 0 : weight >= 1 ? 1 : weight; }
 
-/* p: the packet behind its first VIF code, words: up to its end. Returns the words used, 0 = not such a batch; *batches: how many these were */
-int vu1_static_batch(uint32_t *p, int words, int *batches)
+/* A batch whose header is p and its vertices, converted, d; total: its words. words: up to the packet's end behind p, if more such batches may follow. copied: the
+ * vertices are in memory that is used again. Returns the words used */
+static int static_batch(const uint32_t *p, const uint32_t *d, int total, int words, int copied, int *batches)
 {
-    uint32_t *d = p + 40;
-    int total, n;
+    int n;
 
-    *batches = 1;
-    if (s_program != 2 || !(total = converted(p, words))) {
-        return 0;
-    }
     if (s_entry != (d[0] >> 24 == DONE_SHINE >> 24 ? 2 : 0)) {
         gfx_note("static map batch with another entry", s_entry);
     }
     n = d[0] & 0xFF;
     if (p[8]) {
-        gfx_run_header(p + 8, 5);
+        gfx_run_header((uint32_t *)p + 8, 5);
     }
     matrices_changed();
     if (d[0] >> 24 != DONE_MORPH >> 24 && d[0] >> 24 != DONE_BLEND >> 24) {
@@ -2142,6 +2156,9 @@ int vu1_static_batch(uint32_t *p, int words, int *batches)
         }
         if (d[0] >> 24 == DONE_SHINE >> 24) {
             if (map_begin(around, prim, ((const ShineVertex *)v)->c)) {
+                if (copied) {
+                    v = memcpy(map_vertices(n), v, n * sizeof *v);
+                }
                 s_shine = 1;
                 draw_map(v, n, prim);
                 s_shine = 0;
@@ -2168,9 +2185,13 @@ int vu1_static_batch(uint32_t *p, int words, int *batches)
             tint(first, first, 1);
         }
         if (map_begin(around, prim, first[0].c)) {
-            if (weight || tinted || places) {
+            if (weight || tinted || places || copied) {
                 MapVertex *o = map_vertices(n);
 
+                if (copied) {
+                    memcpy(o, v, n * sizeof *v);
+                    v = o;
+                }
                 if (weight) {
                     mix_colors(o, v, other, n, weight);
                     v = o;
@@ -2231,21 +2252,66 @@ int vu1_static_batch(uint32_t *p, int words, int *batches)
     return total;
 }
 
-/* The game reads the map's packets, too: a battle effect that breaks the ground cuts out a piece (yiExecVIFpacket). For a batch that is already
- * converted this writes what the VU would have behind the header: quadwords with the colors, the texture coordinates and the positions, of at
- * most 21 triangles (the game takes no more at once) from vertex `at` on. d: the batch's first word behind the header; words: up to the next
- * batch. Returns the vertices written, 0 = none is left */
-int vu1_batch_vertices(const uint32_t *d, int at, uint32_t (*to)[4], int *words)
+/* p: the packet behind its first VIF code, words: up to its end. Returns the words used, 0 = not such a batch; *batches: how many these were */
+int vu1_static_batch(uint32_t *p, int words, int *batches)
 {
-    int n = d[0] & 0xFF, morph = d[0] >> 24 == DONE_MORPH >> 24, blend = d[0] >> 24 == DONE_BLEND >> 24, shine = d[0] >> 24 == DONE_SHINE >> 24, count = n - at > 63 ? 63 : n - at, i, k;
+    int total;
 
-    *words = morph ? 11 + n * 8 : (int)(d[0] >> 8 & 0xFFFF) - 40;
+    *batches = 1;
+    if (s_program != 2 || !(total = converted(p, words))) {
+        return 0;
+    }
+    return static_batch(p, p + 40, total, words, 0, batches);
+}
+
+/* the same for one in the short form, q: its first word. Returns the words used */
+int vu1_short_batch(const uint32_t *q)
+{
+    static struct { uint32_t code; Box box; MapVertex v[256]; } all;
+    uint32_t p[40];
+    const uint32_t *d = short_header(q, p);
+    const int words = q[0] & 0xFFFF, form = short_form(q);
+    int batches;
+
+    if (s_program != 2) {
+        gfx_note("a short batch of the map for another program", s_program);
+        return words;
+    }
+    if (form != OLD) {
+        const Small s = small_of(q, d);
+
+        all.code = (form == SMALL_MOVES ? DONE_MOVES : form == SMALL_SHINE ? DONE_SHINE : DONE) | s.n;
+        if (!gfx_skip) {
+            all.box = small_box(&s);
+            small_vertices(all.v, s.v, s.index, 0, s.at, s.n);
+            if (form == SMALL_MOVES) {
+                memcpy(all.v + s.n, s.by, 4);
+            }
+        }
+        d = &all.code;
+    }
+    static_batch(p, d, words, words, form != OLD, &batches);
+    return words;
+}
+
+/* see vu1_batch_vertices. q: the short batch of which d is a part, s: its vertices if they are small */
+static int batch_vertices(const uint32_t *d, const uint32_t *q, const Small *s, int at, uint32_t (*to)[4], int *words)
+{
+    const int n = s ? s->n : (int)(d[0] & 0xFF), kind = s ? 0 : d[0] >> 24, morph = kind == DONE_MORPH >> 24, blend = kind == DONE_BLEND >> 24;
+    const int shine = s ? short_form(q) == SMALL_SHINE : kind == DONE_SHINE >> 24;
+    const int count = n - at > 63 ? 63 : n - at;
+    int i, k;
+
+    *words = at + count < n ? 0 : q ? (int)(q[0] & 0xFFFF) : morph ? 11 + n * 8 : (int)(d[0] >> 8 & 0xFFFF) - 40;
     for (i = 0; i < count; i++) {
-        const uint32_t *v = d + 7 + (at + i) * 5; /* a MapVertex */
+        const uint32_t *v = d + 7 + (at + i) * 5; /* a MapVertex, if it is not small */
         MapVertex between_two;
         uint32_t uv, c;
 
-        if (morph | blend) {
+        if (s) {
+            small_vertices(&between_two, s->v, s->index, at + i, s->at, 1);
+            v = (const uint32_t *)&between_two;
+        } else if (morph | blend) {
             (blend ? blended : between)(&between_two, d, at + i, 1, 0);
             v = (const uint32_t *)&between_two;
         }
@@ -2262,6 +2328,25 @@ int vu1_batch_vertices(const uint32_t *d, int at, uint32_t (*to)[4], int *words)
     return count;
 }
 
+/* The game reads the map's packets, too: a battle effect that breaks the ground cuts out a piece (yiExecVIFpacket). For a batch that is already
+ * converted this writes what the VU would have behind the header: quadwords with the colors, the texture coordinates and the positions, of at
+ * most 21 triangles (the game takes no more at once) from vertex `at` on. d: the batch's first word behind the header, or that of a short batch, whose
+ * header is written, too; words: up to the next batch, 0 = this one has more vertices. Returns the vertices written */
+int vu1_batch_vertices(const uint32_t *d, int at, uint32_t (*to)[4], int *words)
+{
+    const uint32_t *q = is_short(d[0]) ? d : 0;
+    const int small = q && short_form(q) != OLD;
+    Small s;
+
+    if (q) {
+        d = short_header(q, to[-10]);
+        if (small) {
+            s = small_of(q, d);
+        }
+    }
+    return batch_vertices(d, q, small ? &s : 0, at, to, words);
+}
+
 /* ---- the packets of the map's objects as lists. A packet of the map (YiPacketNode of the game) is a head and its batches one after the other, the
  * same in each picture. The first time it comes, its batches are converted (above) and become a list of items, 32 bytes each: what is around the
  * vertices, where they are, and which state of the GS they need. Later the CPU goes through the lists only; it does not read the packets again.
@@ -2270,11 +2355,15 @@ typedef struct {
     float x, y, z;              /* the middle of the box */
     uint32_t at;                /* vertices << 24 | place / 4, without the 0x08000000 of the main memory */
     float sx, sy, sz;           /* half of its size */
-    uint32_t what;              /* first cluster << 16 | state << 3 | kind */
+    uint32_t what;              /* first cluster << 18 | number of the middle << 12, 0 = the vertices are not small | state << 3 | kind */
 } __attribute__((aligned(16))) Item;
 enum { AS_IT_IS, WITH_MOVES, WITH_COLORS, WITH_PLACES, WITH_MORPH, WITH_BLEND }; /* kinds; from WITH_MORPH on: pairs of vertices */
 #define PLACE(item) ((MapVertex *)(0x08000000 | ((item)->at << 2 & 0x3FFFFFC)))
 #define COUNT(item) ((int)((item)->at >> 24))
+#define STATE_OF(item) ((item)->what >> 3 & 511)
+#define MIDDLE_OF(item) ((int)((item)->what >> 12 & 63))
+#define FIRST_CLUSTER(item) ((item)->what >> 18)
+#define INDEX_OF(item) (s_middles[MIDDLE_OF(item)][3] ? (const uint8_t *)PLACE(item) - INDEX_BYTES(COUNT(item)) : 0) /* of small vertices */
 
 /* the ball around up to 16 triangles of an item, one after the other. The lower half of r holds the number of its vertices and that of its details, 0 = it has
  * none: they are made when it comes near to the camera. */
@@ -2319,6 +2408,10 @@ typedef struct {
 #define CLUSTERS 10240
 #define STATES 512
 #define DETAILS 1024
+_Static_assert(STATES <= 512 && CLUSTERS <= 1 << 14, "Item.what");
+static int16_t s_middles[MIDDLES + 1][4]; /* from 1 on, as they are in the batches */
+static int s_middleCount;
+static const Item *s_unpacked; /* see item_vertices */
 typedef struct { float longest; int16_t by[2]; } More; /* the longest side of its triangles, for WITH_MOVES the way */
 static Item *s_items;
 static Cluster *s_clusters;
@@ -2336,22 +2429,21 @@ static int s_room = -1;
 static const State *s_state;        /* the GE has this one */
 #define NO_LIST 0xF00000
 
-void vu1_lists(void *memory) /* VU1_LISTS bytes */
-{
-    _Static_assert(DETAILS * sizeof(Detail) + ITEMS * (sizeof(Item) + sizeof(More)) + CLUSTERS * sizeof(Cluster) + STATES * sizeof(State) + NODES * sizeof(Node) <= VU1_LISTS, "VU1_LISTS");
-    s_details = memory;
-    s_items = (Item *)(s_details + DETAILS);
-    s_clusters = (Cluster *)(s_items + ITEMS);
-    s_states = (State *)(s_clusters + CLUSTERS);
-    s_nodes = (Node *)(s_states + STATES);
-    s_more = (More *)(s_nodes + NODES);
-}
-
 /* for each state: 1 = drawings with it may wait (see vu1_late), 2 = they have fog, 8 = they are blended */
 static uint8_t s_mayWait[STATES];
 
 static void lod_lists_gone(int same); /* gfx_lod.h */
 static int s_keepLists;
+static uint32_t s_lists; /* how often they were dropped */
+#define WANTED 256
+typedef struct { uint8_t *from, *to, *end; } FastBlock;
+#define FAST_BLOCKS 48
+static struct Fasts {
+    FastBlock block[FAST_BLOCKS];
+    uint16_t wanted[WANTED];    /* items that were drawn with an index */
+    uint8_t drawn[ITEMS];       /* ge_frame when an item was drawn last, its low bits */
+} *s_fasts;                     /* gfx_map_fast.h: 0 = it has no memory */
+static int s_wantedCount;
 
 static void drop_nodes(void)
 {
@@ -2362,10 +2454,19 @@ static void drop_nodes(void)
         host_log("map: %d packets, %d parts, %d balls, %d states of room %d\n", s_nodeCount, s_itemCount, s_clusterCount, s_stateCount, s_room);
     }
     s_refused = NO_LIST | ((s_refused + 1) & 0xFFFF);
-    s_nodeCount = s_itemCount = s_clusterCount = s_stateCount = 0;
+    s_nodeCount = s_itemCount = s_clusterCount = s_stateCount = s_middleCount = 0;
+    s_unpacked = 0;
     s_state = 0;
+    s_lists++;
     s_dropped = ge_frame;
     memset(s_stateFirst, 0xFF, sizeof s_stateFirst);
+}
+
+void vu1_forget(void) /* all lists; between two pictures */
+{
+    gfx_lod_drop();
+    drop_nodes();
+    s_figure.round = 0;
 }
 
 /* does the drawing with this TEX0 get its colors from a load that one of both does? */
@@ -2468,7 +2569,12 @@ static float farthest(const float *c, const float *p, const float *q, int stride
 /* the places of an item's vertices from `at` on; returns the floats from one to the next. *q: the other places of a morph, at most a cluster */
 static int places(const Item *item, int at, int count, const float **p, const float **q)
 {
-    if ((item->what & 7) == WITH_MORPH) {
+    if (MIDDLE_OF(item)) {
+        static MapVertex unpacked[CLUSTER];
+
+        small_vertices(unpacked, (const SmallVertex *)PLACE(item), INDEX_OF(item), at, s_middles[MIDDLE_OF(item)], count);
+        *p = &unpacked[0].x, *q = 0;
+    } else if ((item->what & 7) == WITH_MORPH) {
         static MapVertex both[2][CLUSTER];
 
         between(both[0], (const uint32_t *)PLACE(item) - 7, at, count, 0);
@@ -2521,6 +2627,39 @@ static __attribute__((noinline)) void make_details(Cluster *c, const Item *item,
     }
 }
 
+/* the vertices of an item that is no pairs; those of a small one stay until the next one */
+static const MapVertex *item_vertices(const Item *item)
+{
+    static MapVertex unpacked[256];
+
+    if (!MIDDLE_OF(item)) {
+        return PLACE(item);
+    }
+    if (item == s_unpacked) {
+        return unpacked;
+    }
+    s_unpacked = item;
+    small_vertices(unpacked, (const SmallVertex *)PLACE(item), INDEX_OF(item), 0, s_middles[MIDDLE_OF(item)], COUNT(item));
+    return unpacked;
+}
+
+/* the number of a middle, 0 = there are too many */
+static int middle_number(const int16_t *at)
+{
+    int i;
+
+    for (i = s_middleCount; i > 0; i--) {
+        if (!memcmp(s_middles[i], at, sizeof *s_middles)) {
+            return i;
+        }
+    }
+    if (s_middleCount == MIDDLES) {
+        return 0;
+    }
+    memcpy(s_middles[++s_middleCount], at, sizeof *s_middles);
+    return s_middleCount;
+}
+
 static float longest_side(const float *v, int stride, int n)
 {
     float most = 0;
@@ -2548,21 +2687,34 @@ static int make_items(Node *node, uint32_t *p, int words)
         return 0;
     }
     while (at < words) {
-        uint32_t *b = p + at + 1, *d = b + 40;
-        int total, n, kind, i;
+        uint32_t head[40], *b = p + at + 1;
+        const uint32_t *d = b + 40;
+        int total, n, kind, i, number = 0;
+        Small small = { 0 };
         Item *item;
 
         if (!p[at] || p[at] == 0x11000000) {
             at++;
             continue;
         }
-        if (p[at] != 0x6C0A8000 || !(total = converted(b, words - at - 1))) {
+        if (is_short(p[at])) {
+            d = short_header(p + at, head), b = head;
+            total = (p[at] & 0xFFFF) - 1;
+            if (short_form(p + at) != OLD) {
+                small = small_of(p + at, d);
+                number = middle_number(small.at);
+                if (!number) {
+                    return -1;
+                }
+            }
+        } else if (p[at] != 0x6C0A8000 || !(total = converted(b, words - at - 1))) {
             return 0;
         }
-        kind = d[0] >> 24 == DONE_MOVES >> 24 ? WITH_MOVES : d[0] >> 24 == DONE_COLORS >> 24 ? WITH_COLORS : d[0] >> 24 == DONE_PLACES >> 24 ? WITH_PLACES
+        kind = number ? short_form(p + at) == SMALL_MOVES ? WITH_MOVES : AS_IT_IS
+             : d[0] >> 24 == DONE_MOVES >> 24 ? WITH_MOVES : d[0] >> 24 == DONE_COLORS >> 24 ? WITH_COLORS : d[0] >> 24 == DONE_PLACES >> 24 ? WITH_PLACES
              : d[0] >> 24 == DONE_MORPH >> 24 ? WITH_MORPH : d[0] >> 24 == DONE_BLEND >> 24 ? WITH_BLEND : AS_IT_IS;
-        n = d[0] & 0xFF;
-        if (d[0] >> 24 == DONE_SHINE >> 24 || !n || (registers_of(b) && (b[8] > 4 || b[9] != 0x10000000 || b[10] != 14))) {
+        n = number ? small.n : (int)(d[0] & 0xFF);
+        if ((!number && d[0] >> 24 == DONE_SHINE >> 24) || !n || (registers_of(b) && (b[8] > 4 || b[9] != 0x10000000 || b[10] != 14))) {
             return 0;
         }
         state = state_of(b + 12, registers_of(b), b[33] >> 15 & 0x7FF, state);
@@ -2574,7 +2726,15 @@ static int make_items(Node *node, uint32_t *p, int words)
         }
         node->loads |= registers_of(b) && BITS(s_states[state].first, 20, 6) != T8 && BITS(s_states[state].first, 61, 3);
         item = &s_items[s_itemCount];
-        if (kind >= WITH_MORPH) {
+        if (number) {
+            const Box box = small_box(&small);
+
+            memcpy(item, &box, 12), memcpy(&item->sx, &box.sx, 12);
+            s_more[s_itemCount].longest = 0;
+            if (kind == WITH_MOVES) {
+                memcpy(s_more[s_itemCount].by, small.by, 4);
+            }
+        } else if (kind >= WITH_MORPH) {
             Box box = kind == WITH_BLEND ? blend_box(d) : box_of(PLACE_OF(d)->lo, PLACE_OF(d)->hi);
 
             memcpy(item, &box, 12), memcpy(&item->sx, &box.sx, 12);
@@ -2587,8 +2747,8 @@ static int make_items(Node *node, uint32_t *p, int words)
                 memcpy(s_more[s_itemCount].by, d + 7 + n * 5, 4);
             }
         }
-        item->at = (uint32_t)n << 24 | ((uint32_t)(d + 7) >> 2 & 0xFFFFFF);
-        item->what = (uint32_t)s_clusterCount << 16 | state << 3 | kind;
+        item->at = (uint32_t)n << 24 | ((number ? (uint32_t)small.v : (uint32_t)(d + 7)) >> 2 & 0xFFFFFF);
+        item->what = (uint32_t)s_clusterCount << 18 | number << 12 | state << 3 | kind;
         {
             for (i = 0; i < n; i += CLUSTER) {
                 const int count = n - i < CLUSTER ? n - i : CLUSTER;
@@ -2596,7 +2756,7 @@ static int make_items(Node *node, uint32_t *p, int words)
                 const float *a, *o;
                 const int stride = places(item, i, count, &a, &o);
 
-                if (kind >= WITH_MORPH) {
+                if (kind >= WITH_MORPH || number) {
                     const float side = fmaxf(longest_side(a, stride, count), o ? longest_side(o, stride, count) : 0);
 
                     s_more[s_itemCount].longest = fmaxf(side, s_more[s_itemCount].longest);
@@ -2659,6 +2819,8 @@ static __attribute__((noinline)) Node *make_node(uint32_t *p, int words)
     gfx_note(made ? "no room for the list of a map's packet, words" : "a map's packet that is no list, words", words);
     return 0;
 }
+
+#include "gfx_map_fast.h"
 
 /* ---- drawing them: first what is in the picture, in the VFPU without anything else in between, then the GE's commands */
 
@@ -2738,7 +2900,7 @@ static int clusters_seen(const Seen *seen, int count, const float *length, Range
     for (k = 0; k < count; k++) {
         const Item *item = seen[k].item;
         const int n = COUNT(item);
-        Cluster *c = &s_clusters[item->what >> 16];
+        Cluster *c = &s_clusters[FIRST_CLUSTER(item)];
         int at, more, joins = 0;
 
         if (!seen[k].edge) {
@@ -2945,6 +3107,71 @@ static inline void put_triangles(const MapVertex *v, int n)
     ge_put(G_PRIM, GU_TRIANGLES << 16 | n);
 }
 
+/* What the vertices of the next drawing are: 0 = the map's own, the highest bit = small ones, as in SMALL_AT but for the address; others: as in Late. */
+static uint32_t s_placed;
+static void place(uint32_t at, uint32_t wind);
+static void tint_state(void);
+
+/* A part of an item of small vertices in 32 bits, see Late: where they are, the number of their middle, whether there is an index; its first vertex, its vertices,
+ * those of the item */
+#define WITH_INDEX 0x40000000
+#define SMALL_AT(item) (0x80000000 | (uint32_t)s_middles[MIDDLE_OF(item)][3] << 30 | (uint32_t)MIDDLE_OF(item) << 24 | ((item)->at & 0xFFFFFF))
+#define SMALL_PART(first, count, n) ((first) / CLUSTER | (count) / 3 << 3 | (INDEX_BYTES(n) / 4 - 1) << 10)
+#define IS_SMALL(at) ((at) >> 31)
+#define SMALL_VERTICES(at) ((const SmallVertex *)(0x08000000 | ((at) << 2 & 0x3FFFFFC)))
+#define SMALL_INDEX(at, part) ((at) & WITH_INDEX ? (const uint8_t *)SMALL_VERTICES(at) - (((part) >> 10) + 1) * 4 : 0)
+#define SMALL_FIRST(part) ((int)((part) & 7) * CLUSTER)
+#define SMALL_COUNT(part) ((int)((part) >> 3 & 127) * 3)
+#define SMALL_MIDDLE(at) ((at) >> 24 & 63)
+
+static __attribute__((noinline)) void placed_small(uint32_t now)
+{
+    const uint32_t data = (uint32_t)(G_WORLD + 1) << 24;
+    const int16_t *at = s_middles[SMALL_MIDDLE(now)];
+    union { float f; uint32_t u; } size = { 32768 / MAP_GRID }, x = { at[0] }, y = { at[1] }, z = { at[2] };
+    uint32_t *o;
+
+    ge_set(G_VTYPE, now & WITH_INDEX ? SMALL_TYPE | GU_INDEX_8BIT : SMALL_TYPE);
+    if (IS_SMALL(s_placed)) {
+        o = ge_at;
+        *o++ = (uint32_t)G_WORLD << 24 | 9;
+    } else {
+        if ((s_placed & 3) == 2) { /* the lights are for colors that change */
+            tint_state();
+        }
+        o = ge_at;
+        o[0] = (uint32_t)G_WORLD << 24;
+        o[1] = data | size.u >> 8, o[2] = data, o[3] = data, o[4] = data, o[5] = data | size.u >> 8, o[6] = data, o[7] = data, o[8] = data, o[9] = data | size.u >> 8;
+        o += 10;
+    }
+    o[0] = data | x.u >> 8, o[1] = data | y.u >> 8, o[2] = data | z.u >> 8;
+    ge_at = o + 3;
+    s_placed = now;
+}
+
+static inline void place_small(uint32_t at)
+{
+    at &= 0xFF000000;
+    if (at != s_placed) {
+        placed_small(at);
+    }
+}
+
+/* index: 0 = there is none */
+static inline void put_small(const SmallVertex *v, const uint8_t *index, int first, int n)
+{
+    if (index) {
+        index += first;
+        ge_set(G_BASE, (uint32_t)index >> 8 & 0xF0000);
+        ge_put(G_IADDR, (uint32_t)index);
+    } else {
+        v += first;
+    }
+    ge_set(G_BASE, (uint32_t)v >> 8 & 0xF0000);
+    ge_put(G_VADDR, (uint32_t)v);
+    ge_put(G_PRIM, GU_TRIANGLES << 16 | n);
+}
+
 /* A part of an item with triangles that may reach from the picture out of the area of the GE, which leaves them out then: those that do are cut. All others
  * it can have as they are: what it leaves out or cuts at the near plane is not in the picture. near: a bit for each triangle to look at */
 static __attribute__((noinline)) void put_cut(const MapVertex *v, int n, unsigned near, int side)
@@ -2993,6 +3220,60 @@ static __attribute__((noinline)) void put_cut(const MapVertex *v, int n, unsigne
         }
     } else {
         put_triangles(v, n);
+    }
+}
+
+/* the same for small vertices */
+static __attribute__((noinline)) void put_cut_small(uint32_t at, uint32_t part, unsigned near, int side)
+{
+    static struct { MapVertex v[3]; uint32_t planes; int at; } found[CLUSTER / 3];
+    const SmallVertex *v = SMALL_VERTICES(at);
+    const uint8_t *index = SMALL_INDEX(at, part);
+    const int first = SMALL_FIRST(part), n = SMALL_COUNT(part), number = SMALL_MIDDLE(at);
+    int i, j, k, count = 0, whole = 0, cuts = 0;
+
+    for (i = 0; near; i += 3, near >>= 1) {
+        uint32_t c[3];
+
+        if (near & 1) {
+            small_vertices(found[count].v, v, index, first + i, s_middles[number], 3);
+            vertices_out(c, found[count].v, 3);
+            if ((c[0] | c[1] | c[2]) && !(c[0] & c[1] & c[2]) && !hidden(found[count].v, side)) {
+                found[count].planes = c[0] | c[1] | c[2], found[count++].at = i;
+            }
+        }
+    }
+    if (count) {
+        uint8_t *rest;
+        MapVertex *extra;
+
+        ge_reserve(n + count * CUT_MOST * sizeof *extra + 64);
+        rest = ge_vertices(n);
+        for (i = k = 0; i < n; i += 3) {
+            if (k < count && found[k].at == i) {
+                k++;
+            } else {
+                for (j = first + i; j < first + i + 3; j++) {
+                    rest[whole++] = index ? index[j] : j;
+                }
+            }
+        }
+        extra = ge_vertices(count * CUT_MOST * sizeof *extra);
+        for (i = 0; i < count; i++) {
+            cuts += cut(extra + cuts, found[i].v, found[i].planes);
+        }
+        ge_vertices_end(extra, extra + cuts);
+        if (whole) {
+            place_small(at | WITH_INDEX);
+            put_small(v, rest, 0, whole);
+        }
+        if (cuts) {
+            place(0, 0);
+            put_triangles(extra, cuts);
+        }
+    } else {
+        place_small(at);
+        put_small(v, index, first, n);
     }
 }
 
@@ -3070,12 +3351,27 @@ static const MapVertex *tinted(const MapVertex *v, int n, int more)
     return o;
 }
 
+/* the same for small ones; they become vertices like the others */
+static const MapVertex *tinted_small(uint32_t at, uint32_t part, int more)
+{
+    const int n = SMALL_COUNT(part);
+    MapVertex *o;
+
+    ge_reserve(((n + 3) & ~3) * sizeof *o + 256 + more);
+    o = map_vertices(n);
+    small_vertices(o, SMALL_VERTICES(at), SMALL_INDEX(at, part), SMALL_FIRST(part), s_middles[SMALL_MIDDLE(at)], n);
+    tint_four(o, o, n, (const float *)s_lateTinted);
+    return o;
+}
+
 /* what all batches of a packet have in common */
 static void node_state(int side)
 {
     ge_view(&s_map.view, s_map.key);
     ge_projection(1, s_map.depth[0], s_map.depth[1]);
-    ge_set(G_VTYPE, MAP);
+    if (!s_placed) { /* small vertices stay from one packet to the next */
+        ge_set(G_VTYPE, MAP);
+    }
     tint_state();
     cull(side);
 }
@@ -3150,7 +3446,29 @@ static void pairs_end(uint32_t pairs)
     ge_at = o + 13;
 }
 
-static void draw_items(const Seen *seen, const Range *r, const Range *end, int side, float weight)
+/* one that ge_map gives back, as the packet has it */
+static __attribute__((noinline)) void draw_old_way(const Node *node, const Item *item)
+{
+    const uint32_t *q = node->packet + 22;
+    int i = item - &s_items[node->first], batches;
+
+    for (;;) {
+        if (!*q || *q == 0x11000000) {
+            q++;
+        } else if (i-- == 0) {
+            break;
+        } else {
+            q += is_short(*q) ? *q & 0xFFFF : 1 + (q[41] >> 24 == DONE_MORPH >> 24 ? 51 + (q[41] & 0xFF) * 8 : q[41] >> 8 & 0xFFFF);
+        }
+    }
+    if (is_short(*q)) {
+        vu1_short_batch(q);
+    } else {
+        vu1_static_batch((uint32_t *)q + 1, (item->what & 7) == WITH_MORPH ? 51 + COUNT(item) * 8 : (int)(q[41] >> 8 & 0xFFFF), &batches);
+    }
+}
+
+static void draw_items(const Node *node, const Seen *seen, const Range *r, const Range *end, int side, float weight)
 {
     const Vec *f = vec(3);
     int moved = 0, bent = 1, vertices = 0; /* bent: the fog may be set for other distances */
@@ -3160,18 +3478,16 @@ static void draw_items(const Seen *seen, const Range *r, const Range *end, int s
         const int k = r->seen;
         const Item *item = seen[k].item;
         const int kind = item->what & 7;
-        State *s = &s_states[item->what >> 3 & 0x1FFF];
+        State *s = &s_states[STATE_OF(item)];
 
         if (s != s_state) {
             set_state(s);
         }
         if (s->draw != READY) {
             if (s->draw == OLD_WAY) {
-                uint32_t *p = (uint32_t *)PLACE(item) - 47;
-                int batches;
-
+                place(0, 0);
                 ge_drawn();
-                vu1_static_batch(p, kind == WITH_MORPH ? 51 + COUNT(item) * 8 : (int)(p[40] >> 8 & 0xFFFF), &batches);
+                draw_old_way(node, item);
                 s_tint = s_lateTint; /* the batch has switched it off */
                 node_state(side);
                 s_state = 0, bent = 1;
@@ -3203,6 +3519,34 @@ static void draw_items(const Seen *seen, const Range *r, const Range *end, int s
             ge_setf(G_TEXTURE_OFFSET, s->scale[2]);
             ge_setf(G_TEXTURE_OFFSET + 1, s->scale[3]);
             moved = 0;
+        }
+        if (MIDDLE_OF(item)) {
+            const uint32_t at = SMALL_AT(item);
+
+            for (; r < end && r->seen == k; r++) {
+                const uint32_t part = SMALL_PART(r->first, r->count, COUNT(item));
+
+                if (s_tint == 2) {
+                    const MapVertex *v = tinted_small(at, part, r->cut ? r->count * (2 + CUT_MOST / 3 * sizeof *v) : 0);
+
+                    place(0, 0);
+                    if (r->cut) {
+                        put_cut(v, r->count, r->cut, side);
+                    } else {
+                        put_triangles(v, r->count);
+                    }
+                } else if (r->cut) {
+                    put_cut_small(at, part, r->cut, side);
+                } else {
+                    place_small(at);
+                    put_small(SMALL_VERTICES(at), SMALL_INDEX(at, part), r->first, r->count);
+                }
+                vertices += r->count;
+            }
+            continue;
+        }
+        if (s_placed) {
+            place(0, 0);
         }
         if (kind >= WITH_MORPH && s_tint != 2) {
             const uint32_t pairs = PAIRS_OF(item);
@@ -3256,9 +3600,9 @@ static void draw_items(const Seen *seen, const Range *r, const Range *end, int s
  * Mi'ihen Highroad, for 170 different states. So what is not blended waits until anything else is to be drawn or a matrix changes, and then goes out state
  * by state. */
 typedef struct { uint32_t at; union { struct { uint8_t first, count; }; uint16_t triangles; }; uint16_t next; } Late; /* at: the vertices, or as PAIRS_OF, or
- * + 3: a stack of gfx_lod.h, triangles + 0x8000 if its colors have an alpha. next: number + 1 | s_wind's << 12 */
+ * as SMALL_AT, and triangles as SMALL_PART, or + 3: a stack of gfx_lod.h, triangles + 0x8000 if its colors have an alpha. next: number + 1 | s_wind's << 12 */
 #define LATE 4095
-static Late s_late[LATE];
+static Late *s_late;
 static uint16_t s_lateOf[STATES][4][2];     /* first, last; for each side, without and with the fog at its end */
 static uint16_t s_lateStates[STATES];       /* in the order they came */
 static int s_lateCount, s_lateStateCount, s_lateGiven = -1; /* the state that the packets leave to the GS's registers */
@@ -3266,9 +3610,23 @@ static int s_lateCount, s_lateStateCount, s_lateGiven = -1; /* the state that th
 typedef struct { uint32_t at; union { struct { uint8_t first, count; }; uint16_t triangles; }; uint8_t wind, fog; uint16_t state, side; } Over; /* wind: for a stack how much of
  * it is there, 255 = all */
 #define OVER 1024
-static Over s_over[OVER];
+static Over *s_over;
 static struct { float near, far; } s_overFog[64];
 static int s_overCount, s_overFogs;
+
+void vu1_lists(void *memory) /* VU1_LISTS bytes */
+{
+    _Static_assert(DETAILS * sizeof(Detail) + ITEMS * (sizeof(Item) + sizeof(More)) + CLUSTERS * sizeof(Cluster) + STATES * sizeof(State) + NODES * sizeof(Node) + LATE * sizeof(Late) + OVER * sizeof(Over) <= VU1_LISTS, "VU1_LISTS");
+    s_details = memory;
+    s_items = (Item *)(s_details + DETAILS);
+    s_clusters = (Cluster *)(s_items + ITEMS);
+    s_states = (State *)(s_clusters + CLUSTERS);
+    s_nodes = (Node *)(s_states + STATES);
+    s_more = (More *)(s_nodes + NODES);
+    s_late = (Late *)(s_more + ITEMS); /* these two are empty between two pictures */
+    s_over = (Over *)(s_late + LATE);
+}
+
 static Vec s_lateFog;
 static float s_winds[16], s_wind;            /* how far the wind has moved the vegetation: all that there were lately, the packet's */
 static int s_windCount, s_windAt;
@@ -3284,9 +3642,9 @@ typedef struct { uint32_t at[2]; uint16_t count[2], state, step; uint8_t side, k
 #define LOD_STACKS 2048
 static float s_lodAt[3], s_lodSize;
 
-/* what the vertices of the next drawing are: where s_placed was, 0 = the map's own. wide: of a stack */
-static uint32_t s_placed, s_placedWind;
+static uint32_t s_placedWind;
 
+/* for the next drawing, at: as in Late but for small vertices (place_small), 0 = the map's own; wind: for a stack whether its colors have an alpha */
 static void place(uint32_t at, uint32_t wind)
 {
     if ((at & 3) == 3) {
@@ -3375,14 +3733,26 @@ static const MapVertex *pair_vertices(uint32_t pairs, int first, int count, floa
 }
 
 /* triangles that have waited: of Late, Over */
-static inline void put_late(uint32_t at, int first, int count, uint32_t wind)
+static inline int put_late(uint32_t at, uint32_t part, int first, int count, uint32_t wind)
 {
-    if (s_tint == 2) {
+    if (IS_SMALL(at)) {
+        count = SMALL_COUNT(part);
+        if (s_tint == 2) {
+            const MapVertex *v = tinted_small(at, part, 0);
+
+            place(0, 0);
+            put_triangles(v, count);
+        } else {
+            place_small(at);
+            put_small(SMALL_VERTICES(at), SMALL_INDEX(at, part), SMALL_FIRST(part), count);
+        }
+    } else if (s_tint == 2) {
         put_triangles(tinted(at & 3 ? pair_vertices(at, first, count, s_winds[wind]) : (const MapVertex *)at + first, count, 0), count);
     } else {
         place(at, wind);
         put_triangles(at & 3 ? pair_at(at, first) : (const MapVertex *)at + first, count);
     }
+    return count;
 }
 
 static inline void late_state(State *s)
@@ -3419,11 +3789,10 @@ static __attribute__((noinline)) void late_over(void)
             ge_fogged = 1;
             fog(f, bent == 0 ? 0 : bent == 1 ? end : s_overFog[bent - 2].near, bent == 0 ? 0 : bent == 1 ? end + 1 : s_overFog[bent - 2].far);
         }
-        if ((l->at & 3) == 3) {
+        if (!IS_SMALL(l->at) && (l->at & 3) == 3) {
             vertices += l->wind == 255 ? put_stack(l->at, l->triangles) : put_fading(s, l->at, l->triangles, l->wind);
         } else {
-            put_late(l->at, l->first, l->count, l->wind);
-            vertices += l->count;
+            vertices += put_late(l->at, l->triangles, l->first, l->count, l->wind);
         }
         if (!((l - s_over) & 63)) {
             ge_drawn();
@@ -3475,11 +3844,10 @@ static __attribute__((noinline)) void late_draw(void)
             while (at) {
                 const Late *l = &s_late[at - 1];
 
-                if ((l->at & 3) == 3) {
+                if (!IS_SMALL(l->at) && (l->at & 3) == 3) {
                     vertices += put_stack(l->at, l->triangles);
                 } else {
-                    put_late(l->at, l->first, l->count, l->next >> 12);
-                    vertices += l->count;
+                    vertices += put_late(l->at, l->triangles, l->first, l->count, l->next >> 12);
                 }
                 at = l->next & 4095;
                 if (!(++done & 63)) {
@@ -3506,6 +3874,10 @@ void vu1_late(void)
     vu1_waits = 0, vu1_changed = 1;
     if (s_lateCount | s_overCount) {
         late_draw();
+    }
+    if (s_placed) {
+        ge_reserve(0);
+        place(0, 0);
     }
     s_state = 0;
     if (s_lateGiven >= 0) {
@@ -3545,10 +3917,18 @@ static int wait_for_others(const Seen *seen, Range *r, int count, int side)
     while (r < end) {
         const int k = r->seen;
         const Item *item = seen[k].item;
-        const int kind = item->what & 7, n = item->what >> 3 & 0x1FFF, may = s_mayWait[n];
+        const int kind = item->what & 7, n = STATE_OF(item), may = s_mayWait[n];
         const float near = seen[k].near > 0 ? seen[k].near : 0;
-        uint32_t at = kind >= WITH_MORPH ? PAIRS_OF(item) : (uint32_t)PLACE(item);
+        const int small = MIDDLE_OF(item);
+        const uint32_t at = small ? SMALL_AT(item) : kind >= WITH_MORPH ? PAIRS_OF(item) : (uint32_t)PLACE(item);
         int way = side == CLOCKWISE, bent = 0;
+
+        if (s_fasts) {
+            s_fasts->drawn[item - s_items] = ge_frame;
+            if (small && at & WITH_INDEX && s_wantedCount < WANTED) {
+                s_fasts->wanted[s_wantedCount++] = item - s_items;
+            }
+        }
 
         if (!(may & 1) || (kind != AS_IT_IS && kind < WITH_MORPH)) {
             way = -1;
@@ -3567,20 +3947,23 @@ static int wait_for_others(const Seen *seen, Range *r, int count, int side)
             }
         }
         for (; r < end && r->seen == k; r++) {
+            uint32_t part;
+
             if (way < 0 || r->cut) {
                 blended |= may | (s_states[n].prim >> 3 & 8);
                 *o++ = *r;
                 continue;
             }
+            part = small ? SMALL_PART(r->first, r->count, COUNT(item)) : r->first | r->count << 8; /* as first and count */
             if (may & 8) {
                 if (s_overCount == OVER) {
                     late_draw();
                     bent = bent > 1 ? 0 : bent; /* its fog is gone: that of all does for once */
                 }
-                s_over[s_overCount++] = (Over){ .at = at, .first = r->first, .count = r->count, .wind = s_windAt, .fog = bent, .state = n, .side = side == CLOCKWISE };
+                s_over[s_overCount++] = (Over){ .at = at, .triangles = part, .wind = s_windAt, .fog = bent, .state = n, .side = side == CLOCKWISE };
                 continue;
             }
-            late_add(n, way, (Late){ .at = at, .first = r->first, .count = r->count, .next = s_windAt << 12 });
+            late_add(n, way, (Late){ .at = at, .triangles = part, .next = s_windAt << 12 });
         }
     }
     if (blended & 8 && s_lateCount | s_overCount) { /* over what is behind them */
@@ -3757,13 +4140,13 @@ int vu1_node(uint32_t *p, int quadwords)
                 s_state = 0;
             }
         }
-        draw_items(seen, ranges, ranges + count, side, vec(5)->w);
+        draw_items(node, seen, ranges, ranges + count, side, vec(5)->w);
         ge_drawn();
     }
     s_tint = 0;
     if (node->loads) {
         for (item = &s_items[node->first]; item < end; item++) {
-            write_state(&s_states[item->what >> 3 & 0x1FFF]);
+            write_state(&s_states[STATE_OF(item)]);
         }
     } else {
         s_lateGiven = node->last;

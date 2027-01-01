@@ -5,6 +5,7 @@
  *   test <image> effect <id> <seconds> [out.wav]                   one of the common effects
  *   test <image> songs <seconds>                                   all pieces against the player
  *   test <image> streams <seconds>                                 a voice from the disc, the same as battle voice and as shout, movie sound
+ * SMALL=<KB> in the environment: the module's small form (PSP-1000) with that much memory for the samples.
  * Build: test/build.sh */
 #include <math.h>
 #include <stdarg.h>
@@ -23,7 +24,7 @@ const Spu *player_spu(void);
 
 static FILE *s_disc;
 static Spu s_spu;
-static int s_errors;
+static int s_errors, s_small;
 
 static int disc_read(s64 pos, void *buffer, int size) {
     return fseeko(s_disc, pos, SEEK_SET) || fread(buffer, 1, (size_t)size, s_disc) != (size_t)size;
@@ -56,7 +57,7 @@ void iop_spu_sync(const void *p, u32 size) { (void)p; (void)size; }
 /* ------------------------------------------------------------------ the sound files: four in front of the effects, module 24 */
 #define DRV_RATE 240
 typedef struct { u32 sector, size; } File;
-static File s_wave, s_waveSec, s_music, s_musicSec, s_seBlock;
+static File s_wave, s_waveSec, s_music, s_musicSec, s_seBlock, s_shouts;
 static u32 s_voiceSector; /* a line of the battle voices */
 static int files_find(void) {
     static u32 table[0x40000];
@@ -77,6 +78,8 @@ static int files_find(void) {
                 *f[k] = (File){a & 0x3fffff, (((b & 0x3fffff) - (a & 0x3fffff)) * 256 - (a >> 24)) * 8};
             }
             s_voiceSector = table[module[27] + 1] & 0x3fffff;
+            s_shouts = (File){table[module[24] + 5] & 0x3fffff, 0};
+            s_shouts.size = (((table[module[24] + 6] & 0x3fffff) - s_shouts.sector) * 256 - (table[module[24] + 5] >> 24)) * 8;
             return 1;
         }
     }
@@ -143,7 +146,10 @@ static void start(void) {
     static IopsTables tables;
     static const IopsHost host = {disc_read, say, standby, "", NULL, &tables};
     tables_find(&tables);
-    iops_init(&host, &s_spu);
+    /* as s_full and s_small of src/snd.c */
+    IopsSizes size = {0x1F5220, 0x2CF00, 0x10000, 0x31000, 0x84000, 0x10000, 0};
+    if (s_small) size = (IopsSizes){(u32)s_small * 1024, 0x1F000, 0xD800, 0, 0x6000, 0xAE00, 0};
+    iops_init(&host, &s_spu, &size, calloc(1, iops_memory(&size)));
     if (getenv("LEVELS")) { /* "<music> <effects> <voices>", 0..256: the player's volumes */
         int level[3] = { 256, 256, 256 };
         sscanf(getenv("LEVELS"), "%d %d %d", &level[0], &level[1], &level[2]);
@@ -299,7 +305,8 @@ static void compare(const char *what, const s16 *a, const s16 *b, int seconds) {
     s_errors += differ || !sound;
 }
 
-/* the four ways of samples that are not in a bank */
+/* the ways of samples that are not in a bank */
+static s16 s_late[SPU_BLOCK * 2];
 static void streams(int seconds) {
     u32 h[8];
     disc_read((s64)s_voiceSector * 2048, h, sizeof h); /* "VS", flags, -, blocks left, pitch, volume */
@@ -316,12 +323,31 @@ static void streams(int seconds) {
     cmd(0x36, 0, 64, 127, 0, 0);
     compare("voice from the disc, battle voice", voice, take(seconds), seconds);
 
-    u8 *shouts = calloc(1, 4096 + (size_t)size); /* offsets, then the lines */
-    ((s32 *)shouts)[5] = 4096;
-    memcpy(shouts + 4096, line, (size_t)size);
-    iops_transfer(shouts, s_at[4], 4096 + size);
-    cmd(0x37, 5, 64, 127, 0, 0);
-    compare("voice from the disc, shout", voice, take(seconds), seconds);
+    if (!s_small) {
+        u8 *shouts = calloc(1, 4096 + (size_t)size); /* offsets, then the lines */
+        ((s32 *)shouts)[5] = 4096;
+        memcpy(shouts + 4096, line, (size_t)size);
+        iops_transfer(shouts, s_at[4], 4096 + size);
+        cmd(0x37, 5, 64, 127, 0, 0);
+        compare("voice from the disc, shout", voice, take(seconds), seconds);
+    }
+
+    u8 *all = slurp((s64)s_shouts.sector * 2048, s_shouts.size); /* the disc's own shouts, against the same lines as battle voices */
+    if (s_small) iops_shouts(s_shouts.sector, s_shouts.size);
+    else iops_transfer(all, s_at[4], (int)s_shouts.size);
+    for (int i = 0; i < ((const s32 *)all)[0] / 4; i++) {
+        char what[40];
+        const u8 *one = all + ((const s32 *)all)[i];
+        iops_transfer(one, s_at[3], (int)rd32(one + 12) * 2048);
+        cmd(0x36, 0, 64, 127, 0, 0);
+        const s16 *want = take(seconds);
+        cmd(0x37, i, 64, 127, 0, 0);
+        if (s_small) render(s_late); /* the line is read after this interrupt, and begins with the next */
+        snprintf(what, sizeof what, "shout %d", i);
+        compare(what, want, take(seconds), seconds);
+        free((void *)want);
+    }
+    if (s_small) return; /* movies play past the module, and the small form has no memory for their sound */
 
     enum { AREA = 0xc800 }; /* a movie's ring: 256 samples left, 256 right and so on */
     static s16 pcm[AREA / 2];
@@ -338,6 +364,7 @@ static void streams(int seconds) {
 
 int main(int argc, char **argv) {
     if (argc < 4) return 2;
+    s_small = getenv("SMALL") ? atoi(getenv("SMALL")) : 0;
     s_disc = fopen(argv[1], "rb");
     if (!s_disc) return 2;
     if (!files_find()) {

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Puts the whole source code of the PSP port into one ZIP file, with all that a build needs besides the compilers and the decomp. No game data.
 
-usage: source_zip.py <folder for the ZIP file>
+usage: source_zip.py <folder for the ZIP file> [--decomp <git checkout of the decomp>]
 Takes what is committed: port-psp/, the C# readers that ffxprep uses, and the licences. Not the decomp, whose sources have tables of the disc in
-them, such as two fonts: DECOMP.txt says where it is and which revision. STAND.txt in it names the commit and the SHA-256 of every file."""
+them, such as two fonts: DECOMP.txt says where it is and which revision. With --decomp it is in the ZIP file, too, ready to
+build: not for publishing without a thought about those tables. STAND.txt in it names the commit and the SHA-256 of every file."""
 import hashlib, io, os, re, subprocess, sys, tarfile, time, zipfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -16,12 +17,13 @@ def git(folder, *a, text=True):
     return r.stdout.strip() if text else r.stdout
 
 
-def committed(folder, prefix, *paths):
+def committed(folder, prefix, *paths, revision="HEAD"):
     """name in the ZIP -> contents"""
-    with tarfile.open(fileobj=io.BytesIO(git(folder, "-c", "core.autocrlf=false", "archive", "--format=tar", "HEAD", *paths, text=False))) as t:
+    with tarfile.open(fileobj=io.BytesIO(git(folder, "-c", "core.autocrlf=false", "archive", "--format=tar", revision, *paths, text=False))) as t:
         return {prefix + m.name: (t.extractfile(m).read(), m.mode) for m in t.getmembers() if m.isfile()}
 
 
+decomp = sys.argv.pop() if len(sys.argv) == 4 and sys.argv[2] == "--decomp" and sys.argv.remove("--decomp") is None else None
 if len(sys.argv) != 2:
     sys.exit(__doc__)
 to = sys.argv[1]
@@ -37,6 +39,13 @@ files["OpenSpira/THIRD_PARTY_NOTICES.md"] = files["OpenSpira/port-psp/release/SO
 files["DECOMP.txt"] = ("The game's code is not in this file. It is the Final Fantasy X decompilation (MIT licence), and this port is built from exactly this revision:\n\n"
                        "  git clone https://github.com/khasinski/final-fantasy-x-decomp\n  git -C final-fantasy-x-decomp checkout %s\n\n"
                        "Then build port-psp with DECOMP=<that folder>, see DOKUMENTATION.md.\n" % want).encode(), 0o644
+if decomp:
+    files.update(committed(decomp, "final-fantasy-x-decomp/", revision=want))
+    files["final-fantasy-x-decomp/REVISION"] = (want + "\n").encode(), 0o644  # tools/prepare_decomp.py asks for it where no .git is
+    files["DECOMP.txt"] = ("final-fantasy-x-decomp is the Final Fantasy X decompilation (MIT licence), unchanged, at the revision this port is built from:\n\n"
+                           "  https://github.com/khasinski/final-fantasy-x-decomp\n  %s\n\nHow to build: DOKUMENTATION.md, section 5.\n" % want).encode(), 0o644
+    n = "OpenSpira/THIRD_PARTY_NOTICES.md"
+    files[n] = files[n][0].replace(b"its own sources are not\nin here, `DECOMP.txt` names the revision.", b"its own sources are\nin `final-fantasy-x-decomp`."), 0o644
 files["DOKUMENTATION.md"] = files["OpenSpira/port-psp/DOKUMENTATION.md"]
 commit = git(root, "rev-parse", "HEAD")
 text = "OpenSpira PSP, Quellcode\nCommit %s\n%s\nDecomp %s\nZIP vom %s UTC\n\nSHA-256 der Dateien:\n" % (

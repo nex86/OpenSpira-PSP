@@ -4,6 +4,7 @@
 #include "debug_link.h"
 #include "host.h"
 #include "../usblink/usblink.h"
+#include "parts.h"
 #include "paths.h"
 #include <malloc.h>
 #include <pspkernel.h>
@@ -11,11 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define PRIORITY 0x30 /* as that of WLAN, see there */
-
-int debug_usb_kind;
-static volatile int s_runs;
-static UsbLink *s_usb; /* 40 KB, only once somebody wants them */
+static UsbLink *s_usb; /* 40 KB */
 static Link s_pc;
 
 static int chosen(void) { return debug_way == DEBUG_USB; }
@@ -78,28 +75,20 @@ static void serve(void)
     host_log("debug: the USB connection has ended\n");
 }
 
-static int usb_thread(SceSize size, void *args)
+void debug_usb(void)
 {
     static const char *const steps[] = { PATH_MODULE("usblink"), "the start of usblink.prx", "the bus", "the driver", "the port" };
     UsbLink *argument;
     char path[280];
     SceUID module = -1;
-    int i, r = 0, intr, status = 0;
+    int i, r = 0, status = 0;
 
-    (void)size;
-    (void)args;
-    host_float_mode();
-    link_own(1);
-again:
-    sceKernelDelayThread(700000); /* the player may only pass this choice */
-    s_usb = s_usb ? s_usb : memalign(64, sizeof *s_usb);
+    s_usb = memalign(64, sizeof *s_usb);
     if (!s_usb) {
         strcpy(debug_text, "Not possible: no memory.");
         while (chosen())
             sceKernelDelayThread(100000);
-        s_runs = 0;
-        link_own(0);
-        return sceKernelExitDeleteThread(0);
+        return;
     }
     argument = s_usb;
     memset(s_usb, 0, sizeof *s_usb);
@@ -140,30 +129,10 @@ again:
         case 3: sceUsbStop(USBLINK_DRIVER, 0, NULL); break;
         case 2: sceUsbStop(PSP_USBBUS_DRIVERNAME, 0, NULL); break;
         case 1: sceKernelStopModule(module, 0, NULL, &status, NULL); break;
-        case 0: sceKernelUnloadModule(module); break;
+        case 0: r = sceKernelUnloadModule(module); break;
         }
     }
-    intr = sceKernelCpuSuspendIntr();
-    s_runs = chosen();
-    sceKernelCpuResumeIntr(intr);
-    if (s_runs)
-        goto again;
-    link_own(0);
-    return sceKernelExitDeleteThread(0);
-}
-
-void debug_usb_switch(void)
-{
-    SceUID thread;
-
-    if (!chosen() || s_runs)
-        return; /* it ends by itself, or goes on */
-    strcpy(debug_text, "Setting up the USB port...");
-    s_runs = 1;
-    thread = sceKernelCreateThread("debug_usb", usb_thread, PRIORITY, 0x2000, PSP_THREAD_ATTR_USER, NULL);
-    if (thread < 0 || sceKernelStartThread(thread, 0, NULL) < 0) {
-        host_log("debug: no thread (%08x)\n", thread);
-        snprintf(debug_text, sizeof debug_text, "Not possible: no thread (%08x).", thread);
-        s_runs = 0;
+    if (r >= 0 || module < 0) { /* otherwise the driver is still there and may use it */
+        free(s_usb);
     }
 }

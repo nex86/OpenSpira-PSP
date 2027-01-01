@@ -293,7 +293,7 @@ static void __attribute__((noreturn)) show_and_leave(const char *text)
     sceDisplayGetFrameBuf(&crash_picture.top, &crash_picture.width, &crash_picture.format, PSP_DISPLAY_SETBUF_IMMEDIATE);
     sceKernelDcacheWritebackInvalidateAll();
     /* over the end of the PS2's memory: the game is over, and its variables, for a PC that asks, are at the beginning */
-    pspDebugScreenInitEx((void *)((((uint32_t)ee_mem + EE_HI - EE_LO - 512 * 272 * 4) & ~63) | 0x40000000), PSP_DISPLAY_PIXEL_FORMAT_8888, 1);
+    pspDebugScreenInitEx((void *)((((uint32_t)ee_mem + EE_SIZE - 512 * 272 * 4) & ~63) | 0x40000000), PSP_DISPLAY_PIXEL_FORMAT_8888, 1);
     pspDebugScreenPrintf("OpenSpira stopped:\n%s\n\nWritten to " LOG_CRASH " in the program's folder.\n\nX: back to the launcher\nSTART: leave\n\n"
                          "If nothing happens then, hold the power switch for ten seconds.\n%s", text, debug_way >= DEBUG_WLAN ? "\nThe PC can still ask.\n" : "");
     do {

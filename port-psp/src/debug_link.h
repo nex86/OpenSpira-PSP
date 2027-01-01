@@ -40,4 +40,3 @@ struct Link {
 
 int link_begin(Link *l, int greet);  /* send, recv and free are set. < 0 = the connection has ended */
 int link_step(Link *l);              /* 0 = there was nothing to do, 1 = there was, < 0 = it has ended */
-void link_own(int on);               /* only one of the two ways at a time: 1 waits until the other one has ended */

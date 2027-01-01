@@ -6,6 +6,8 @@
 #include "ffx/atel_chr_cmd.h"
 #include "ffx/chr_gs_packet.h"
 #include "ffx/atel_actor_table.h"
+#include "ffx/chr_fx_slot.h"
+#include "ffx/port_memory.h"
 
 typedef struct { u32 w[2]; } __attribute__((packed)) Ahead;
 typedef struct {
@@ -20,9 +22,13 @@ typedef struct { s8 *data; u16 channel; } Source;   /* all of a curve's packed d
 typedef struct { s16 current, target; } Value;      /* of all channels, of those with a curve only while another motion blends in */
 typedef struct {
     s32 count;                  /* curves */
+    s32 room;                   /* for so many */
     const ChrBoneRemap *remap;  /* the curves' places are for this one */
     u8 placed;                  /* 0: they have none, or other channels wait for the bones */
     u8 reached;                 /* the curves are where they shall be: current is target, too */
+#ifdef FIGURE_CHECK
+    void *twin;
+#endif
 } __attribute__((aligned(16))) Head;
 typedef struct { Head *head; Curve *curves; Source *sources; Value *values; u16 *changed; } Motion; /* changed: a bit for each channel that its bone does not have */
 
@@ -33,14 +39,13 @@ _Static_assert(sizeof(Head) + 9 * (sizeof(Curve) + sizeof(Source) + sizeof(Value
 
 static inline Motion motion_of(const Chr *chr)
 {
-    int bones = chr->hdr->boneCount;
     Motion m;
 
     m.head = (Head *)chr->channels;
     m.curves = (Curve *)(m.head + 1);
-    m.sources = (Source *)&m.curves[bones * 9];
-    m.values = (Value *)&m.sources[bones * 9];
-    m.changed = (u16 *)&m.values[bones * 9];
+    m.sources = (Source *)&m.curves[m.head->room];
+    m.values = (Value *)&m.sources[m.head->room];
+    m.changed = (u16 *)&m.values[chr->hdr->boneCount * 9];
     return m;
 }
 
@@ -215,6 +220,12 @@ static __attribute__((noinline)) void frame_of_all(Chr *chr, const Motion *m, in
 
 s32 port_rests(Chr *chr); /* port_figure.c */
 
+#ifdef FIGURE_CHECK /* port_figure_check.c; the real functions are behind */
+#define Ch_MotionFrame motion_frame
+#define Ch_MotionSetupFcurve motion_setup
+#define Ch_MotionMoveData motion_move
+static
+#endif
 /* Ch_MotionApply, Ch_MotionCalcHokan and Ch_AnimCopy2 */
 void Ch_MotionFrame(Chr *chr)
 {
@@ -273,6 +284,128 @@ typedef struct {
     s32 eventsOffset;
 } MotionHeader;
 
+/* ---- the memory of the curves. Small (port_small_figures): for the motion with the most of them among all those that the character can play, which are
+ * in the memory before one begins (SG_AddMotionGroup). So it has to grow only when more are loaded, not in the middle of a fight. */
+
+static s32 size_of(s32 bones, s32 room)
+{
+    return sizeof(Head) + room * (sizeof(Curve) + sizeof(Source)) + bones * (9 * sizeof(Value) + 2);
+}
+
+static s32 curves_of(const MotionHeader *hdr, s32 bones)
+{
+    const u32 *bits = (const u32 *)((const u8 *)hdr + hdr->bitsOffset); /* two for each channel, 3: a curve */
+    s32 left = (hdr->boneCount < bones ? hdr->boneCount : bones) * 9, n = 0;
+
+    for (; left > 0; left -= 16) {
+        u32 w = *bits++;
+
+        w &= w >> 1 & (left < 16 ? 0x55555555U >> (32 - left * 2) : 0x55555555U);
+        w = (w & 0x33333333) + (w >> 2 & 0x33333333);
+        w = (w + (w >> 4)) & 0x0F0F0F0F;
+        n += w * 0x01010101 >> 24;
+    }
+    return n;
+}
+
+/* Ch_SetSequence: its own motions, and those of characters whose bones it knows */
+static s32 can_play(const Chr *chr, s32 group)
+{
+    const ChrParam *p = chr->param;
+    s32 i;
+
+    if (chr->id == group) {
+        return 1;
+    }
+    for (i = 0; p->identity.flagsWord & 1 && p->boneRemaps != 0 && i < p->boneRemapCount; i++) {
+        if (DISC_PTR(ChrBoneRemap, p->boneRemaps[i])->group == group) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* the most curves of a motion; file: of this one, 0 = of all that are loaded */
+static s32 room_for(const Chr *chr, sptr file)
+{
+    s32 i, k, n, most = 0;
+
+    for (i = 0; i < 100; i++) {
+        const ChrVmRes *res = g_ChrSequences[i].res;
+
+        if (res == 0 || (file != 0 && g_ChrSequences[i].group != file) || !can_play(chr, g_ChrSequences[i].id)) {
+            continue;
+        }
+        for (k = 0; k < res->recCount; k++) {
+            const MotionHeader *hdr = DISC_PTR(MotionHeader, DISC_PTR(ChrVmRec, res->recs)[k].arg);
+
+            /* one that is read when it begins has only an entry (port_clip.c), with the number for all its bones */
+            n = hdr == 0 ? 0 : *(const u32 *)hdr == ('C' | 'L' << 8 | 'I' << 16 | 'P' << 24) ? ((const s32 *)hdr)[3] : curves_of(hdr, chr->hdr->boneCount);
+            most = n > most ? n : most;
+        }
+    }
+    return most;
+}
+
+s32 port_motion_size(const Chr *chr)
+{
+    const s32 bones = chr->hdr->boneCount;
+
+    return port_small_figures ? size_of(bones, room_for(chr, 0)) : bones * 9 * (s32)sizeof(ChrFcurve);
+}
+
+/* the memory is there and has only zeros; size: of it */
+void port_motion_begin(Chr *chr, s32 size)
+{
+    const s32 bones = chr->hdr->boneCount;
+
+    if (bones != 0) {
+        ((Head *)chr->channels)->room = port_small_figures ? (size - size_of(bones, 0)) / (s32)(sizeof(Curve) + sizeof(Source)) : bones * 9;
+    }
+}
+
+static s32 grow(Chr *chr, s32 room)
+{
+    const Motion from = motion_of(chr);
+    Motion to;
+    void *work = port_malloc(size_of(chr->hdr->boneCount, room));
+
+    if (work == 0) {
+        return 0;
+    }
+    chr->channels = work;
+    *(Head *)work = *from.head;
+    ((Head *)work)->room = room;
+    to = motion_of(chr);
+    memcpy(to.curves, from.curves, from.head->count * sizeof(Curve));
+    memcpy(to.sources, from.sources, from.head->count * sizeof(Source));
+    memcpy(to.values, from.values, chr->hdr->boneCount * 9 * sizeof(Value));
+    memcpy(to.changed, from.changed, chr->hdr->boneCount * 2);
+    user_free(from.head, 6);
+    Ch_MemMoveSetTrigger();
+    return 1;
+}
+
+/* more motions are in the memory */
+void port_motion_loaded(sptr file)
+{
+    Chr *chr;
+
+    for (chr = g_ChrPool; port_small_figures && chr != 0 && chr != g_ChrPool + g_ChrPoolCount; chr++) {
+        if (chr->active && chr->channels != 0 && chr->hdr->boneCount != 0) {
+            const s32 room = room_for(chr, file);
+
+            if (room > ((Head *)chr->channels)->room) {
+                grow(chr, room);
+            }
+        }
+    }
+}
+
+#ifdef FIGURE_CHECK
+s32 port_motion_short;
+static
+#endif
 void Ch_MotionSetupFcurve(Chr *chr, void *arg)
 {
     const MotionHeader *hdr = arg;
@@ -303,6 +436,16 @@ void Ch_MotionSetupFcurve(Chr *chr, void *arg)
         return;
     }
     m = motion_of(chr);
+    i = curves_of(hdr, bones);
+    if (i > m.head->room) { /* a motion that no loaded file has */
+#ifdef FIGURE_CHECK
+        port_motion_short++;
+#endif
+        if (!grow(chr, i)) {
+            host_log("figure %04x: no memory for %d curves, %d stay as they begin\n", chr->id, i, i - m.head->room);
+        }
+        m = motion_of(chr);
+    }
     for (i = 0; i < m.head->count; i++) { /* those of the last motion */
         Value *v = &m.values[m.sources[i].channel];
 
@@ -329,8 +472,17 @@ void Ch_MotionSetupFcurve(Chr *chr, void *arg)
             v->target = *data++;
             break;
         case 3: {
-            Curve *c = &m.curves[m.head->count];
+            Curve none, *c = m.head->count < m.head->room ? &m.curves[m.head->count] : &none;
 
+            if (c == &none) {
+                c->cursor = (s8 *)(uptr)(data + 1);
+                c->value = c->delta = 0;
+                c->repeat = c->left = 0;
+                step(c);
+                v->target = c->value;
+                data += (s16)*data / 2;
+                break;
+            }
             m.sources[m.head->count++] = (Source){ (s8 *)(uptr)(data + 1), i };
             c->cursor = (s8 *)(uptr)(data + 1);
             c->value = c->delta = 0;
@@ -347,6 +499,9 @@ void Ch_MotionSetupFcurve(Chr *chr, void *arg)
     }
 }
 
+#ifdef FIGURE_CHECK
+static
+#endif
 /* the motion's data has moved */
 void Ch_MotionMoveData(Chr *chr, sptr distance)
 {
@@ -361,3 +516,62 @@ void Ch_MotionMoveData(Chr *chr, sptr distance)
         }
     }
 }
+
+/* does it play a motion that lies there? */
+s32 port_motion_inside(const Chr *chr, uptr from, uptr to)
+{
+    if ((uptr)chr->events >= from && (uptr)chr->events < to) {
+        return 1;
+    }
+    if (chr->hdr != 0 && chr->hdr->boneCount != 0 && chr->channels != 0) {
+        const Motion m = motion_of(chr);
+
+        return m.head->count != 0 && (uptr)m.sources[0].data >= from && (uptr)m.sources[0].data < to;
+    }
+    return 0;
+}
+#ifdef FIGURE_CHECK
+#undef Ch_MotionFrame
+#undef Ch_MotionSetupFcurve
+#undef Ch_MotionMoveData
+void port_check_bones(const Chr *chr, const ChrSlot *other);
+static struct { const void *of; Head *channels; ChrSlot *slots; s32 bones; } s_twins[256];
+
+/* does it again with the original's memory for the curves, and with the bones as they were */
+static void twice(Chr *chr, void (*what)(Chr *chr, void *arg), void *arg)
+{
+    static Chr before, after;
+    const s32 f = chr - g_ChrPool, bones = chr->hdr->boneCount;
+
+    if (!port_small_figures || bones == 0 || f >= 256) {
+        what(chr, arg);
+        return;
+    }
+    if (s_twins[f].bones != bones || ((Head *)chr->channels)->twin != s_twins[f].channels) { /* a new character */
+        user_free(s_twins[f].channels, 6), user_free(s_twins[f].slots, 6);
+        s_twins[f].channels = port_malloc(bones * 9 * sizeof(ChrFcurve)), s_twins[f].slots = port_malloc(bones * sizeof(ChrSlot));
+        s_twins[f].bones = bones;
+        s_twins[f].channels->room = bones * 9;
+        ((Head *)chr->channels)->twin = s_twins[f].channels;
+    }
+    before = *chr;
+    memcpy(s_twins[f].slots, chr->slots, bones * sizeof(ChrSlot));
+    what(chr, arg);
+    after = *chr;
+    *chr = before;
+    chr->channels = (void *)s_twins[f].channels, chr->slots = s_twins[f].slots;
+    what(chr, arg);
+    chr->channels = after.channels, chr->slots = after.slots;
+    if (memcmp(chr, &after, sizeof(Chr)) != 0) {
+        host_log("check: figure %04x itself differs\n", chr->id);
+    }
+    *chr = after;
+    port_check_bones(chr, s_twins[f].slots);
+}
+
+static void frame(Chr *chr, void *arg) { motion_frame(chr); }
+static void move(Chr *chr, void *arg) { motion_move(chr, (sptr)arg); }
+void Ch_MotionFrame(Chr *chr) { twice(chr, frame, 0); }
+void Ch_MotionSetupFcurve(Chr *chr, void *arg) { twice(chr, motion_setup, arg); }
+void Ch_MotionMoveData(Chr *chr, sptr distance) { twice(chr, move, (void *)distance); }
+#endif

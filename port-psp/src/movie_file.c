@@ -1,14 +1,18 @@
-/* The movies that ffxprep.exe converted: MOVIES/PS2 and MOVIES/HD with index.txt (ffxprep/Index.cs), MP4 files with H.264 and AAC.
+/* The HD Remaster's movies that ffxprep.exe converted: gamedata/movies/HD/SHARED for all discs, with index.txt (ffxprep/Index.cs), MP4 files with H.264
+ * and AAC, or PMF files with H.264 and ATRAC3plus. Those of older versions are found, too: MOVIES/HD/SCES-50490, up to 0.1.5 MOVIES/HD.
  *
  * The game plays them as its own: game/src/game/movie/movie_port.c gives it a stream with the same number of pictures, but without their data.
  * Here a thread of low priority reads the file ahead, has the firmware decode pictures and sound, and brings the sound to 48 kHz for movie.c,
  * whose clock (the sound that was heard) also chooses the picture. All that it needs besides the pictures lies in the 4 MB that the system lends
- * to programs until a dialog or standby needs them. */
+ * to programs until a dialog or standby needs them. On a PSP-1000 the renderer has those: there it is the end of the game's own memory for movies. */
 #include "movie.h"
 #include "movie_avc.h"
+#include "movie_pmf.h"
 #include "disc.h"
 #include "gfx_int.h"
 #include "launcher.h"
+#include "paths.h"
+#include "region.h"
 #include <math.h>
 #include <pspkernel.h>
 #include <pspsuspend.h>
@@ -17,14 +21,14 @@
 #include <string.h>
 
 #define LENT 0x400000
-#define MOOV_AT AVC_MEMORY              /* the file's index */
-#define MOOV_BYTES 0x90000
-#define CAMERA_AT (MOOV_AT + MOOV_BYTES)
+#define SMALL 0xFE000                   /* on a PSP-1000: three pictures and the game's own work fit in front of it (port_store.c, MOVIES) */
+#define SMALL_LONG 0x148000             /* with a long index (movie 94): that one begins earlier, see movie_file_long() */
+#define LONG_INDEX 0x40000
+#define SMALL_END ee_host(0x1E00000)    /* the area of each movie reaches so far (movie_str.c) */
+#define MOOV_BYTES 0xB8000              /* the file's index: movie 94 has 24828 pictures and 35700 frames of sound, up to 730 KB */
 #define CAMERA_BYTES 0x14000
-#define WINDOW_AT (CAMERA_AT + CAMERA_BYTES)
-#define WINDOW (LENT - WINDOW_AT)       /* a part of the file */
 #define STEP 0x10000                    /* read at once */
-#define AHEAD 0x60000
+#define AHEAD 0x60000                   /* or what the window has room for */
 
 #define PLACES 6
 #define BLOCK 7680                      /* samples of the sound at 48 kHz, 256 left, 256 right; four pictures of the game */
@@ -38,19 +42,19 @@ static struct {
     int movie;                          /* the game's number of the movie */
     uint32_t sector;                    /* of the disc's own */
     const char *wrong;                  /* with the last converted file */
-    int set;                            /* SETS: the original */
-    int pictures;                       /* that the game counts, 25 a second */
+    int pictures;                       /* of the file */
     char path[320];
     int fd;
     uint32_t bytes, moovAt, moovBytes;
     int rate, scale, delay, cue;        /* the index' line */
-    Mp4 mp4;
-    uint8_t *lent;
+    Mp4 mp4;                            /* of a PMF only the numbers of pictures */
+    Pmf pmf;                            /* keys 0: it is an MP4 */
+    uint8_t *lent;                      /* the memory: the decoder's, the index, the cameras, the window (a part of the file) */
+    uint32_t moov, camera, window, windowBytes;
     int cameras, narrow;
 } s;
 
-static const char *const s_sets[] = { "PS2", "HD" };
-enum { PS2, HD, SETS };
+enum { DISC, HD };
 
 static Place s_place[PLACES], *volatile s_shown;
 static int s_places;
@@ -64,7 +68,7 @@ static struct { int decoded, late, bad, anew; uint32_t time, longest, read, read
 
 /* ---------------------------------------------------------------- the part of the file that is in the memory */
 
-static struct { uint32_t at, bytes; } s_window; /* place in the file, on a multiple of 64 */
+static struct { uint32_t at, bytes, picture; } s_window; /* place in the file, on a multiple of 64; picture: the place of the last one that the decoder got */
 
 static uint32_t next_place(const Mp4Track *t) /* the lowest place that is still needed */
 {
@@ -75,23 +79,30 @@ static uint32_t next_place(const Mp4Track *t) /* the lowest place that is still 
     return copy.count && mp4_next(&copy, &at, &bytes) ? (uint32_t)at : s.bytes;
 }
 
+static uint32_t picture_place(void) { return s.pmf.keys ? s.pmf.video : next_place(&s.mp4.video); }
+static uint32_t sound_place(void) { return s.pmf.keys ? s.pmf.sound : next_place(&s.mp4.sound); }
+
 static int read_on(uint32_t need) /* need: from here on the data stays, too. 0 = the end of the file, no more room, or an error */
 {
-    uint8_t *window = s.lent + WINDOW_AT;
+    uint8_t *window = s.lent + s.window;
     uint32_t at, n, start;
 
-    if (s_window.bytes + STEP > WINDOW) {
-        uint32_t video = next_place(&s.mp4.video), sound = next_place(&s.mp4.sound), keep = video < sound ? video : sound;
+    if (s_window.bytes + STEP > s.windowBytes) {
+        uint32_t video = picture_place(), sound = sound_place(), keep = video < sound ? video : sound;
 
+        keep = !s.pmf.keys && avc_holds() && s_window.picture < keep ? s_window.picture : keep;
         keep = (keep < need ? keep : need) & ~63;
         if (keep <= s_window.at) {
             return 0;
         }
         keep = keep - s_window.at < s_window.bytes ? keep - s_window.at : s_window.bytes;
         memmove(window, window + keep, s_window.bytes - keep);
+        if (!s.pmf.keys && avc_holds()) {
+            avc_moved(keep);
+        }
         s_window.at += keep;
         s_window.bytes -= keep;
-        if (s_window.bytes + STEP > WINDOW) {
+        if (s_window.bytes + STEP > s.windowBytes) {
             return 0;
         }
     }
@@ -118,7 +129,7 @@ static int read_on(uint32_t need) /* need: from here on the data stays, too. 0 =
  * for each of them in turn would read the file three times, and a movie that is late once would stay late. */
 static uint8_t *file_bytes(uint32_t at, uint32_t n) /* 0 = they are not there */
 {
-    int anew = at < s_window.at || at > s_window.at + WINDOW; /* after a jump */
+    int anew = at < s_window.at || at > s_window.at + s.windowBytes; /* after a jump */
 
     if (at + n > s.bytes) {
         return 0;
@@ -130,7 +141,7 @@ static uint8_t *file_bytes(uint32_t at, uint32_t n) /* 0 = they are not there */
         }
         while (at + n > s_window.at + s_window.bytes && read_on(at)) {}
         if (at + n <= s_window.at + s_window.bytes) {
-            return s.lent + WINDOW_AT + (at - s_window.at);
+            return s.lent + s.window + (at - s_window.at);
         }
         if (anew) {
             return 0;
@@ -147,7 +158,8 @@ typedef struct {
 } SoundState;
 static SoundState s_sound;
 static int16_t s_filter[PHASES][TAPS];
-static int16_t s_frame[2048] __attribute__((aligned(64)));
+static int16_t s_frame[4096] __attribute__((aligned(64))); /* a frame of ATRAC3plus is two of these */
+static int s_half;                      /* the second one is there */
 
 static void filter_init(void)
 {
@@ -168,21 +180,40 @@ static void filter_init(void)
     }
 }
 
-static void sound_frame(void)
+static int16_t *pmf_samples(void) /* 1024 of them; 0 = none */
+{
+    static uint8_t frame[PMF_FRAME];
+    int bytes;
+
+    if (s_sound.frame & 1) {
+        return s_half ? s_frame + 2048 : 0;
+    }
+    bytes = pmf_sound(&s.pmf, file_bytes, frame);
+    s_half = bytes && at3_frame(frame, bytes, s_frame);
+    return s_half ? s_frame : 0;
+}
+
+static int16_t *mp4_samples(void)
 {
     uint64_t at;
     uint32_t bytes;
-    uint8_t *data;
+    uint8_t *data = s.mp4.sound.count && mp4_next(&s.mp4.sound, &at, &bytes) ? file_bytes(at, bytes) : 0;
+
+    return data && aac_frame(data, bytes, s_frame) ? s_frame : 0;
+}
+
+static void sound_frame(void)
+{
+    const int16_t *samples = s.pmf.keys ? pmf_samples() : mp4_samples();
     int i;
 
     for (i = 0; i < 2; i++) {
         memmove(s_sound.in[i], s_sound.in[i] + 1024, TAPS * 2);
     }
-    data = s.mp4.sound.count && mp4_next(&s.mp4.sound, &at, &bytes) ? file_bytes(at, bytes) : 0;
-    if (data && aac_frame(data, bytes, s_frame)) {
+    if (samples) {
         for (i = 0; i < 1024; i++) {
-            s_sound.in[0][TAPS + i] = s_frame[i * 2];
-            s_sound.in[1][TAPS + i] = s_frame[i * 2 + 1];
+            s_sound.in[0][TAPS + i] = samples[i * 2];
+            s_sound.in[1][TAPS + i] = samples[i * 2 + 1];
         }
     } else { /* behind the end; and the decoder gives nothing for the first two */
         memset(s_sound.in[0] + TAPS, 0, 2048);
@@ -225,6 +256,29 @@ static void sound_block(int16_t *out)
 
 /* ---------------------------------------------------------------- the thread */
 
+static uint8_t *next_pack(uint32_t *bytes, int *begins)
+{
+    uint8_t *data;
+    int tries;
+
+    *bytes = PMF_PACK;
+    for (tries = 0; !(data = pmf_picture(&s.pmf, file_bytes, begins)) && s.pmf.video < s.pmf.end && tries < 3; tries++) {
+        host_delay(20000);
+    }
+    return data;
+}
+
+static uint32_t key_of(uint32_t number) { return s.pmf.keys ? pmf_key(&s.pmf, number) : mp4_key(&s.mp4.video, number); }
+
+static void seek_picture(uint32_t key)
+{
+    if (s.pmf.keys) {
+        pmf_seek_picture(&s.pmf, key);
+    } else {
+        mp4_seek(&s.mp4.video, key);
+    }
+}
+
 static uint8_t *next_picture(uint32_t *bytes, int *key)
 {
     uint32_t number = s.mp4.video.next;
@@ -239,6 +293,7 @@ static uint8_t *next_picture(uint32_t *bytes, int *key)
     for (tries = 0; !(data = file_bytes(at, *bytes)) && tries < 3; tries++) {
         host_delay(20000);
     }
+    s_window.picture = at;
     return data;
 }
 
@@ -270,7 +325,7 @@ static void begin_anew(int r)
     s_video.none = 0;
     s_stats.anew++;
     if (++s_video.begun > 6 || avc_again(s_video.begun > 1)) {
-        s_bad = 1; /* another set, or the disc's */
+        s_bad = 1; /* the disc's */
     }
 }
 
@@ -306,7 +361,7 @@ static int picture(void) /* 0 = nothing to do now */
         to->ready = 0;
         s_video.skipped = 0;
     }
-    r = avc_picture(next_picture, to ? to->colors : 0);
+    r = avc_picture(s.pmf.keys ? next_pack : next_picture, to ? to->colors : 0);
     if (r == 1) {
         if (to) {
             to->number = s_video.next;
@@ -338,6 +393,8 @@ static int picture(void) /* 0 = nothing to do now */
 
 static int step(void) /* 0 = nothing to do now */
 {
+    const uint32_t room = s.windowBytes - 2 * STEP, ahead = room < AHEAD ? room : AHEAD;
+
     if (movie_audio_room()) {
         sound_block(movie_sound_place());
         movie_sound_done();
@@ -346,7 +403,7 @@ static int step(void) /* 0 = nothing to do now */
     if (picture()) {
         return 1;
     }
-    return s_window.at + s_window.bytes < next_place(&s.mp4.video) + AHEAD && read_on(s.bytes);
+    return s_window.at + s_window.bytes < picture_place() + ahead && read_on(s.bytes);
 }
 
 static void wake(void);
@@ -437,7 +494,21 @@ static int for_disc(int disc, const char *discs) /* "SCES,SLUS" or "SCES_504.90"
     return 0;
 }
 
-static char *index_text(int set, char **stop) /* a whole index, to be freed; 0 = there is none */
+#define FOLDERS 3
+
+static const char *folder(int disc, int i) /* in the order in which they are searched; the last two are those of older versions */
+{
+    static char name[48];
+
+    if (!i) {
+        snprintf(name, sizeof name, "%smovies/HD/SHARED/", path_dir(DIR_GAMEDATA));
+    } else {
+        snprintf(name, sizeof name, "MOVIES/HD/%s%s", i == 1 ? region_info(disc)->serial : "", i == 1 ? "/" : "");
+    }
+    return name;
+}
+
+static char *index_text(int disc, int place, char **stop) /* a whole index, to be freed; 0 = there is none */
 {
     static const char *const names[] = { "index.txt", "index.txt.new", "index.txt.old" };
     int i;
@@ -446,7 +517,7 @@ static char *index_text(int set, char **stop) /* a whole index, to be freed; 0 =
         char *text, *end;
         int n;
 
-        snprintf(s.path, sizeof s.path, "%sMOVIES/%s/%s", host_dir(), s_sets[set], names[i]);
+        snprintf(s.path, sizeof s.path, "%s%s%s", host_dir(), folder(disc, place), names[i]);
         n = file_text(s.path, &text);
         end = n ? strstr(text, "\nend ") : 0;
         if (!end || strncmp(text, "OPENSPIRA-MOVIES 1\n", 19) || strtoul(end + 5, 0, 16) != crc32((uint8_t *)text, end + 1 - text)) {
@@ -459,9 +530,9 @@ static char *index_text(int set, char **stop) /* a whole index, to be freed; 0 =
     return 0;
 }
 
-static int index_line(int set) /* 1 = the index has this movie, and its file is there */
+static int index_line(int place) /* 1 = the index has this movie, and its file is there */
 {
-    char *end, *text = index_text(set, &end), *line, discs[40], file[40];
+    char *end, *text = index_text(ee_region, place, &end), *line, discs[40], file[40];
     int found = 0, sound, movie;
     unsigned bytes, crc;
 
@@ -472,33 +543,59 @@ static int index_line(int set) /* 1 = the index has this movie, and its file is 
     free(text);
     if (found) {
         s.bytes = bytes;
-        snprintf(s.path, sizeof s.path, "%sMOVIES/%s/%s", host_dir(), s_sets[set], file);
+        snprintf(s.path, sizeof s.path, "%s%s%s", host_dir(), folder(ee_region, place), file);
     }
     return found;
 }
 
-int movie_file_count(int set, int disc) /* while no movie plays */
+int movie_file_count(int disc) /* while no movie plays */
 {
-    static int known[2] = { -1, -1 }, of; /* the start's; the memory stick does not change while the program runs */
+    static int known = -1, of; /* the start's; the memory stick does not change while the program runs */
     char *end, *text, *line, discs[40];
-    int movie;
+    uint64_t seen = 0;
+    int movie, place;
 
     if (of != disc) {
         of = disc;
-        known[0] = known[1] = -1;
+        known = -1;
     }
-    if (known[set] < 0) {
-        known[set] = 0;
-        text = index_text(set, &end);
-        for (line = text; line && line < end; line = strchr(line, '\n'), line += line != 0) {
-            known[set] += sscanf(line, "movie %d %39s", &movie, discs) == 2 && for_disc(disc, discs);
+    if (known < 0) {
+        known = 0;
+        for (place = 0; place < FOLDERS; place++) {
+            text = index_text(disc, place, &end);
+            for (line = text; line && line < end; line = strchr(line, '\n'), line += line != 0) {
+                if (sscanf(line, "movie %d %39s", &movie, discs) == 2 && movie >= 0 && movie < 128 && for_disc(disc, discs) && !(seen >> movie / 2 & 1)) {
+                    seen |= 1ull << movie / 2;
+                    known++;
+                }
+            }
+            free(text);
         }
-        free(text);
     }
-    return known[set];
+    return known;
 }
 
-/* the file's box "moov" comes before the pictures and the sound */
+/* gamedata/movies/SCES_504.90.CAM, up to 0.1.8 in MOVIES/, see ffxprep/Camera.cs. Only these movies have figures of the game over their picture. */
+static int needs_camera(int movie) { return movie == 32 || movie == 46 || movie == 50 || movie == 70 || movie == 72; }
+
+int movie_file_small;
+static int small(void) { return movie_file_small || host_small(); }
+
+static void divide_memory(void)
+{
+    const int all = !small() ? LENT : s.moovBytes < LONG_INDEX ? SMALL : SMALL_LONG;
+
+    if (small()) {
+        s.lent = (uint8_t *)SMALL_END - all;
+    }
+
+    s.moov = small() ? AVC_SMALL : AVC_MEMORY;
+    s.camera = s.moov + (small() ? (s.moovBytes + 63) & ~63 : MOOV_BYTES - CAMERA_BYTES); /* the movies with a camera are short: their index does not reach so far */
+    s.window = small() ? s.camera + (needs_camera(s.movie) ? CAMERA_BYTES : 0) : s.moov + MOOV_BYTES;
+    s.windowBytes = all - s.window;
+}
+
+/* an MP4 file's box "moov" comes before the pictures and the sound, as a PMF's header does */
 static const char *index_open(void)
 {
     static uint8_t head[64] __attribute__((aligned(64)));
@@ -516,6 +613,11 @@ static const char *index_open(void)
             return "it has no index";
         }
         n = head[0] << 24 | head[1] << 16 | head[2] << 8 | head[3];
+        if (!at && !memcmp(head, "PSMF", 4)) {
+            at = -8; /* all of it */
+            n = (head[8] << 24 | head[9] << 16 | head[10] << 8 | head[11]) + 8;
+            break;
+        }
         if (!memcmp(head + 4, "moov", 4)) {
             break;
         }
@@ -526,14 +628,12 @@ static const char *index_open(void)
     }
     s.moovAt = at + 8;
     s.moovBytes = n - 8;
-    if (n < 8 || s.moovBytes > MOOV_BYTES || host_pread(s.fd, s.moovAt, s.lent + MOOV_AT, s.moovBytes) != (int)s.moovBytes) {
+    divide_memory();
+    if (n < 8 || s.moovBytes > MOOV_BYTES || host_pread(s.fd, s.moovAt, s.lent + s.moov, s.moovBytes) != (int)s.moovBytes) {
         return "its index cannot be read";
     }
     return 0;
 }
-
-/* MOVIES/SCES_504.90.CAM, see ffxprep/Camera.cs. Only these movies have figures of the game over their picture. */
-static int needs_camera(int movie) { return movie == 32 || movie == 46 || movie == 50 || movie == 70 || movie == 72; }
 
 static const char *camera_open(void)
 {
@@ -546,15 +646,19 @@ static const char *camera_open(void)
     if (!needs_camera(s.movie)) {
         return 0;
     }
-    snprintf(path, sizeof path, "%sMOVIES/%s.CAM", host_dir(), region_info(ee_region)->file);
+    snprintf(path, sizeof path, "%s%smovies/%s.CAM", host_dir(), path_dir(DIR_GAMEDATA), region_info(ee_region)->file);
     fd = host_open(path, 0);
+    if (fd < 0) {
+        snprintf(path, sizeof path, "%sMOVIES/%s.CAM", host_dir(), region_info(ee_region)->file);
+        fd = host_open(path, 0);
+    }
     if (fd < 0 || host_pread(fd, 0, head, sizeof head) != sizeof head || memcmp(head, "OPSCAM 1", 8) || (n = *(uint32_t *)(head + 8)) > 16) {
         n = 0;
     }
     for (i = 0; i < n; i++) {
         const uint16_t *e = (const uint16_t *)(head + 12 + i * 12);
 
-        if (e[0] == s.movie && e[1] * 48 <= CAMERA_BYTES && host_pread(fd, *(const uint32_t *)(e + 4), s.lent + CAMERA_AT, e[1] * 48) == e[1] * 48) {
+        if (e[0] == s.movie && e[1] * 48 <= CAMERA_BYTES && s.moovBytes <= MOOV_BYTES - CAMERA_BYTES && host_pread(fd, *(const uint32_t *)(e + 4), s.lent + s.camera, e[1] * 48) == e[1] * 48) {
             s.cameras = e[1];
             s.narrow = e[2];
         }
@@ -576,8 +680,13 @@ static const char *file_open(void) /* with the memory; 0 = ready */
 {
     const char *wrong = index_open();
 
-    if (!wrong) {
-        wrong = mp4_open(&s.mp4, s.lent + MOOV_AT, s.moovBytes);
+    memset(&s.pmf, 0, sizeof s.pmf);
+    s_window.at = s_window.bytes = 0;
+    if (!wrong && !s.moovAt) {
+        wrong = pmf_open(&s.pmf, s.lent + s.moov, s.moovBytes, s.bytes);
+        s.mp4 = (Mp4) { .video = { .count = s.pictures }, .sound = { .count = 1, .rate = 44100 }, .width = 480, .height = 272 };
+    } else if (!wrong) {
+        wrong = mp4_open(&s.mp4, s.lent + s.moov, s.moovBytes);
     }
     if (!wrong && (s.mp4.width != 480 || s.mp4.height != 272 || (s.mp4.sound.count && s.mp4.sound.rate != 44100))) {
         wrong = "it is not a file of ffxprep.exe";
@@ -586,20 +695,31 @@ static const char *file_open(void) /* with the memory; 0 = ready */
         wrong = camera_open();
     }
     if (!wrong) {
-        wrong = avc_open(&s.mp4, s.lent);
+        wrong = avc_open(&s.mp4, s.lent, small());
     }
-    if (!wrong && s.mp4.sound.count && aac_open(44100)) {
+    if (!wrong && s.pmf.keys) {
+        static uint8_t frame[PMF_FRAME];
+
+        if (!pmf_sound(&s.pmf, file_bytes, frame) || at3_open(frame)) {
+            wrong = "its sound cannot be decoded";
+        }
+        pmf_seek_sound(&s.pmf, file_bytes, 0);
+    } else if (!wrong && s.mp4.sound.count && aac_open(44100)) {
         wrong = "its sound cannot be decoded";
     }
-    s_window.at = s_window.bytes = 0;
     return wrong;
 }
 
-static int borrow(void) /* the system's 4 MB; 0 = they are there */
+static int borrow(void) /* the system's 4 MB, or the end of the game's memory for this movie; 0 = they are there */
 {
     void *memory = 0;
-    int size = 0, r = s.lent ? 0 : sceKernelVolatileMemTryLock(0, &memory, &size);
+    int size = 0, r;
 
+    if (small()) {
+        s.lent = (uint8_t *)SMALL_END - SMALL; /* until the size of its index is known */
+        return 0;
+    }
+    r = s.lent ? 0 : sceKernelVolatileMemTryLock(0, &memory, &size);
     if (r >= 0 && !s.lent) {
         if (size < LENT || ((uintptr_t)memory & (LENT - 1))) {
             sceKernelVolatileMemUnlock(0);
@@ -622,7 +742,9 @@ static void file_close(void)
         s.fd = -1;
     }
     if (s.lent) {
-        sceKernelVolatileMemUnlock(0);
+        if (!small()) {
+            sceKernelVolatileMemUnlock(0);
+        }
         s.lent = 0;
     }
 }
@@ -630,24 +752,30 @@ static void file_close(void)
 /* ---------------------------------------------------------------- for the game */
 
 int movie_file_set, movie_file_original;
-static int s_on;
-/* what to try for each choice; SETS = the disc's. The rest is for a movie that is not there, or that the decoder does not play */
-static const uint8_t s_orders[3][3] = { { SETS, PS2, HD }, { PS2, SETS, HD }, { HD, PS2, SETS } };
+static int s_on;                        /* the HD movie plays, else the disc's */
 
 int movie_file_on(void) { return s_on; }
-int movie_file_pictures(void) { return s_on ? (s.pictures * 25 * s.scale + s.rate - 1) / s.rate : 0; }
+int movie_file_long(void) { return s_on && small() && s.moovBytes >= LONG_INDEX; }
+int movie_file_pictures(void) /* that the game counts: as many a second as its own movies have */
+{
+    return s_on ? (s.pictures * (region_pal(ee_region) ? 25 : 30) * s.scale + s.rate - 1) / s.rate : 0;
+}
 
 /* In a standby meanwhile the callback waits until the file is open: only then it can give back the 4 MB, and without that the PSP would neither sleep nor go on */
-static int begin_with(int set)
+static int begin_hd(void)
 {
+    int place = 0;
+
     host_sema_wait(s_own);
-    if (index_line(set) && !borrow()) {
+    while (place < FOLDERS && !index_line(place)) {
+        place++;
+    }
+    if (place < FOLDERS && !borrow()) {
         const char *wrong = file_open();
 
         if (!wrong) {
-            s.set = set;
-            host_log("movie: %d from MOVIES/%s: %u pictures, %d/%d a second, %u frames of sound\n", s.movie, s_sets[set], (unsigned)s.mp4.video.count, s.rate, s.scale,
-                     (unsigned)s.mp4.sound.count);
+            host_log("movie: %d from %s: %u pictures, %d/%d a second, %s sound\n", s.movie, s.path, (unsigned)s.mp4.video.count, s.rate, s.scale,
+                     s.pmf.keys ? "ATRAC3plus" : s.mp4.sound.count ? "AAC" : "no");
             s_on = 1;
             host_sema_signal(s_own);
             return 1;
@@ -668,29 +796,27 @@ static int on_disc(void)
     return !s.sector || !disc_read(s.sector, 1, first);
 }
 
-/* From this one of the order on. When there is none of them the player is asked: it is never passed over */
-static int choose(int i)
+/* The player's choice first, the other one where it is not there. broken: the decoder does not play the HD movie. When there is none of them the player
+ * is asked: it is never passed over */
+static int choose(int broken)
 {
-    for (;; i++) {
-        const int set = i < 3 ? s_orders[movie_file_set][i] : SETS;
-        char text[200];
+    char text[200];
 
-        if (set == SETS ? on_disc() : s.movie >= 0 && !movie_file_original && begin_with(set)) {
+    for (;; broken = 0) {
+        const int hd = s.movie >= 0 && !movie_file_original && !broken;
+
+        if ((hd && movie_file_set == HD && begin_hd()) || on_disc() || (hd && movie_file_set != HD && begin_hd())) {
             break;
         }
-        if (i < 3) {
-            continue;
-        }
-        snprintf(text, sizeof text, "Movie %d cannot be played. The disc's was left out by ffxprep.exe, and the converted one: %s.", s.movie, s.wrong ? s.wrong : "it is not there");
+        snprintf(text, sizeof text, "Movie %d cannot be played. The disc's was left out by ffxprep.exe, and the HD Remaster's: %s.", s.movie, s.wrong ? s.wrong : "it is not there");
         host_log("movie: %s\n", text);
         launcher_movie(text);
         s.wrong = 0;
-        i = -1;
     }
-    if (s.set == SETS) {
+    if (!s_on) {
         host_log("movie: %d from the disc\n", s.movie);
     }
-    return s.set != SETS;
+    return s_on;
 }
 
 int movie_file_begin(int movie, uint32_t sector)
@@ -713,7 +839,6 @@ int movie_file_begin(int movie, uint32_t sector)
     s_sound.frame = 0;
     s_places = s_sleep = s_started = 0;
     s.fd = -1;
-    s.set = SETS;
     s.movie = movie;
     s.sector = sector;
     return choose(0);
@@ -742,18 +867,24 @@ static void wake(void)
         host_log("movie: it does not go on after standby: %s\n", wrong);
         s.mp4.video.count = s.mp4.sound.count = 0;
         s.cameras = 0;
-        s_bad = 1; /* another set, or the disc's */
+        s_bad = 1; /* the disc's */
         s_sleep = 0;
         return;
     }
     s_video.again = next;
-    s_video.next = next < (int)s.mp4.video.count ? mp4_key(&s.mp4.video, next) : s.mp4.video.count;
-    mp4_seek(&s.mp4.video, s_video.next);
+    s_video.next = next < (int)s.mp4.video.count ? key_of(next) : s.mp4.video.count;
+    seek_picture(s_video.next);
     if (s.mp4.sound.count) {
         uint32_t frame = s_sound.frame, first = frame < 3 ? 0 : frame - 3;
         SoundState now = s_sound;
 
-        mp4_seek(&s.mp4.sound, first);
+        if (s.pmf.keys) {
+            first &= ~1;
+            pmf_seek_sound(&s.pmf, file_bytes, first / 2);
+        } else {
+            mp4_seek(&s.mp4.sound, first);
+        }
+        s_sound.frame = first;
         for (; first < frame; first++) { /* the decoder needs the ones before */
             sound_frame();
         }
@@ -762,7 +893,7 @@ static void wake(void)
     s_sleep = 0;
 }
 
-int movie_file_wide(void) { return s_on && s.set == HD; }
+int movie_file_wide(void) { return s_on; }
 
 void movie_file_power(int on)
 {
@@ -801,10 +932,8 @@ static void own_open(void)
     }
 }
 
-int movie_file_again(void) /* the decoder gave nothing: the next one in the order */
+int movie_file_again(void) /* the decoder gave nothing: the disc's */
 {
-    int i = 0;
-
     if (!s_on || !s_bad) {
         return 0;
     }
@@ -815,11 +944,7 @@ int movie_file_again(void) /* the decoder gave nothing: the next one in the orde
     s_bad = s_places = 0;
     host_sema_signal(s_own);
     s.wrong = "the PSP's decoder does not play it";
-    while (s_orders[movie_file_set][i] != s.set) {
-        i++;
-    }
-    s.set = SETS;
-    choose(i + 1);
+    choose(1);
     return 1;
 }
 
@@ -834,7 +959,7 @@ const uint8_t *movie_file_camera(int number) /* valid until the next call */
     own_open();
     there = s.cameras;
     if (there) {
-        memcpy(camera, s.lent + CAMERA_AT + (number < there ? number : there - 1) * 48, sizeof camera);
+        memcpy(camera, s.lent + s.camera + (number < there ? number : there - 1) * 48, sizeof camera);
     }
     host_sema_signal(s_own);
     return there ? camera : 0;
@@ -852,11 +977,12 @@ void movie_file_memory(uint8_t *start, uint8_t *end)
     int i;
 
     start = (uint8_t *)(((uintptr_t)start + 63) & ~63);
-    for (i = 0; i < PLACES && end - start >= AVC_BYTES; i++, start += AVC_BYTES) {
+    end = small() && end > s.lent ? s.lent : end;
+    for (i = 0; i < PLACES && end - start >= AVC_BYTES(small()); i++, start += AVC_BYTES(small())) {
         s_place[i] = (Place) { start, 0, 0 };
     }
     if (i < 3) {
-        host_fatal("no memory for a converted movie");
+        host_fatal("no memory for a converted movie: %d of 3 pictures, %d KB are left", i, (int)(end - start) >> 10);
     }
     s_places = i;
     s_shown = 0;
@@ -876,8 +1002,10 @@ void movie_file_start(void) /* from its first picture */
     player_stop();
     memset(&s_stats, 0, sizeof s_stats);
     memset(&s_video, 0, sizeof s_video);
-    mp4_seek(&s.mp4.video, 0);
-    if (s.mp4.sound.count) {
+    seek_picture(0);
+    if (s.pmf.keys) {
+        pmf_seek_sound(&s.pmf, file_bytes, 0);
+    } else if (s.mp4.sound.count) {
         mp4_seek(&s.mp4.sound, 0);
     }
     sound_begin();
@@ -922,7 +1050,7 @@ void movie_file_draw(void)
     }
     if (best) {
         s_shown = best;
-        gfx_picture(best->colors);
+        gfx_picture(best->colors, small());
     }
 }
 

@@ -11,6 +11,7 @@
 #include "gfx_figure.h"
 #include "ffx/mdc_model.h"
 #include "ffx/types_task.h"
+#include "ffx/port_memory.h"
 
 extern float g_ChrWorldToScreen[4][4];
 extern u32 ge_frame;
@@ -180,7 +181,7 @@ s32 chr_hidden(Chr *chr)
 
 void Apply_Envelope(Chr *);
 enum { LENT = 300 }; /* pictures */
-static struct { Chr *chr; const Vec4 *positions; } s_lent[32]; /* effects have the addresses of these */
+static s16 s_lent[32]; /* in the pool: effects have the addresses of their vertices */
 static s32 s_lentNext;
 
 /* Is there a second picture of its parts with a reflection? For that one the CPU needs the vertices. */
@@ -205,6 +206,9 @@ s32 port_skin(Chr *chr)
         ChrEnt *ent = &chr->ents[i];
 
         ent->moves = !lent && !(shines && gfx_figure_shines(ent)) && gfx_skin(ent, chr->hdr, i, chr->slots, moves_cloth(chr, ent), ent->form & FORM);
+        if (!ent->moves && !port_vectors(chr, i, 0)) {
+            ent->moves = 1; /* without the CPU, or not at all */
+        }
         all &= ent->moves;
         if (!ent->moves && chr->ents[0].form & STIFF) { /* then all of it has to be right */
             chr->ents[0].form &= ~STIFF;
@@ -218,17 +222,19 @@ s32 port_skin(Chr *chr)
 void port_lend(Chr *chr)
 {
     const s32 late = (s32)(chr->ents[0].lent - ge_frame) <= 0;
-    s32 i, k;
+    s32 i;
 
     chr->ents[0].lent = ge_frame + LENT;
+    for (i = 0; i < chr->hdr->modelCount && !FLAGS_BIT(chr, 37); i++) { /* bit 37: Ch_ModelPurgePacket */
+        port_vectors(chr, i, 1);
+    }
     if (!late) {
         return;
     }
-    for (i = 0; i < chr->hdr->modelCount; i++) {
-        for (k = 0; k < 32 && s_lent[k].positions != chr->ents[i].positions; k++) {
-        }
-        k = k < 32 ? k : s_lentNext++ % 32;
-        s_lent[k].chr = chr, s_lent[k].positions = chr->ents[i].positions;
+    for (i = 0; i < s_lentNext && i < 32 && s_lent[i] != chr - g_ChrPool; i++) {
+    }
+    if (i == s_lentNext || i == 32) {
+        s_lent[s_lentNext++ % 32] = chr - g_ChrPool;
     }
     if (chr->ents[0].positions != 0) {
         Apply_Envelope(chr);
@@ -241,23 +247,19 @@ void port_lent(const u8 *packet)
     const Vec4 *positions;
     s32 i, k;
 
-    if (s_lentNext == 0 || packet == 0) {
+    if (s_lentNext == 0 || packet == 0 || g_ChrPool == 0) {
         return;
     }
     positions = (const Vec4 *)(packet + ((const OmdH *)packet)->va);
-    for (i = 0; i < 32; i++) {
-        Chr *chr = s_lent[i].chr;
+    for (i = 0; i < s_lentNext && i < 32; i++) {
+        Chr *chr = &g_ChrPool[s_lent[i]];
 
-        if (s_lent[i].positions != positions || chr == 0) {
-            continue;
-        }
-        for (k = 0; chr->active && chr->ents != 0 && k < chr->hdr->modelCount; k++) {
-            if (chr->ents[k].positions == positions) {
+        for (k = 0; s_lent[i] < g_ChrPoolCount && chr->active && chr->ents != 0 && k < chr->hdr->modelCount; k++) {
+            if (chr->ents[k].positions == positions) { /* as it is now: Ch_MemMove moves them, and the packet gets the new address */
                 port_lend(chr);
                 return;
             }
         }
-        s_lent[i].positions = 0; /* the character is gone */
     }
 }
 

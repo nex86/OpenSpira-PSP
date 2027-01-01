@@ -1,9 +1,11 @@
-/* The player of the converted movies (src/movie_file.c) with a clock of its own: does the decoder get each picture and each frame of sound as it
+/* The player of the HD movies (src/movie_file.c) with a clock of its own: does the decoder get each picture and each frame of sound as it
  * is in the file, also when it is slow and nothing is read ahead? Arguments: a file of ffxprep.exe, us for a picture, KB/s of the memory stick,
- * the number of a picture after which the decoder gives nothing until it gets a key picture with its parameters (-1 = never), and anything more:
- * the pictures go as a program stream, as in the emulator, and cannot jump. */
+ * the number of a picture after which the decoder gives nothing until it gets a key picture with its parameters (-1 = never), and "stream": the
+ * pictures go as a program stream, as in the emulator, and cannot jump; or "small": that, with the memory and the places that a PSP-1000 has. */
+#define _GNU_SOURCE
 #include "../src/movie_file.c"
 #include <stdarg.h>
+#include <sys/mman.h>
 
 int ee_region = 0x90;
 static uint64_t s_clock;
@@ -70,24 +72,34 @@ int host_open(const char *p, int w) { (void)p; (void)w; return 1; }
 void host_close(int fd) { (void)fd; }
 int64_t host_size(int fd) { (void)fd; return s.bytes; }
 const char *host_dir(void) { return ""; }
+const char *path_dir(int i) { (void)i; return ""; }
+const Region *region_info(int r) { (void)r; return 0; }
+int region_pal(int r) { (void)r; return 1; }
 int host_sema_create(int a, int b) { return a + b; }
 int host_sema_wait(int a) { return a; }
 int host_sema_signal(int a) { return a; }
 int disc_read(uint32_t a, int b, void *c) { (void)a; (void)b; (void)c; return 0; }
 void launcher_movie(const char *t) { (void)t; }
-void gfx_picture(const uint8_t *p) { (void)p; }
-const char *avc_open(const Mp4 *m, uint8_t *p) { (void)m; (void)p; return 0; }
+void gfx_picture(const uint8_t *p, int small) { (void)p; (void)small; }
+const char *avc_open(const Mp4 *m, uint8_t *p, int small) { (void)m; (void)p; (void)small; return 0; }
+int host_small(void) { return 0; }
+static uint8_t *s_game; /* the game's 32 MB, where a pointer has 32 bits (MAP_32BIT) */
+unsigned int ee_host(unsigned int a) { return (unsigned int)(uintptr_t)s_game + a; }
 void avc_close(void) {}
 int sceKernelVolatileMemTryLock(int a, void **p, int *n) { (void)a; (void)p; (void)n; return -1; }
 int sceKernelVolatileMemUnlock(int a) { return a; }
 SceUID sceKernelCreateThread(const char *a, SceKernelThreadEntry b, int c, int d, SceUInt e, SceKernelThreadOptParam *f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; return -1; }
 int sceKernelStartThread(SceUID a, SceSize b, void *c) { (void)a; (void)b; (void)c; return -1; }
 int aac_open(int r) { (void)r; return 0; }
+int at3_open(const uint8_t *p) { (void)p; return -1; } /* PMF: tests/pmf_test.c */
+int at3_frame(const uint8_t *p, uint32_t n, int16_t *out) { (void)p; (void)n; (void)out; return 0; }
+int avc_holds(void) { return 0; }
+void avc_moved(uint32_t n) { (void)n; }
 
 int main(int n, char **a)
 {
     static uint8_t colors[PLACES];
-    int i, last = -1, stood = 0, longest = 0, largest = 0;
+    int i, places = PLACES, last = -1, stood = 0, longest = 0, largest = 0;
     uint64_t since = 0, end;
     const char *wrong;
 
@@ -96,15 +108,18 @@ int main(int n, char **a)
     }
     s_cost = atoi(a[2]), s_speed = atoi(a[3]), s_fault = atoi(a[4]);
     s_jumps = n < 6;
+    movie_file_small = n > 5 && !strcmp(a[5], "small");
+    places = movie_file_small ? 4 : PLACES;
     fseek(s_in, 0, SEEK_END);
     s.bytes = ftell(s_in);
     s_same = malloc(s.bytes);
     rewind(s_in);
     i = fread(s_same, 1, s.bytes, s_in);
     s.lent = aligned_alloc(LENT, LENT);
+    s_game = mmap(0, 0x2000000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
     s.fd = 1;
     wrong = index_open();
-    wrong = wrong ? wrong : mp4_open(&s.mp4, s.lent + MOOV_AT, s.moovBytes);
+    wrong = wrong ? wrong : mp4_open(&s.mp4, s.lent + s.moov, s.moovBytes);
     if (wrong) {
         puts(wrong);
         return 2;
@@ -112,10 +127,10 @@ int main(int n, char **a)
     s_right = s.mp4;
     filter_init();
     s.rate = s.mp4.video.rate, s.scale = s.mp4.video.step;
-    for (i = 0; i < PLACES; i++) {
+    for (i = 0; i < places; i++) {
         s_place[i] = (Place) { colors + i, 0, 0 };
     }
-    s_places = PLACES, s_run = 1;
+    s_places = places, s_run = 1;
     sound_begin();
     s_clock = 0;
     end = (uint64_t)s.mp4.video.count * s.scale * 1000000 / s.rate;
@@ -126,7 +141,7 @@ int main(int n, char **a)
     }
     while (s_clock < end && !s_bad) {
         movie_file_time(played());
-        for (i = 0; i < PLACES; i++) {
+        for (i = 0; i < places; i++) {
             if (s_place[i].ready && s_place[i].number <= s_wanted && s_place[i].number > last) {
                 last = s_place[i].number;
                 s_shown = &s_place[i];

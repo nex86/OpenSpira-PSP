@@ -111,17 +111,15 @@ sealed class Mp4
         }
     }
 
-    public void Check(int pictures, int rateNumber, int rateScale, bool sound)
+    public void Check()
     {
         if (Width != 480 || Height != 272 || Profile != 77 || Level > 21)
             throw new InvalidDataException($"wrong picture format: {Width}x{Height}, profile {Profile}, level {Level}");
-        if ((long)Scale * rateScale != (long)Step * rateNumber)
+        if (Scale != Step * 30L)
             throw new InvalidDataException($"wrong picture rate: {Scale}/{Step}");
-        if (pictures > 0 && Pictures != pictures)
-            throw new InvalidDataException($"{Pictures} pictures in the place of {pictures}");
-        if (Pictures == 0 || KeyDistance > (rateNumber + rateScale - 1) / rateScale + 1 || !DataLast)
+        if (Pictures == 0 || KeyDistance > 31 || !DataLast)
             throw new InvalidDataException("the file does not have the order that the player needs");
-        if (sound != SoundFrames > 0 || sound && (SoundRate != 44100 || SoundChannels != 2))
+        if (SoundFrames == 0 || SoundRate != 44100 || SoundChannels != 2)
             throw new InvalidDataException($"wrong sound: {SoundRate} Hz, {SoundChannels} channels");
     }
 }

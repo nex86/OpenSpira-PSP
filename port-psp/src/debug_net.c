@@ -1,5 +1,5 @@
 /* Debugging over WLAN: the protocol of debug_link.h on TCP port 7190. Only while the player has chosen it the system's network modules are loaded
- * and the thread below exists. Only addresses of the own network are let in, and only reading the log goes without the code that the menu shows.
+ * and this code is in memory (parts.h). Only addresses of the own network are let in, and only reading the log goes without the code that the menu shows.
  * Nothing is encrypted. The newest connection takes the place of an older one, which may be a PC that has gone without a word.
  *   The router: the PSP's own firmware (to 6.61) knows no encryption, WEP, WPA-PSK (TKIP) and WPA-PSK (AES) on 2.4 GHz (802.11b), so the
  * router needs its mixed mode WPA/WPA2 or a guest network with WPA. WPA2 with AES only with the plugin wpa2psp, part of the custom
@@ -8,14 +8,13 @@
 #include "debug_link.h"
 #include "disc.h"
 #include "host.h"
-#include "options.h"
+#include "parts.h"
 #include <errno.h>
 #include <netinet/in.h>
 #include <pspkernel.h>
 #include <pspnet.h>
 #include <pspnet_apctl.h>
 #include <pspnet_inet.h>
-#include <psprtc.h>
 #include <psputility.h>
 #include <pspwlan.h>
 #include <stdio.h>
@@ -23,18 +22,12 @@
 #include <string.h>
 
 #define PORT 7190
-#define STACK 0x2800 /* the network functions want 4 KB free */
-/* Above the game's main thread, or nothing would answer while the game is slow or hangs; below sound, disc and vertical blank. It never
- * runs for long: it looks for data 5 to 50 times a second and waits after each piece that it sends. */
-#define PRIORITY 0x30
 
-int debug_net_profile;
-char debug_net_address[16]; /* instead of the connection's own */
-static struct { int socket; volatile int runs, again; int told; } s_net = { .socket = -1 }; /* again: ends this connection; told: failures */
+static struct { int socket, told; } s_net = { .socket = -1 }; /* told: failures */
 static Link s_client;
 
 static int chosen(void) { return debug_way == DEBUG_WLAN; }
-static int going(void) { return chosen() && !s_net.again; }
+static int going(void) { return chosen() && !debug_net_anew; }
 
 /* ---------------------------------------------------------------- the socket */
 
@@ -172,18 +165,11 @@ static int join(void)
     return -1;
 }
 
-static int net_thread(SceSize size, void *args)
+void debug_wlan(void)
 {
     static const char *const steps[] = { "net_common", "net_inet", "sceNetInit", "sceNetInetInit", "sceNetApctlInit" };
-    int i, r = 0, intr;
+    int i, r = 0;
 
-    (void)size;
-    (void)args;
-    host_float_mode();
-    link_own(1);
-again:
-    sceKernelDelayThread(700000); /* the player may only pass this choice */
-    s_net.told = 0;
     host_memory_report("before the network modules");
     for (i = 0; i < 5 && chosen(); i++) {
         r = i == 0 ? sceUtilityLoadModule(PSP_MODULE_NET_COMMON) : i == 1 ? sceUtilityLoadModule(PSP_MODULE_NET_INET) :
@@ -195,7 +181,7 @@ again:
         }
     }
     while (r >= 0 && chosen()) {
-        s_net.again = 0;
+        debug_net_anew = 0;
         if (!join()) {
             host_memory_report("with the WLAN connection");
             serve();
@@ -217,37 +203,6 @@ again:
         }
     }
     host_memory_report("without the network modules");
-    intr = sceKernelCpuSuspendIntr();
-    s_net.runs = chosen();
-    sceKernelCpuResumeIntr(intr);
-    if (s_net.runs)
-        goto again;
-    link_own(0);
-    return sceKernelExitDeleteThread(0);
 }
 
-void debug_net_again(void) { s_net.again = 1; }
-
-/* The thread connects while the game goes on; when it fails, it tries again and again. */
-void debug_net_switch(void)
-{
-    SceUID thread;
-    u64 tick = 0;
-
-    if (!chosen() || s_net.runs)
-        return; /* it ends by itself, or goes on */
-    if (!debug_code[0]) { /* made up once, then it stays in the settings: the PC knows it again */
-        sceRtcGetCurrentTick(&tick);
-        tick ^= (u64)sceKernelGetSystemTimeLow() << 20;
-        sprintf(debug_code, "%06u", (unsigned)(disc_crc(0, &tick, sizeof tick) % 1000000));
-        setting("wlan_code", debug_code);
-    }
-    strcpy(debug_text, "Loading the PSP's network modules...");
-    s_net.runs = 1;
-    thread = sceKernelCreateThread("debug_net", net_thread, PRIORITY, STACK, PSP_THREAD_ATTR_USER, NULL);
-    if (thread < 0 || sceKernelStartThread(thread, 0, NULL) < 0) {
-        host_log("debug: no thread (%08x)\n", thread);
-        snprintf(debug_text, sizeof debug_text, "Not possible: no thread (%08x).", thread);
-        s_net.runs = 0;
-    }
-}
+PART DebugPart debug_part = { debug_wlan, debug_usb };

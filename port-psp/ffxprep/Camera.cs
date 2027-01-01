@@ -5,7 +5,7 @@ using OpenSpira.PS2;
 namespace FfxPrep;
 
 /// <summary>Some of the disc's movies carry the camera's place for each picture, for the figures that the game draws over them. A converted file has none,
-/// so it goes into MOVIES/SCES_504.90.CAM, read by src/movie_file.c of the port. Little endian: "OPSCAM 1", number of movies; for each movie its
+/// so it goes into gamedata/movies/SCES_504.90.CAM, read by src/movie_file.c of the port. Little endian: "OPSCAM 1", number of movies; for each movie its
 /// number, its pictures, how many of the first ones are 512 wide (the others 640; 16 bits each), a zero, the place of its cameras in the file (32
 /// bits); the cameras, 48 bytes for each picture; the CRC-32 of all before.</summary>
 static class Camera
@@ -60,7 +60,7 @@ static class Camera
 
     public static void Write(string image, Destination to, string disc, Job job)
     {
-        string path = Path.Combine(to.Root, "MOVIES", Name(disc));
+        string path = Path.Combine(to.MoviesRoot, Name(disc));
 
         if (File.Exists(path) && File.ReadAllBytes(path) is { Length: > Head } there && Crc32.Of(there.AsSpan(0, there.Length - 4)) == BinaryPrimitives.ReadUInt32LittleEndian(there.AsSpan(there.Length - 4)))
             return;

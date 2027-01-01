@@ -17,10 +17,10 @@ OpenSpira's own code, written after what these projects have found out about the
 
 | Project | Used for | Licence |
 |---|---|---|
-| psp-555mhz-plugin (now psp-beyond-444mhz), m-c/d, https://github.com/mcidclan/psp-beyond-444mhz | how clocks above 333 MHz are set: `clock.prx` | MIT, `psp-555mhz-plugin.txt` |
 | psp-media-engine-reload, m-c/d, https://github.com/mcidclan/psp-media-engine-reload | the start of the Media Engine: `meboot.prx` | MIT, `psp-media-engine-reload.txt` |
-| uOFW, the uOFW team, https://github.com/uofw/uofw | how the firmware treats the Media Engine and loads modules: `mefirm.prx`, `crash.prx`, OpenSpira Check | MIT, with parts of PSPSDK (BSD), `uofw.txt` |
+| uOFW, the uOFW team, https://github.com/uofw/uofw | how the firmware treats the Media Engine and loads modules: `mefirm.prx`, `crash.prx`, PSP memory check | MIT, with parts of PSPSDK (BSD), `uofw.txt` |
 | PSPSDK sample `me/basic`, J. Forshaw, crazyc | the start of the Media Engine: `meboot.prx` | BSD, `pspsdk.txt` |
+| vfpu-docs, pspdev, https://pspdev.github.io/vfpu-docs, and davidgf.net | facts about the fault of the PSP-1000's processor (`ulv.q`), no code | not needed for facts |
 | melib, mrbrown | facts about the Media Engine's registers, no code | no statement of a licence found |
 
 `ffxprep.exe` and FFmpeg: `ffxprep.md`.

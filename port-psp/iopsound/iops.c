@@ -15,21 +15,21 @@ const IopsHost *iop_host;
 #define D (&iop_drv)
 #define LOG(...) say(__VA_ARGS__)
 
-/* ------------------------------------------------------------------ memory, with the sizes of the original */
-static u8 s_spuRam[(SPU_RAM_HIGH - SPU_RAM_LOW + 63) & ~63u] __attribute__((aligned(64)));
-static u8 s_heap[0x2cf00] __attribute__((aligned(64))); /* bank headers, sequences, effects; the original's 256 KB less its other tables */
-static u8 s_music[0x10000] __attribute__((aligned(64)));   /* D_05CB70: sequences, effects, bank headers on their way */
-static u8 s_wave[0x31000] __attribute__((aligned(64)));    /* D_06D3F0: battle banks, battle streams, a movie's sound */
-static u8 s_shout[0x84000] __attribute__((aligned(64)));   /* D_09E3F0: all shouts */
-static u8 s_voice[0x8000] __attribute__((aligned(64)));    /* D_019384: ring of the voice stream, two halves */
+/* ------------------------------------------------------------------ memory, by the sizes that the main program gives */
+static IopsSizes s_size;
+static u8 *s_spuRam;  /* from SPU_RAM_LOW on */
+static u8 *s_heap;    /* bank headers, sequences, effects */
+static u8 *s_music;   /* D_05CB70: sequences, effects, bank headers on their way */
+static u8 *s_wave;    /* D_06D3F0: battle banks, battle streams, a movie's sound; NULL = the game's memory is read, it keeps them until they are done */
+static u8 *s_shout;   /* D_09E3F0: all shouts, or the one that was called last */
+static u8 *s_voice;   /* D_019384: ring of the voice stream, two halves */
+#define VOICE_RING 0x8000
+#define WAVE_SIZE 0x31000
 static s32 s_waveInfo[0x5000 / 4] __attribute__((aligned(64))); /* D_0192F4: sector of each bank */
 static struct { u32 sector, size; } s_musicInfo[0x800 / 8] __attribute__((aligned(64))); /* D_0192F8 */
 
-static struct { u8 *at; u32 size; } const s_window[] = { /* where the game may send data to */
-    {s_music, sizeof s_music}, {s_wave, sizeof s_wave}, {s_shout, sizeof s_shout},
-    {(u8 *)s_waveInfo, sizeof s_waveInfo}, {(u8 *)s_musicInfo, sizeof s_musicInfo}};
-
 #define ADDRESS(p) ((u32)(uintptr_t)(p))
+#define WAVE_AT (s_wave ? ADDRESS(s_wave) : 0x10000u) /* only a number, if there is no such memory */
 
 /* ------------------------------------------------------------------ what both CPUs use at the same time */
 #define PACKETS 256
@@ -43,6 +43,14 @@ typedef struct {
     volatile s32 voiceSector;          /* the loader's */
     volatile u32 voiceNext;            /* D_018754[1] +6c: offset of the next 16 KB */
     volatile int voicePending;         /* D_018710: the start of a voice is being read */
+    /* one shout from the disc: cryNew is the number of the tick's request, cryIn what the loader may see, cryDone the one that it has read */
+    volatile u32 cryNew, cryIn, cryDone, crySector;
+    volatile s32 cryLine, cryPan, cryVolume;
+    volatile int cryPending;
+    struct { volatile u32 start, want; volatile s32 cut; } tail[8]; /* long samples that play from the disc: number of the note, parts that it wants */
+    volatile u32 tailNew, tailIn, tailDone;
+    const u8 *volatile from[2];        /* without s_wave: what the game sent there, and to its offset 0x10000 */
+    volatile u32 fromSize[2];
     volatile s32 waveBase, musicBase;  /* first sectors of wave_wd.dat and music.dat */
     volatile u32 count;                /* D_018718 */
     volatile u32 unknown[4];           /* functions and commands that were reported already */
@@ -123,10 +131,12 @@ static void finished(void) {
 
 /* the loader may see the new jobs */
 static void publish(void) {
-    if (S->jobIn == S->jobNew && S->half == S->halfNew) return;
+    if (S->jobIn == S->jobNew && S->half == S->halfNew && S->cryIn == S->cryNew && S->tailIn == S->tailNew) return;
     __sync_synchronize();
     S->jobIn = S->jobNew;
     S->half = S->halfNew;
+    S->cryIn = S->cryNew;
+    S->tailIn = S->tailNew;
     os_wake_loader();
 }
 
@@ -186,7 +196,7 @@ static u32 block_gap(const Block *b, u32 end) { /* largest gap behind a block */
 }
 
 static void *heap_alloc(u32 size) { /* func_009948 */
-    const u32 at = block_alloc(s_heapBlock, (size + 3) & ~3u, sizeof s_heap);
+    const u32 at = block_alloc(s_heapBlock, (size + 3) & ~3u, s_size.heap);
     return at == ~0u ? NULL : s_heap + at;
 }
 static void heap_free(const void *p) { if (p) block_remove(s_heapBlock, (u32)((const u8 *)p - s_heap)); }
@@ -215,6 +225,87 @@ const WdHead *iop_bank_slot(int slot) { return (unsigned)slot < BANKS ? s_bank[s
 
 static void voice_refill(void);
 
+/* ------------------------------------------------------------------ long samples without a loop, in the small form
+ * 16 pieces of music are recordings of up to 977 KB, others have single ones. Only the beginning of such a sample is loaded. Its last block has the
+ * flags of a loop, and the voice's loop address is a ring behind the bank's samples, where the loader puts one part after the other. */
+#define TAIL_MIN 0x10000u  /* a shorter sample is not worth its ring */
+#define TAIL_HEAD 0x4000u
+#define TAIL_HALF 0x4000u  /* of a ring: 0.6 s at the usual pitch */
+#define TAILS 8
+#define CUTS 8             /* in a bank */
+#define TAIL_RINGS 4       /* for each bank */
+typedef struct { const WdHead *head; s32 id; u32 at, rings; /* in the bank's memory */ s32 count; u32 pos, end; /* in its file */ } Cut;
+typedef struct { int on, cut, ring, voice, half; u32 number; } Tail;
+static Cut s_cut[CUTS * 4];
+/* lines of the cache of their own: what the tick writes, and what the loader writes without os_own() */
+static struct { Tail tail[TAILS]; u32 number, read; } __attribute__((aligned(64))) s_tails;
+static struct { u32 start[TAILS], parts[TAILS], seen; } __attribute__((aligned(64))) s_tailLoad;
+#define s_tail s_tails.tail
+
+static u32 tail_ring(const Cut *c, int ring) { return c->head->spu_addr + c->rings + (u32)ring * TAIL_HALF * 2; }
+
+u32 iop_tail_start(int voice, u32 ssa, int tied) { /* the loop address for a note with such a sample */
+    int cut = 0, free = -1, old = -1;
+    while (cut < CUTS * 4 && !(s_cut[cut].head && s_cut[cut].head->spu_addr + s_cut[cut].at == (ssa & ~15u))) cut++;
+    if (cut == CUTS * 4) return ssa;
+    const Cut *c = &s_cut[cut];
+    u32 used = 0;
+    for (int i = 0; i < TAILS; i++) {
+        Tail *t = &s_tail[i];
+        if (t->on && t->voice == voice) {
+            if (tied && t->cut == cut) return tail_ring(c, t->ring); /* it goes on */
+            t->on = 0;
+        }
+        if (!t->on) free = i;
+        else if (s_cut[t->cut].head == c->head) {
+            used |= 1u << t->ring;
+            if (old < 0 || (s32)(t->number - s_tail[old].number) < 0) old = i;
+        }
+    }
+    int ring = 0;
+    while (used >> ring & 1) ring++;
+    if (ring >= c->count || free < 0) { /* the oldest note ends */
+        if (old < 0) return SILENT_STOP;
+        if (first_time(0x60)) LOG("sound: too many long samples of bank %d at once\n", (int)c->id);
+        spu_koff(D->spu, s_tail[old].voice / 24, 1u << s_tail[old].voice % 24);
+        spu_set_lsa(D->spu, s_tail[old].voice, SILENT_STOP);
+        free = old;
+        ring = s_tail[old].ring;
+    }
+    s_tail[free] = (Tail){4, cut, ring, voice, 0, ++s_tails.number};
+    S->tail[free].cut = cut;
+    S->tail[free].want = 2;
+    S->tail[free].start = S->tail[free].start + 1;
+    S->tailNew = S->tailNew + 1;
+    return tail_ring(c, ring);
+}
+
+static void tail_service(void) { /* each interrupt: when a voice has left a half of its ring, that one gets the next part */
+    if (S->tailDone != s_tails.read) {
+        s_tails.read = S->tailDone;
+        os_refresh();
+    }
+    for (int i = 0; i < TAILS; i++) {
+        Tail *t = &s_tail[i];
+        if (!t->on) continue;
+        const Cut *c = &s_cut[t->cut];
+        const SpuVoice *v = &D->spu->v[t->voice];
+        if (t->on > 1 && v->env_phase == ENV_OFF) { /* the note begins with the next interrupt */
+            t->on--;
+            continue;
+        }
+        if (!c->head || v->env_phase == ENV_OFF || (v->ssa & ~15u) != c->head->spu_addr + c->at) {
+            t->on = 0;
+            continue;
+        }
+        const u32 off = v->addr - tail_ring(c, t->ring);
+        if (off >= TAIL_HALF * 2 || (int)(off / TAIL_HALF) == t->half) continue;
+        t->half ^= 1;
+        S->tail[i].want = S->tail[i].want + 1;
+        S->tailNew = S->tailNew + 1;
+    }
+}
+
 static void bank_lock(Bank *b) { /* func_009B74, func_009B28 */
     if (!b->lru) return;
     for (int i = 0; i < BANKS; i++)
@@ -231,6 +322,8 @@ static void bank_free(Bank *b) { /* func_009C14 */
     b->head = NULL;
     if (head && bank_find(id) < 0) { /* no other slot has it */
         if (head->spu_addr) block_remove(s_spuBlock, head->spu_addr);
+        for (int i = 0; i < CUTS * 4; i++)
+            if (s_cut[i].head == head) s_cut[i].head = NULL;
         heap_free(head);
     }
 }
@@ -263,6 +356,25 @@ static int fade_wait(int *waited) {
     os_sleep(10000);
     os_own(1);
     return 1;
+}
+
+/* In the small form there is often no room for two pieces at once. The one that plays ends then, else the next one would not be heard at all. 0 = it would
+ * not help, or they end already */
+static int music_ends(u32 size) {
+    u32 room = SPU_END;
+    int n = 0;
+    if (s_size.samples == SPU_RAM_HIGH) return 0;
+    for (const Block *b = s_spuBlock; b->size; b++) room -= b->size;
+    for (int i = 0; i < 2; i++) {
+        const WdHead *h = D->song[i].active ? iop_bank(D->song[i].bank) : NULL;
+        if (h) room += h->size;
+    }
+    for (int i = 0; i < 2 && room >= size; i++) {
+        if (!D->song[i].active || (D->song[i].flags & 0x10000)) continue;
+        drv_song_fade_out(D, D->song[i].id, 30);
+        n++;
+    }
+    return n;
 }
 
 /* func_0095C4: a piece at a given address; whatever is there goes */
@@ -381,6 +493,8 @@ out:
     return block_gap(s_spuBlock, SPU_END);
 }
 
+#define FOR_MUSIC (-2) /* in place of a slot: any one, and the bank is a music's */
+
 /* func_00A7A0: room for a bank; returns the slot's head in the heap or NULL. Called with os_own() */
 static WdHead *bank_place(int slot, const WdHead *file, int id) {
     const u32 size = head_size(file);
@@ -396,7 +510,7 @@ static WdHead *bank_place(int slot, const WdHead *file, int id) {
         if (b->head) bank_free(b);
     }
     u32 fixed = file->spu_addr;
-    if (fixed && (fixed < 0x7100 || fixed >= SPU_RAM_HIGH || file->size > SPU_RAM_HIGH - fixed)) { /* bank 127 has 88af900 there */
+    if (fixed && (fixed < 0x7100 || fixed >= s_size.samples || file->size > s_size.samples - fixed)) { /* bank 127 has 88af900 there */
         LOG("sound: bank %d has the address %x\n", id, (unsigned)fixed);
         fixed = 0;
     }
@@ -431,7 +545,7 @@ static WdHead *bank_place(int slot, const WdHead *file, int id) {
         for (; tried < 4 && gap < file->size; tried++)
             gap = tried == 1 ? spu_compact(1) : tried == 2 ? spu_widen(file->size) : spu_compact(0);
         if (gap < file->size) { /* also when all was tried and there is room, but none in the heap */
-            if (fade_wait(&waited)) {
+            if (fade_wait(&waited) || (slot == FOR_MUSIC && music_ends(file->size))) {
                 tried = 0;
                 continue;
             }
@@ -497,6 +611,16 @@ void iop_bgm_clear(int id) { /* func_00C7A4 */
     }
 }
 
+static void *heap_need(u32 size) { /* a sequence that does not play gives its memory, if there is no other */
+    void *p = heap_alloc(size);
+    for (int i = 0; i < 2 && !p; i++) {
+        if (!s_bgm[i].size || !s_bgm[i].lru) continue;
+        bgm_free(&s_bgm[i]);
+        p = heap_alloc(size);
+    }
+    return p;
+}
+
 /* func_00C348: a copy of a sequence in the heap, in the place of the older one */
 static BgmHead *bgm_store(BgmHead *file) {
     for (int tried = 0, waited = 0; tried < 2; tried++) {
@@ -515,7 +639,7 @@ static BgmHead *bgm_store(BgmHead *file) {
             continue;
         }
         file->size = (file->size + 3) & ~3u;
-        BgmHead *copy = heap_alloc(file->size);
+        BgmHead *copy = heap_need(file->size);
         if (!copy) {
             iop_error(13);
             return NULL;
@@ -623,7 +747,62 @@ static int disc(s64 pos, void *to, u32 size) {
     return 0;
 }
 
+/* ------------------------------------------------------------------ shouts from the disc */
+#define CRIES 64
+static struct { s32 at[CRIES + 1], n; } __attribute__((aligned(64))) s_cry; /* where each line begins in the file, and the end; lines of the cache of its own */
+
+void iops_shouts(u32 sector, u32 size) {
+    s_cry.n = 0;
+    if (!disc((s64)sector * 2048, s_cry.at, CRIES * 4)) return;
+    const int n = s_cry.at[0] / 4; /* the first line follows the table */
+    if (n < 1 || n > CRIES) return;
+    s_cry.at[n] = (s32)size;
+    S->crySector = sector;
+    s_cry.n = n;
+}
+
+static void cry_read(void) {
+    while (S->cryIn != S->cryDone) {
+        const u32 n = S->cryIn;
+        const s32 line = S->cryLine;
+        const u32 at = line >= 0 && line < s_cry.n ? (u32)s_cry.at[line] : 0, size = at ? (u32)s_cry.at[line + 1] - at : 0;
+        s_shout[0] = 0;
+        if (size >= 32 && size <= s_size.shouts) disc((s64)S->crySector * 2048 + at, s_shout, size);
+        iop_spu_sync(s_shout, s_size.shouts);
+        S->cryDone = n;
+    }
+}
+
+static void tail_read(void) {
+    const u32 in = S->tailIn;
+    if (in == s_tailLoad.seen) return;
+    s_tailLoad.seen = in;
+    for (int i = 0; i < TAILS; i++) {
+        if (s_tailLoad.start[i] != S->tail[i].start) {
+            s_tailLoad.start[i] = S->tail[i].start;
+            s_tailLoad.parts[i] = 0;
+        }
+        for (; s_tailLoad.parts[i] < S->tail[i].want && s_tailLoad.start[i] == S->tail[i].start; s_tailLoad.parts[i]++) {
+            const u32 n = s_tailLoad.parts[i], half = n & 1;
+            os_own(1);
+            const Cut c = s_cut[S->tail[i].cut];
+            int ring = s_tail[i].ring;
+            os_own(0);
+            const u32 from = c.pos + n * TAIL_HALF;
+            if (!c.head || from >= c.end) continue;
+            const u32 size = c.end - from < TAIL_HALF ? c.end - from : TAIL_HALF;
+            u8 *to = D->ram + tail_ring(&c, ring) + half * TAIL_HALF;
+            disc((s64)(S->waveBase + s_waveInfo[c.id]) * 2048 + from, to, size);
+            if (half && from + size < c.end) to[TAIL_HALF - 16 + 1] |= 3; /* back to the ring's begin */
+            iop_spu_sync(to, size);
+            S->tailDone = S->tailDone + 1;
+        }
+    }
+}
+
 static void voice_refill(void) {
+    cry_read();
+    tail_read();
     const u32 half = S->half;
     if (half == S->halfDone) return;
     S->halfDone = half;
@@ -645,6 +824,53 @@ static int disc_long(s64 pos, u8 *to, u32 size) {
         size -= n;
     }
     return 1;
+}
+
+/* finds a bank's long samples; the header in s_music then describes the shorter bank. part: what stays in memory of the file's samples */
+typedef struct { u32 from, size; } Part;
+static int bank_cut(WdHead *file, s64 pos, int id, Part *part, Cut *cut) {
+    const u32 head = head_size(file), all = file->size;
+    WdRegion *const r = (WdRegion *)((u8 *)file + head) - file->regions;
+    int n = 0, most = 0;
+    u32 gone = 0, size = all;
+    for (int i = 0; i < CUTS * 4 && most < CUTS; i++) most += !s_cut[i].head; /* only the loader fills them */
+    part[0].from = 0;
+    for (u32 at = 0; at < all && s_size.samples < SPU_RAM_HIGH;) { /* each sample from the first on */
+        u32 next = all, looped = 0;
+        for (u32 i = 0; i < file->regions; i++) {
+            const u32 k = r[i].smp_off & ~15u;
+            if (k > at && k < next) next = k;
+            if (k == at) looped |= r[i].loop_off | (r[i].flags & 0x10);
+        }
+        u8 last[16];
+        if (!looped && next - at >= TAIL_MIN && n < most && disc(pos + head + next - 16, last, 16) && last[1] == 1) {
+            part[n].size = at + TAIL_HEAD - part[n].from;
+            part[n + 1].from = next;
+            cut[n++] = (Cut){NULL, id, at - gone, 0, 0, head + at + TAIL_HEAD, head + next};
+            gone += next - at - TAIL_HEAD;
+        }
+        at = next;
+    }
+    part[n].size = all - part[n].from;
+    const u32 rings = n < TAIL_RINGS / 2 ? (u32)n * 2 : TAIL_RINGS; /* a note may still fade out when the next one begins */
+    if (gone <= rings * TAIL_HALF * 2) return part[0].size = all, 0;
+    for (u32 i = 0; i < file->regions; i++) {
+        const u32 k = r[i].smp_off & ~15u;
+        for (int c = n - 1; c >= 0; c--) {
+            if (k + head + TAIL_HEAD == cut[c].pos) r[i].flags |= REGION_TAIL;
+            if (k >= part[c + 1].from) {
+                r[i].smp_off -= part[c + 1].from - (cut[c].at + TAIL_HEAD);
+                break;
+            }
+        }
+    }
+    size = (all - gone + 63) & ~63u;
+    for (int c = 0; c < n; c++) {
+        cut[c].rings = size;
+        cut[c].count = (s32)rings;
+    }
+    file->size = size + rings * TAIL_HALF * 2;
+    return n;
 }
 
 /* func_00AAA8 */
@@ -670,20 +896,34 @@ static int bank_load(int slot, int id) {
     const s64 pos = (s64)(S->waveBase + s_waveInfo[id]) * 2048;
     WdHead *file = (WdHead *)s_music;
     if (!disc_long(pos, s_music, 0x1000)) return 0;
-    if (file->magic != 0x4457 || head_size(file) > sizeof s_music) {
+    if (file->magic != 0x4457 || head_size(file) > s_size.buffer) {
         LOG("sound: bank %d at sector %d is not a bank\n", id, (int)(pos / 2048));
         iop_error(1);
         return 0;
     }
     const u32 head = head_size(file);
     if (head > 0x1000 && !disc_long(pos + 0x1000, s_music + 0x1000, head - 0x1000)) return 0;
+    Part part[CUTS + 1];
+    Cut cut[CUTS];
+    const int cuts = bank_cut(file, pos, id, part, cut);
     os_own(1);
     const WdHead *h = bank_place(slot, file, id);
-    const u32 to = h ? h->spu_addr : 0, size = file->size;
+    const u32 to = h ? h->spu_addr : 0;
+    for (int i = 0, k = 0; h && k < cuts; i++)
+        if (!s_cut[i].head) {
+            s_cut[i] = cut[k++];
+            s_cut[i].head = h;
+        }
     os_own(0);
     if (!h) return 0;
-    const int ok = disc_long(pos + head, D->ram + to, size);
-    iop_spu_sync(D->ram + to, size);
+    int ok = 1;
+    u32 at = to;
+    for (int i = 0; i <= cuts && ok; i++) {
+        ok = disc_long(pos + head + part[i].from, D->ram + at, part[i].size);
+        at += part[i].size;
+        if (i < cuts) D->ram[at - 16 + 1] |= 3; /* to the ring */
+    }
+    iop_spu_sync(D->ram + to, at - to);
     if (!ok) {
         os_own(1);
         bank_free(&s_bank[bank_find(id)]);
@@ -693,7 +933,15 @@ static int bank_load(int slot, int id) {
 }
 
 static void battle_bank(void) { /* func_00B1E0 */
-    WdHead *file = (WdHead *)s_wave;
+    const u8 *from = s_wave ? s_wave : S->from[0];
+    const u32 most = s_wave ? WAVE_SIZE : S->fromSize[0];
+    WdHead *file = (WdHead *)from;
+    if (!s_wave) { /* the header is changed below */
+        const u32 head = most >= sizeof *file ? head_size(file) : 0;
+        file = (WdHead *)s_music;
+        file->magic = 0;
+        if (head <= most && head <= s_size.buffer) memcpy(s_music, from, head);
+    }
     const int id = file->id;
     os_own(1);
     const int i = bank_find(id);
@@ -705,11 +953,11 @@ static void battle_bank(void) { /* func_00B1E0 */
         const WdHead *h = bank_place(-1, file, id);
         if (h) {
             u32 size = file->size;
-            if (head + size > sizeof s_wave) {
-                iop_error(6);
-                size = head < sizeof s_wave ? sizeof s_wave - head : 0;
+            if (head + size > most) {
+                if (s_wave) iop_error(6); /* else the size was rounded up, and the game's data ends earlier */
+                size = head < most ? most - head : 0;
             }
-            memcpy(D->ram + h->spu_addr, s_wave + head, size);
+            memcpy(D->ram + h->spu_addr, from + head, size);
             iop_spu_sync(D->ram + h->spu_addr, size);
         }
     }
@@ -726,7 +974,7 @@ static void music_load(int id, int read) {
     os_own(0);
     if (read && !b) {
         const u32 n = (u32)id < sizeof s_musicInfo / 8 ? s_musicInfo[id].size : 0;
-        if (n == 0 || n > 0xffff) {
+        if (n == 0 || n > 0xffff || n > s_size.buffer) {
             iop_error(n ? 10 : 11);
             return;
         }
@@ -735,7 +983,7 @@ static void music_load(int id, int read) {
     os_own(1);
     if (!b) {
         clear_error(9);
-        if (file->magic != 0x204d4742 || file->size > sizeof s_music) iop_error(9);
+        if (file->magic != 0x204d4742 || file->size > s_size.buffer) iop_error(9);
         else b = bgm_find(file->id);
     }
     if (b) { /* func_00BFE8: the most recent one of those that do not play */
@@ -752,7 +1000,7 @@ static void music_load(int id, int read) {
         if (h) bank = h->bank;
     }
     os_own(0);
-    if (bank >= 0) bank_load(-1, bank);
+    if (bank >= 0) bank_load(FOR_MUSIC, bank);
 }
 
 static void seblock_store(void) { /* func_00BE50 */
@@ -760,7 +1008,7 @@ static void seblock_store(void) { /* func_00BE50 */
     os_own(1);
     heap_free(s_seBlock);
     file->size = (file->size + 3) & ~3u;
-    s_seBlock = file->size <= sizeof s_music ? heap_alloc(file->size) : NULL;
+    s_seBlock = file->size <= s_size.buffer ? heap_alloc(file->size) : NULL;
     if (s_seBlock) memcpy(s_seBlock, file, file->size);
     else iop_error(13);
     os_own(0);
@@ -786,7 +1034,7 @@ static void seps_store(s32 left) { /* func_0149F4, func_00BB90, func_00BA1C */
         if (!s) {
             for (int i = 0; i < SEPS && !s; i++) {
                 if (s_sep[i].size) continue;
-                SepHead *copy = heap_alloc((u32)size);
+                SepHead *copy = heap_need((u32)size);
                 if (!copy) break;
                 memcpy(copy, file, (size_t)size);
                 s_sep[i] = (Sep){id, (u32)size, copy};
@@ -840,8 +1088,8 @@ void iops_loader(void) {
         S->voiceSector = j.a;
         S->voiceNext = (u32)j.b * 2048 + 0x8000;
         S->halfDone = S->half;
-        disc((s64)j.a * 2048 + j.b * 2048, s_voice, sizeof s_voice);
-        iop_spu_sync(s_voice, sizeof s_voice);
+        disc((s64)j.a * 2048 + j.b * 2048, s_voice, VOICE_RING);
+        iop_spu_sync(s_voice, VOICE_RING);
         S->voicePending = 0;
         break;
     }
@@ -858,7 +1106,7 @@ static void straight_status(void) {
     const u32 half = s_straight.pos / (s_straight.area / 4 / 2);
     status(4, half & 1);
     status(8, (u32)s_straight.vol.val >> 12);
-    status(9, (half & 1) << 24 | (ADDRESS(s_wave) + s_straight.pos / 256 * 1024));
+    status(9, (half & 1) << 24 | (WAVE_AT + s_straight.pos / 256 * 1024));
 }
 static void straight_stop(int keep) { /* func_00E9A0 */
     s_straight.on = 0;
@@ -967,7 +1215,7 @@ static void voice_start(int pan, int volume) { /* func_00DEE4 */
 }
 
 static void memory_stream(int n, const u8 *data, const u8 *end, int pan, int volume) { /* func_00E54C, func_00E6D0 */
-    if (data + 32 > end || data[0] != 'V' || data[1] != 'S') {
+    if (!data || data + 32 > end || data[0] != 'V' || data[1] != 'S') {
         LOG("sound: no stream in the %s buffer\n", n ? "battle" : "shout");
         return;
     }
@@ -993,7 +1241,13 @@ static void command(const u32 *packet) {
     memcpy(a, packet + 1, sizeof a);
     const s32 id = a[1] | ((a[0] & 1) ? (s32)0x80000000u : 0); /* of the effect commands */
     switch (cmd) {
-    case 0x00: drv_silence(D); break;
+    case 0x00:
+        drv_silence(D);
+        if (S->cryPending) { /* a shout that is still being read does not begin after it */
+            S->cryPending = 0;
+            flag(ST_SHOUT, 0);
+        }
+        break;
     case 0x01: case 0x02: break; /* mode of the CD drive, digital output */
     case 0x03: drv_play_mode(D, a[0]); break;
     case 0x04: D->se_step = a[0] ? 100 : 120; break;
@@ -1094,16 +1348,30 @@ static void command(const u32 *packet) {
         job(J_VOICE, a[0], a[1]);
         break;
     case 0x35: voice_start(a[0], a[1]); break;
-    case 0x36: memory_stream(1, s_wave + (a[0] & 1) * 0x10000, s_wave + sizeof s_wave, a[1], a[2]); break;
+    case 0x36:
+        if (s_wave) memory_stream(1, s_wave + (a[0] & 1) * 0x10000, s_wave + WAVE_SIZE, a[1], a[2]);
+        else memory_stream(1, S->from[a[0] & 1], S->from[a[0] & 1] + S->fromSize[a[0] & 1], a[1], a[2]);
+        break;
     case 0x37: {
+        if (S->crySector) { /* the loader fetches it, and shout_start() goes on. The one before ends here, its data goes */
+            drv_stream_stop(D, 0);
+            S->cryLine = a[0];
+            S->cryPan = a[1];
+            S->cryVolume = a[2];
+            S->cryPending = 1;
+            S->cryNew = S->cryNew + 1;
+            flag(ST_SHOUT, 1);
+            if (!os_remote()) publish();
+            break;
+        }
         const s32 *at = (const s32 *)s_shout;
         const u32 off = (u32)a[0] < 0x400 ? (u32)at[a[0]] : ~0u;
-        if (off < sizeof s_shout) memory_stream(0, s_shout + off, s_shout + sizeof s_shout, a[1], a[2]);
+        if (off < s_size.shouts) memory_stream(0, s_shout + off, s_shout + s_size.shouts, a[1], a[2]);
         break;
     }
     case 0x38: /* func_00EB80: 1 PCM, 2 AC-3 for the digital output, which nothing can decode here */
         if ((a[0] & 2) && first_time(0x38)) LOG("sound: TODO_STUB AC-3 of a movie\n");
-        if (!(a[0] & 1)) break;
+        if (!(a[0] & 1) || !s_wave) break;
         s_straight.on = 1;
         flag(ST_STRAIGHT, 1);
         straight_status();
@@ -1139,7 +1407,7 @@ static void command(const u32 *packet) {
         break;
     }
     case 0x40:
-        if (a[0] >= 2048 && a[0] <= (s32)sizeof s_wave) {
+        if (a[0] >= 2048 && a[0] <= WAVE_SIZE) {
             s_straight.area = (u32)a[0] & ~2047u;
             s_straight.pos = 0;
         }
@@ -1149,6 +1417,13 @@ static void command(const u32 *packet) {
     default:
         if (first_time(cmd & 0x7f)) LOG("sound: unknown command %02x\n", (unsigned)cmd);
     }
+}
+
+static void shout_start(void) {
+    S->cryPending = 0;
+    os_refresh();
+    memory_stream(0, s_shout, s_shout + s_size.shouts, S->cryPan, S->cryVolume);
+    if (!D->st[0].on) flag(ST_SHOUT, 0);
 }
 
 /* one interrupt: func_000CD0 */
@@ -1168,8 +1443,10 @@ void iops_tick(void) {
         command(p);
         out += (u32)n;
     }
+    if (S->cryPending && S->cryDone == S->cryNew) shout_start();
     const int voice = D->st[1].on, shout = D->st[0].on;
     drv_streams(D);
+    tail_service();
     if (voice && !D->st[1].on) flag(ST_VOICE, 0);
     if (shout && !D->st[0].on) flag(ST_SHOUT, 0);
     status(5, (u32)D->st[0].on);
@@ -1180,8 +1457,8 @@ void iops_tick(void) {
         if (effects >> i & 1) S->serial[i] = D->se[i].se_id;
     S->effects = effects;
     S->voice = (u32)D->st[1].on;
-    S->shout = (u32)D->st[0].on;
-    S->straight = s_straight.on || s_straight.pos ? (s_straight.pos / (s_straight.area / 8) & 1) << 24 | (ADDRESS(s_wave) + s_straight.pos / 256 * 1024) : ADDRESS(s_wave);
+    S->shout = (u32)D->st[0].on | (u32)S->cryPending;
+    S->straight = s_straight.on || s_straight.pos ? (s_straight.pos / (s_straight.area / 8) & 1) << 24 | (WAVE_AT + s_straight.pos / 256 * 1024) : WAVE_AT;
 }
 
 static u32 effect_plays(s32 id) { /* 24 - track or 0 */
@@ -1219,7 +1496,7 @@ void iops_rpc(int fn, const void *send, int sendSize, void *receive, int receive
         b[0] = ADDRESS(s_music);
         b[1] = ADDRESS(s_waveInfo);
         b[2] = ADDRESS(s_musicInfo);
-        b[3] = ADDRESS(s_wave);
+        b[3] = WAVE_AT;
         b[4] = ADDRESS(s_shout);
         break;
     case 4: S->waveBase = (s32)b[0]; break;
@@ -1264,15 +1541,24 @@ out:
 }
 
 void iops_transfer(const void *data, u32 address, int size) {
-    for (unsigned i = 0; i < sizeof s_window / sizeof *s_window; i++) {
-        const u32 off = address - ADDRESS(s_window[i].at);
-        if (off >= s_window[i].size) continue;
-        if (size < 0 || off + (u32)size > s_window[i].size) {
+    const struct { u8 *at; u32 size; } window[] = { /* where the game may send data to */
+        {s_music, s_size.buffer}, {s_shout, s_size.shouts}, {(u8 *)s_waveInfo, sizeof s_waveInfo}, {(u8 *)s_musicInfo, sizeof s_musicInfo}, {s_wave, s_size.battle}};
+    if (!s_wave && size > 0 && (address == WAVE_AT || address == WAVE_AT + 0x10000)) {
+        const int n = address != WAVE_AT;
+        iop_spu_sync(data, (u32)size); /* the other CPU reads it, too */
+        S->from[n] = data;
+        S->fromSize[n] = (u32)size;
+        return;
+    }
+    for (unsigned i = 0; i < sizeof window / sizeof *window; i++) {
+        const u32 off = address - ADDRESS(window[i].at);
+        if (off >= window[i].size) continue;
+        if (size < 0 || off + (u32)size > window[i].size) {
             LOG("sound: transfer of %d bytes is too long\n", size);
-            size = (int)(s_window[i].size - off);
+            size = (int)(window[i].size - off);
         }
-        memcpy(s_window[i].at + off, data, (size_t)size);
-        iop_spu_sync(s_window[i].at + off, (u32)size);
+        memcpy(window[i].at + off, data, (size_t)size);
+        iop_spu_sync(window[i].at + off, (u32)size);
         return;
     }
     LOG("sound: transfer to %08x\n", (unsigned)address);
@@ -1290,13 +1576,31 @@ void iops_usage(IopsStats *s) {
     os_own(0);
 }
 
-void iops_init(const IopsHost *host, Spu *spu) {
+u32 iops_memory(const IopsSizes *z) {
+    return ((z->samples - SPU_RAM_LOW + 63) & ~63u) + z->heap + z->buffer + z->battle + z->shouts + VOICE_RING + 2 * z->reverb;
+}
+
+static u8 *piece(u8 **at, u32 size) {
+    u8 *p = *at;
+    *at += size;
+    return size ? p : NULL;
+}
+
+void iops_init(const IopsHost *host, Spu *spu, const IopsSizes *size, u8 *memory) { /* memory: all zeros, aligned to 64 */
     static const u8 silence[64] = {[0x10] = 0x0c, [0x11] = 3, [0x21] = 1, [0x31] = 7, /* D_018FD4 */
         0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77};
     iop_host = host;
+    s_size = *size;
+    const u32 ram = (s_size.samples - SPU_RAM_LOW + 63) & ~63u;
+    s_spuRam = piece(&memory, ram);
+    s_heap = piece(&memory, s_size.heap);
+    s_music = piece(&memory, s_size.buffer);
+    s_wave = piece(&memory, s_size.battle);
+    s_shout = piece(&memory, s_size.shouts);
+    s_voice = piece(&memory, VOICE_RING);
     S->status = s_noStatus;
-    S->straight = ADDRESS(s_wave);
-    spu_init(spu, s_spuRam, sizeof s_spuRam);
+    S->straight = WAVE_AT;
+    spu_init(spu, s_spuRam, ram, (s16 *)memory, (s32)(s_size.reverb / sizeof(s16)));
     spu_reverb_modes(host->tables->reverb);
     memcpy(s_spuRam + 0x5010 - SPU_RAM_LOW, silence, sizeof silence);
     iop_spu_sync(s_spuRam, 128);
@@ -1306,7 +1610,7 @@ void iops_init(const IopsHost *host, Spu *spu) {
     /* func_0097A8: streams, two reverb areas */
     spu_take(0, 0x7100);
     spu_take(0x20000, 0x2000);
-    spu_take(0x200000 - 0xade0, 0xade0);
-    spu_take(0x20000 - 0xade0, 0xade0);
+    spu_take(s_size.samples, SPU_END - s_size.samples); /* and what is not there */
+    if (s_size.samples == SPU_RAM_HIGH) spu_take(0x20000 - 0xade0, 0xade0); /* spu2.c does not need it: a smaller memory has banks there */
     drv_init(D, spu, (u8 *)((uintptr_t)s_spuRam - SPU_RAM_LOW), host->tables->random);
 }

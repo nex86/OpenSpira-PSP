@@ -5,7 +5,8 @@
 #include "ge_dump.h"
 #include "crash.h"
 #include "ee_mem.h"
-#include <malloc.h>
+#include "plan.h"
+#include <stdlib.h>
 #include <pspsysmem.h>
 #include <pspkernel.h>
 #include <pspgu.h>
@@ -15,7 +16,7 @@
 #define SELDOM __attribute__((noinline, cold)) /* not between what runs for each upload and each drawing */
 #define BLOCKS 0x4000
 #define PAGES (BLOCKS / 32)
-static uint8_t *s_mem;                      /* 4 MB */
+static uint8_t *s_mem;                      /* 4 MB, in the order of the blocks; less if s_compact, see block_mem() */
 /* What lies in each block, as a number made from the upload that filled it: the same data again gives the same number, so the textures
  * that the game sends anew in each frame are decoded once. The low 24 and the high 8 bits of the words have their own (T8H, T4HL, T4HH). */
 enum { LOW, HIGH };
@@ -29,6 +30,7 @@ static Page s_page[PAGES] __attribute__((aligned(64)));
 static uint32_t s_in[BLOCKS];               /* what s_mem has in the block, as state() was then: uploads wait in the main memory until somebody reads them */
 #ifdef MEM_TRACE
 static int s_raw;                           /* the test in gfx_mem_test.h works: s_mem is its memory, where nothing waits */
+static uint8_t *s_ref;                      /* that memory */
 static void test_init(void);
 static void test_upload(const uint8_t *src, int quadwords);
 static void test_copy(int base, int width, int psm, int x0, int y0);
@@ -39,17 +41,13 @@ static void test_colors(const uint32_t *colors, uint64_t tex0);
 #endif
 static uint32_t s_unique, s_changes = 1;
 
-/* The ring of decoded textures: 7 MB hold what the fullest rooms draw. With more memory it is larger, and fewer textures are made twice
- * (room 305, the way back from a battle). REST is what the program takes after it (3.7 MB: sound, threads, a movie) and 2.3 MB that stay
- * free for the system's dialogs and the WLAN modules. */
-#define ARENA_LEAST (7 << 20)
-#define ARENA_MOST (16 << 20)
-#define REST (6 << 20)
+/* The ring of decoded textures: its size is in plan.c */
 #define TEXTURES 512
-static uint32_t s_arenaSize = ARENA_LEAST;
+static uint32_t s_arenaSize;
 static uint8_t *s_vram;                     /* the 2 MB that only PSP-2000 and later have: what the GE reads there does not keep the CPU from the main memory */
 #define VRAM_USED 0x64000
-#define VRAM_SIZE ((2 << 20) - VRAM_USED)
+static uint32_t s_vramSize = (2 << 20) - VRAM_USED;
+#define VRAM_END 0x1DC000                   /* of what the pictures take (KEPT_PLACE in gfx_ge.c) */
 static Texture s_textures[TEXTURES];
 static void forget(Texture *t);
 #include "gfx_room.h"
@@ -69,6 +67,7 @@ static int s_clutRing;
 #define CHAINS 512
 static int16_t s_hash[CHAINS], s_next[TEXTURES]; /* found by version, form and region */
 static uint32_t s_alike[TEXTURES];  /* of each texture: a number for its form and size */
+static uint32_t s_movingOf[TEXTURES]; /* and what s_moving had for it */
 static int s_textureRing;
 
 static uint8_t s_pixel32[64], s_pixel16[128], s_pixel8[256];    /* pixel in the block (row by row) -> element in the block */
@@ -98,48 +97,153 @@ static const Layout *layout(int psm)
     }
 }
 
-static void *partition(const char *name, int size)
-{
-    SceUID id = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, name, PSP_SMEM_Low, size + 64, NULL);
+/* ---- the compact form of the GS memory, for a PSP-1000. Where the game's two pictures and the depth lie (THIN), only bits 24 to 31 of the words ever come from the
+ * main memory (T8H, T4HL, T4HH: textures in the unused bytes); what is drawn there is in the GE's memory. Of these pages only those bits are kept, 2 KB a page: they
+ * are thin. Should anything else come into one, it gets one of a few whole pages. */
+#define THIN(page) ((page) < 0x1A00 / 32 || ((page) >= 0x2100 / 32 && (page) < 0x2E00 / 32))
+#define THIN_PAGES ((0x1A00 + 0x2E00 - 0x2100) / 32)
+#define WHOLE_PAGES 4
+static int s_compact;
+static uint8_t *s_pageAt[PAGES], s_thin[PAGES]; /* only if s_compact: where the page is, and is it thin? */
+static uint8_t *s_wholePages;
+static int16_t s_wholeOf[WHOLE_PAGES];      /* the page that has it, -1 = none */
+static uint32_t s_wholeCount;               /* how often a page became whole */
 
-    if (id < 0) {
-        host_fatal("no memory: %s, %d KB", name, size >> 10);
+static uint8_t *thin_place(int page) { return s_mem + (page < 0x1A00 / 32 ? page : page - (0x2100 - 0x1A00) / 32) * 2048; }
+static inline int is_thin(int b) { return s_compact && s_thin[b >> 5]; }
+static inline uint8_t *thin_block(int b) { return s_pageAt[b >> 5] + (b & 31) * 64; } /* a byte for each word */
+
+static SELDOM void compact_init(void)
+{
+    const int thin = THIN_PAGES * 2048;
+    int i, n = 0;
+
+    s_mem = plan_memory("GS memory", thin + (PAGES - THIN_PAGES + WHOLE_PAGES) * 8192, PLAN_STAYS);
+    memset(s_mem, 0, thin + (PAGES - THIN_PAGES + WHOLE_PAGES) * 8192);
+    for (i = 0; i < PAGES; i++) {
+        s_thin[i] = THIN(i);
+        s_pageAt[i] = s_thin[i] ? thin_place(i) : s_mem + thin + n++ * 8192;
     }
-    return (void *)(((uintptr_t)sceKernelGetBlockHeadAddr(id) + 63) & ~63);
+    s_wholePages = s_mem + thin + n * 8192;
+    memset(s_wholeOf, -1, sizeof s_wholeOf);
+    s_compact = 1;
 }
+
+/* the block of a thin page as it would be in a whole one; good until the next call */
+static SELDOM uint8_t *thick(int b)
+{
+    static uint32_t block[64] __attribute__((aligned(64)));
+    const uint8_t *from = thin_block(b);
+    int i;
+
+    for (i = 0; i < 64; i++) {
+        block[i] = (uint32_t)from[i] << 24;
+    }
+    return (uint8_t *)block;
+}
+
+/* The block's 256 bytes. Who changes them calls block_done() afterwards, before another block */
+static inline uint8_t *block_mem(int b) { return !s_compact ? s_mem + b * 256 : s_thin[b >> 5] ? thick(b) : s_pageAt[b >> 5] + (b & 31) * 256; }
+
+/* A thin page becomes a whole one, in place of the one that did so longest ago: that loses its low bits. They are only needed until the game draws over them, and the
+ * blocks count as not there (s_in), so that whoever wants them looks for the upload again. */
+static SELDOM void make_whole(int page)
+{
+    const int i = s_wholeCount++ % WHOLE_PAGES, old = s_wholeOf[i];
+    uint8_t *place = s_wholePages + i * 8192;
+    int k;
+
+    if (s_wholeCount <= 16 || !(s_wholeCount & (s_wholeCount - 1))) {
+        host_log("GS memory: page %x gets low bits; %u so far%s\n", page, (unsigned)s_wholeCount, old < 0 ? "" : ", more than there is room for");
+    }
+    if (old >= 0) {
+        s_pageAt[old] = thin_place(old), s_thin[old] = 1;
+        for (k = 0; k < 8192 / 4; k++) {
+            const uint32_t v = ((const uint32_t *)place)[k];
+
+            s_pageAt[old][k] = v >> 24;
+            if (v & 0xFFFFFF) {
+                s_in[old * 32 + k / 64] = ~s_in[old * 32 + k / 64] | 1;
+            }
+        }
+    }
+    for (k = 0; k < 8192 / 4; k++) {
+        ((uint32_t *)place)[k] = (uint32_t)s_pageAt[page][k] << 24;
+    }
+    s_wholeOf[i] = page;
+    s_pageAt[page] = place, s_thin[page] = 0;
+}
+
+static SELDOM void thin_done(int b, const uint8_t *block)
+{
+    const uint32_t *from = (const uint32_t *)block;
+    uint8_t *to = thin_block(b);
+    uint32_t low = 0;
+    int i;
+
+    for (i = 0; i < 64; i++) {
+        low |= from[i] << 8;
+    }
+    if (low) {
+        make_whole(b >> 5);
+        memcpy(s_pageAt[b >> 5] + (b & 31) * 256, block, 256);
+        return;
+    }
+    for (i = 0; i < 64; i++) {
+        to[i] = from[i] >> 24;
+    }
+}
+
+static inline void block_done(int b, const uint8_t *block)
+{
+    if (is_thin(b)) {
+        thin_done(b, block);
+    }
+}
+
+/* bits 24 to 31 of one of its words */
+static inline uint8_t *high_byte(int b, int word) { return is_thin(b) ? thin_block(b) + word : block_mem(b) + word * 4 + 3; }
 
 void mem_init(void)
 {
     int x, y, free;
 
-    s_mem = crash_extra();
-    if (!s_mem) {
-        s_mem = partition("GS memory", 4 << 20);
+    if (plan.thin) {
+        compact_init();
+    } else {
+        s_mem = crash_extra();
+        s_mem = s_mem ? s_mem : plan_memory("GS memory", 4 << 20, PLAN_STAYS);
+        memset(s_mem, 0, 4 << 20);
     }
-    s_clut = partition("palettes", CLUTS * 1024);
-    vu1_lists(partition("lists of the map", VU1_LISTS));
-    text_memory(partition("letters", TEXT_MEMORY));
-    s_vram = crash_vram();
+    s_clut = plan_memory("palettes", CLUTS * 1024, PLAN_AGAIN);
+    vu1_lists(plan_memory("lists of the map", VU1_LISTS, PLAN_AGAIN));
+    text_memory(plan_memory("letters", TEXT_MEMORY, PLAN_AGAIN));
+    s_vram = plan_small & PLAN_VRAM ? 0 : crash_vram();
     if (s_vram) { /* the first of them are the end of a third picture, which begins in what is left of the other 2 MB (gfx_ge.c) */
-        ge_third(0x1DC000);
+        ge_third(VRAM_END);
         s_vram += VRAM_USED;
     }
+    s_arenaSize = plan.ring;
 #ifdef MEM_TRACE
-    if (!s_vram) { /* an emulator: something in its place, for the test */
-        s_vram = partition("instead of the GE's memory", VRAM_SIZE);
+    if (!s_vram && !(plan_small & PLAN_VRAM)) { /* an emulator: something in its place, for the test */
+        s_vram = plan_memory("instead of the GE's memory", s_vramSize, PLAN_AGAIN);
     }
     test_init();
 #endif
-    if (s_vram) {
-        s_arenaSize -= VRAM_SIZE & ~0xFFFF; /* these textures lie there */
+    if (plan.ringMost) {
+        if (s_vram) {
+            s_arenaSize -= s_vramSize & ~0xFFFF; /* these textures lie there */
+        }
+        free = (int)sceKernelMaxFreeMemSize() - plan.rest;
+        if (free > (int)s_arenaSize) {
+            s_arenaSize = (free < plan.ringMost ? free : plan.ringMost) & ~0xFFFF;
+        }
     }
-    free = (int)sceKernelMaxFreeMemSize() - REST;
-    if (free > (int)s_arenaSize) {
-        s_arenaSize = (free < ARENA_MOST ? free : ARENA_MOST) & ~0xFFFF;
+    ring_start(&s_ring[RING_MAIN], plan_memory("textures", s_arenaSize, PLAN_AGAIN), s_arenaSize);
+    if (!s_vram) { /* 144 KB are left behind the pictures */
+        s_vram = (uint8_t *)0x04000000 + VRAM_END, s_vramSize = 0x200000 - VRAM_END;
     }
-    ring_start(&s_ring[RING_MAIN], partition("textures", s_arenaSize), s_arenaSize);
-    ring_start(&s_ring[RING_GE], s_vram, VRAM_SIZE);
-    memset(s_mem, 0, 4 << 20);
+    ring_start(&s_ring[RING_GE], s_vram, s_vramSize);
     memset(s_hash, -1, sizeof s_hash);
     memset(s_clutFirst, -1, sizeof s_clutFirst);
     for (y = 0; y < 8; y++) {
@@ -215,7 +319,8 @@ static struct { uint32_t to, xy, size; int at, total, row, psm, base, width, x, 
 static inline int put_pixel(int x, int y, const uint8_t *src, int i)
 {
     const Layout *l = s_t.l;
-    uint8_t *b = s_mem + block_at(l, s_t.base, s_t.width, x / l->blockW, y / l->blockH) * 256, *to;
+    const int at = block_at(l, s_t.base, s_t.width, x / l->blockW, y / l->blockH), high = s_t.psm == T8H || s_t.psm == T4HL || s_t.psm == T4HH;
+    uint8_t *b = high ? 0 : block_mem(at), *to;
     int in = y % l->blockH * l->blockW + x % l->blockW, n = 0;
     uint32_t old = 0, now = 0;
 
@@ -233,16 +338,17 @@ static inline int put_pixel(int x, int y, const uint8_t *src, int i)
         now = (src[i >> 1] >> (i & 1) * 4 & 15) << (n & 1) * 4 | (b[n >> 1] & (n & 1 ? 0x0F : 0xF0));
         old = b[n >> 1];
         b[n >> 1] = now;
+        block_done(at, b);
         return old != now;
     case T4HL: case T4HH:
-        to = b + s_pixel32[in] * 4 + 3;
+        to = high_byte(at, s_pixel32[in]);
         old = *to;
         now = src[i >> 1] >> (i & 1) * 4 & 15;
         *to = now = s_t.psm == T4HH ? (old & 0x0F) | now << 4 : (old & 0xF0) | now;
         return old != now;
     case T8: case T8H:
         n = 1;
-        to = s_t.psm == T8 ? b + s_pixel8[in] : b + s_pixel32[in] * 4 + 3;
+        to = high ? high_byte(at, s_pixel32[in]) : b + s_pixel8[in];
         break;
     default:
         return 0;
@@ -250,6 +356,9 @@ static inline int put_pixel(int x, int y, const uint8_t *src, int i)
     memcpy(&old, to, n);
     memcpy(&now, src + i * n, n);
     memcpy(to, &now, n);
+    if (!high) {
+        block_done(at, b);
+    }
     return old != now;
 }
 
@@ -257,40 +366,50 @@ static inline uint32_t mix(uint32_t h, uint32_t v) { h = (h ^ v) * 0x9E3779B1u; 
 
 typedef struct { int psm, base, width, x, y, w, h; const Layout *l; } Area;
 
+/* 8 x 8 pixels; b: the highest byte of the first word, step: from one word to the next */
+static inline __attribute__((always_inline)) int put_high_block(uint8_t *b, const int step, const uint8_t *from, int stride, int wide, int up, int keep)
+{
+    const uint8_t *place = s_pixel32, *end;
+    int row, changed = 0;
+
+    for (row = 0; row < 8; row++, from += stride) {
+        const uint8_t *s = from;
+
+        if (wide) {
+            for (end = place + 8; place < end; place++) {
+                int was = b[*place * step], is = *s++;
+
+                b[*place * step] = is;
+                changed |= was ^ is;
+            }
+            continue;
+        }
+        for (end = place + 8; place < end; place += 2, s++) {
+            uint8_t *to = b + place[0] * step, *next = b + place[1] * step;
+            int was = *to, is = (*s & 15) << up | (was & keep);
+
+            *to = is;
+            changed |= was ^ is;
+            was = *next, is = *s >> 4 << up | (was & keep);
+            *next = is;
+            changed |= was ^ is;
+        }
+    }
+    return changed;
+}
+
 /* whole blocks of T8H, T4HL or T4HH; returns 0 if all pixels had these values already */
 static int put_high(const Area *a, const uint8_t *src)
 {
     const int wide = a->psm == T8H, stride = wide ? a->w : a->w / 2, up = a->psm == T4HH ? 4 : 0, keep = 0xF0 >> up;
-    int x, y, row, changed = 0;
+    int x, y, changed = 0;
 
     for (y = 0; y < a->h; y += 8, src += 8 * stride) {
         for (x = 0; x < a->w; x += 8) {
-            uint8_t *b = s_mem + block_at(a->l, a->base, a->width, (a->x + x) >> 3, (a->y + y) >> 3) * 256 + 3;
-            const uint8_t *from = src + (wide ? x : x / 2), *place = s_pixel32, *end;
+            const int b = block_at(a->l, a->base, a->width, (a->x + x) >> 3, (a->y + y) >> 3);
+            const uint8_t *from = src + (wide ? x : x / 2);
 
-            for (row = 0; row < 8; row++, from += stride) {
-                const uint8_t *s = from;
-
-                if (wide) {
-                    for (end = place + 8; place < end; place++) {
-                        int was = b[*place * 4], is = *s++;
-
-                        b[*place * 4] = is;
-                        changed |= was ^ is;
-                    }
-                    continue;
-                }
-                for (end = place + 8; place < end; place += 2, s++) {
-                    uint8_t *to = b + place[0] * 4, *next = b + place[1] * 4;
-                    int was = *to, is = (*s & 15) << up | (was & keep);
-
-                    *to = is;
-                    changed |= was ^ is;
-                    was = *next, is = *s >> 4 << up | (was & keep);
-                    *next = is;
-                    changed |= was ^ is;
-                }
-            }
+            changed |= is_thin(b) ? put_high_block(thin_block(b), 1, from, stride, wide, up, keep) : put_high_block(block_mem(b) + 3, 4, from, stride, wide, up, keep);
         }
     }
     return changed;
@@ -931,6 +1050,7 @@ static void settle(int b)
 {
     uint32_t is = state(b), was = is;
     uint16_t list[32];
+    uint8_t *pixels;
     int n = 0, i, bx, by;
 
     if (s_in[b] == is || s_raw) {
@@ -948,7 +1068,9 @@ static void settle(int b)
             lose(b);
             return;
         }
-        copy_block(u->a.psm, s_mem + b * 256, from, u->stride);
+        pixels = block_mem(b);
+        copy_block(u->a.psm, pixels, from, u->stride);
+        block_done(b, pixels);
     }
     while (n > 0) {
         Upload *u = &s_upload[s_steps[list[--n]].upload];
@@ -957,7 +1079,9 @@ static void settle(int b)
             lose(b);
             return;
         }
-        copy_part(&u->a, u->data, u->stride, s_mem + b * 256, bx + (u->a.x >> u->a.l->x), by + (u->a.y >> u->a.l->y));
+        pixels = block_mem(b);
+        copy_part(&u->a, u->data, u->stride, pixels, bx + (u->a.x >> u->a.l->x), by + (u->a.y >> u->a.l->y));
+        block_done(b, pixels);
     }
     s_in[b] = is;
 }
@@ -1006,6 +1130,7 @@ static int part(Upload *u, int waits, int b, int bx, int by)
 {
     uint32_t was, key, is;
     struct Part *set, *p = 0;
+    uint8_t *pixels;
     int single, i, lost;
 
     if (s_page[b >> 5].step) {
@@ -1031,7 +1156,9 @@ static int part(Upload *u, int waits, int b, int bx, int by)
     if (s_lost != lost) {
         was = state(b), p = 0, single = 0;
     }
-    is = !copy_part(&u->a, u->data, u->stride, s_mem + b * 256, bx, by) ? was : p ? p->is : content(s_mem + b * 256, 256);
+    pixels = block_mem(b);
+    is = !copy_part(&u->a, u->data, u->stride, pixels, bx, by) ? was : p ? p->is : content(pixels, 256);
+    block_done(b, pixels);
     if (single && !p) {
         set[s_partTurn++ % 4] = (struct Part){ key, is };
     }
@@ -1221,7 +1348,10 @@ static SELDOM void copy_now(const Upload *u)
             const uint8_t *from = s_in[b] != is ? source(u, b, is) : 0;
 
             if (from) {
-                copy_block(u->a.psm, s_mem + b * 256, from, u->stride);
+                uint8_t *pixels = block_mem(b);
+
+                copy_block(u->a.psm, pixels, from, u->stride);
+                block_done(b, pixels);
                 s_in[b] = is;
             }
         }
@@ -1324,16 +1454,15 @@ static void nearer(void);
 static uint32_t s_nearer; /* textures that went to the GE's memory */
 
 /* Will it come again in the next frame? One that came for the first time after a pause may be a room's, sent once: nobody would send its data again. */
-static inline int goes_on(const Upload *u) { return u->lasting && u->count >= 4 && u->round == s_round && u->piece; }
+static int s_allOver; /* nothing may wait where it is */
+static inline int goes_on(const Upload *u) { return !s_allOver && u->lasting && u->count >= 4 && u->round == s_round && u->piece; }
 
 void mem_frame(void)
 {
     ProfMark start = prof_begin();
     int i, left = 0;
 
-    if (s_vram) {
-        nearer();
-    }
+    nearer();
     gfx_sends++;
     for (i = 1; i < s_pageStepCount; i++) {
         Page *p = &s_page[s_pageSteps[i].page];
@@ -1379,6 +1508,21 @@ void mem_frame(void)
     s_changes++; /* each lookup is made once in each picture: ge_frame */
     s_round++;
     gfx_stats.uploadTime += prof_end(PROF_UPLOAD, start);
+}
+
+/* Some of the main memory gets other data now, or none: what waits there is taken over, and its places are new ones when they come again. */
+void mem_sources_gone(int (*gone)(const void *data))
+{
+    int i;
+
+    s_allOver = 1;
+    mem_frame();
+    s_allOver = 0;
+    for (i = 1; i < UPLOADS; i++) {
+        if (s_upload[i].piece && gone(s_upload[i].data)) {
+            upload_forget(&s_upload[i]);
+        }
+    }
 }
 
 /* The callers of sceGsExecLoadImage use the place again: a file in a menu's work memory, the colors of the next effect. But a battle sends its
@@ -1496,7 +1640,7 @@ static SELDOM Upload *first_upload(const uint8_t *src, int quadwords)
             u->wx0 = (x0 + l->pageW - 1) >> l->px, u->wx1 = x1 >> l->px, u->wy0 = (y0 + l->pageH - 1) >> l->py, u->wy1 = y1 >> l->py;
         }
     }
-    u->stays = src >= ee_mem && src < ee_mem + (EE_HI - EE_LO) && r.hi - r.lo < BLOCKS - 1
+    u->stays = ee_ps2((uint32_t)src) < EE_HI && r.hi - r.lo < BLOCKS - 1
                && a.x + a.w <= a.width * 64 && !(a.width == 1 && bits <= 8 && a.y + a.h > l->pageH << l->y); /* else it lies over itself */
     for (i = 0; i < 32; i++) {
         u->hasty |= s_hasty[i] == src;
@@ -1647,7 +1791,10 @@ int mem_map_colors(const uint32_t *packet) /* 0 = it is another packet */
 
             changed |= set_number(b, v, 1, 1);
             if (s_in[b] != v) {
-                copy_block(CT32, s_mem + b * 256, (const uint8_t *)(p + 24) + (k >> 1) * 512 + (k & 1) * 32, 64);
+                uint8_t *pixels = block_mem(b);
+
+                copy_block(CT32, pixels, (const uint8_t *)(p + 24) + (k >> 1) * 512 + (k & 1) * 32, 64);
+                block_done(b, pixels);
                 s_in[b] = v;
             }
         }
@@ -1678,7 +1825,8 @@ int mem_map_colors(const uint32_t *packet) /* 0 = it is another packet */
 static uint32_t get_pixel(int psm, int base, int width, int x, int y)
 {
     const Layout *l = layout(psm);
-    const uint8_t *b = s_mem + block_at(l, base, width, x / l->blockW, y / l->blockH) * 256;
+    const int at = block_at(l, base, width, x / l->blockW, y / l->blockH);
+    const uint8_t *b = block_mem(at);
     int in = y % l->blockH * l->blockW + x % l->blockW, n;
 
     switch (psm) {
@@ -1775,12 +1923,14 @@ void mem_drawn(int base, int width, int w, int h, int alpha, const uint32_t *fro
     settle_range(range(l, base, width, 0, 0, w, h));
     for (y = 0; y < h; y++, from += stride) {
         for (x = 0; x < w; x++) {
-            uint32_t *to = (uint32_t *)(s_mem + block_at(l, base, width, x >> 3, y >> 3) * 256) + s_pixel32[(y & 7) * 8 + (x & 7)];
+            const int b = block_at(l, base, width, x >> 3, y >> 3), n = s_pixel32[(y & 7) * 8 + (x & 7)];
+            uint32_t *to = (uint32_t *)block_mem(b);
 
-            *to = (from[x] & 0xFFFFFF) | (alpha ? ((from[x] >> 24) + 1) >> 1 << 24 : *to & 0xFF000000);
+            to[n] = (from[x] & 0xFFFFFF) | (alpha ? ((from[x] >> 24) + 1) >> 1 << 24 : to[n] & 0xFF000000);
 #ifdef MEM_TRACE
-            memcpy(s_ref + ((uint8_t *)to - s_mem), to, 4);
+            memcpy(s_ref + b * 256 + n * 4, to + n, 4);
 #endif
+            block_done(b, (const uint8_t *)to);
         }
     }
     mark(&a, mix(0x5A5A, ++s_unique), 0);
@@ -1900,7 +2050,7 @@ static void read_clut(uint32_t *out, uint64_t tex0, int entries)
             int e = i;
 
             x = (int)BITS(gs[R_TEXCLUT], 6, 6) * 16 + (entries == 16 ? csa * 16 : 0) + e, y = BITS(gs[R_TEXCLUT], 12, 10);
-            out[i] = color16(((uint16_t *)(s_mem + block_at(layout(CT16), base, BITS(gs[R_TEXCLUT], 0, 6), x >> 4, y >> 3) * 256))[s_pixel16[(y & 7) * 16 + (x & 15)]]);
+            out[i] = color16(((uint16_t *)block_mem(block_at(layout(CT16), base, BITS(gs[R_TEXCLUT], 0, 6), x >> 4, y >> 3)))[s_pixel16[(y & 7) * 16 + (x & 15)]]);
             continue;
         }
         if (entries == 16) {
@@ -1909,9 +2059,9 @@ static void read_clut(uint32_t *out, uint64_t tex0, int entries)
             x = (i & 7) + (i >> 4 & 1) * 8, y = (i >> 5) * 2 + (i >> 3 & 1);
         }
         if (psm == CT32 || psm == CT24) {
-            out[i] = color32(((uint32_t *)(s_mem + block_at(layout(CT32), base, 1, x >> 3, y >> 3) * 256))[s_pixel32[(y & 7) * 8 + (x & 7)]]);
+            out[i] = color32(((uint32_t *)block_mem(block_at(layout(CT32), base, 1, x >> 3, y >> 3)))[s_pixel32[(y & 7) * 8 + (x & 7)]]);
         } else {
-            out[i] = color16(((uint16_t *)(s_mem + block_at(layout(psm), base, 1, x >> 4, y >> 3) * 256))[s_pixel16[(y & 7) * 16 + x]]);
+            out[i] = color16(((uint16_t *)block_mem(block_at(layout(psm), base, 1, x >> 4, y >> 3)))[s_pixel16[(y & 7) * 16 + x]]);
         }
     }
 }
@@ -1954,17 +2104,37 @@ static inline void column(uint32_t *q, const uint32_t *b, int turn, int four)
     q[0] = v[0], q[1] = v[1], q[2] = v[2], q[3] = v[3], q[8] = w[0], q[9] = w[1], q[10] = w[2], q[11] = w[3];
 }
 
+/* Two of the GE's blocks that are written completely: the cache need not read them first. d: a multiple of 64 */
+static inline void new_lines(uint8_t *d, int rowBytes)
+{
+    __asm__ volatile("cache 0x18, 0(%0)\n\tcache 0x18, 64(%0)\n\tcache 0x18, 0(%1)\n\tcache 0x18, 64(%1)" : : "r"(d), "r"(d + rowBytes * 8) : "memory");
+}
+
 /* rows of 16 bytes -> two of the GE's blocks, one below the other: 8- and 4-bit pixels lie in the main memory as the GE wants them */
 static void copy_rows(uint8_t *d, int rowBytes, const uint32_t *from, int stride)
 {
     uint32_t *q = (uint32_t *)d;
     int y;
 
+    new_lines(d, rowBytes);
     for (y = 0; y < 16; y++, q += 4, from += stride / 4) {
         if (y == 8) {
             q = (uint32_t *)(d + rowBytes * 8);
         }
         q[0] = from[0], q[1] = from[1], q[2] = from[2], q[3] = from[3];
+    }
+}
+
+/* 8 x 8 pixels of T8H, T4HL or T4HH: half a GE block. b and step as in put_high_block */
+static inline __attribute__((always_inline)) void high_rows(uint8_t *d, const uint8_t *b, const int step, int shift, uint32_t mask)
+{
+    int y;
+
+    for (y = 0; y < 8; y++, d += 16) { /* s_pixel32: words 0 1 4 5 8 9 12 13 and 2 3 6 7 10 11 14 15 of each 16 */
+        const uint8_t *p = b + ((y >> 1) * 16 + (y & 1) * 2) * step;
+
+        ((uint32_t *)d)[0] = (p[0] | p[step] << 8 | p[4 * step] << 16 | (uint32_t)p[5 * step] << 24) >> shift & mask;
+        ((uint32_t *)d)[1] = (p[8 * step] | p[9 * step] << 8 | p[12 * step] << 16 | (uint32_t)p[13 * step] << 24) >> shift & mask;
     }
 }
 
@@ -1983,9 +2153,9 @@ static int decode(Texture *t, int base, int width, int psm, int x0, int y0, int 
         for (y = 0; y < t->needH; y++) {
             for (x = 0; x < t->needW; x++) {
                 int px = x0 + x, py = y0 + y, in = py % l->blockH * l->blockW + px % l->blockW, n, at = block_at(l, base, width, px / l->blockW, py / l->blockH);
-                const uint8_t *b = s_mem + at * 256;
                 int byte = x * outBits / 8;
                 settle(at);
+                const uint8_t *b = block_mem(at);
                 uint8_t *d = t->data + (y >> 3) * rowBytes * 8 + (byte >> 4) * 128 + (y & 7) * 16 + (byte & 15);
 
                 switch (psm) {
@@ -2016,7 +2186,7 @@ static int decode(Texture *t, int base, int width, int psm, int x0, int y0, int 
     for (by = 0; by < t->needH / l->blockH; by++) {
         for (bx = 0; bx < t->needW / l->blockW; bx++) {
             int block = block_at(l, base, width, x0 / l->blockW + bx, y0 / l->blockH + by);
-            const uint8_t *b = s_mem + block * 256;
+            const uint8_t *b;
             uint8_t *d;
 
             if (is) {
@@ -2046,18 +2216,20 @@ static int decode(Texture *t, int base, int width, int psm, int x0, int y0, int 
                 }
             }
 
-            if (high) { /* 8 x 8 pixels: half a GE block */
+            if (high) {
                 const uint32_t mask = psm == T8H ? 0xFFFFFFFF : 0x0F0F0F0F;
                 const int shift = psm == T4HH ? 4 : 0;
 
                 d = t->data + by * rowBytes * 8 + (bx >> 1) * 128 + (bx & 1) * 8;
-                for (y = 0; y < 8; y++, d += 16) { /* s_pixel32: words 0 1 4 5 8 9 12 13 and 2 3 6 7 10 11 14 15 of each 16 */
-                    const uint8_t *p = b + (y >> 1) * 64 + (y & 1) * 8;
-
-                    ((uint32_t *)d)[0] = (p[3] | p[7] << 8 | p[19] << 16 | (uint32_t)p[23] << 24) >> shift & mask;
-                    ((uint32_t *)d)[1] = (p[35] | p[39] << 8 | p[51] << 16 | (uint32_t)p[55] << 24) >> shift & mask;
+                if (is_thin(block)) {
+                    high_rows(d, thin_block(block), 1, shift, mask);
+                } else {
+                    high_rows(d, block_mem(block) + 3, 4, shift, mask);
                 }
-            } else if (small) { /* 16 x 8 pixels: two GE blocks side by side */
+                continue;
+            }
+            b = block_mem(block);
+            if (small) { /* 16 x 8 pixels: two GE blocks side by side */
                 for (y = 0; y < 8; y++) {
                     uint16_t *q = (uint16_t *)(t->data + by * rowBytes * 8 + bx * 256 + y * 16);
 
@@ -2085,6 +2257,7 @@ static int decode(Texture *t, int base, int width, int psm, int x0, int y0, int 
                     }
                 }
             } else { /* 16 x 16 or 32 x 16 pixels: two GE blocks one below the other */
+                new_lines(t->data + by * 2 * rowBytes * 8 + bx * 128, rowBytes);
                 for (y = 0; y < 4; y++) { /* as in copy_block, the other way round */
                     uint32_t *q = (uint32_t *)(t->data + (by * 2 + (y >> 1)) * rowBytes * 8 + bx * 128 + (y & 1) * 64);
 
@@ -2237,7 +2410,7 @@ static void nearer(void)
         uint8_t *to;
         int n;
 
-        if (s_ringOf[i] != RING_MAIN + 1 || !old->version || ge_frame - old->used > 1 || old->size > VRAM_SIZE / 2 || often(old) < 20) {
+        if (s_ringOf[i] != RING_MAIN + 1 || !old->version || ge_frame - old->used > 1 || old->size > s_vramSize / 2 || often(old) < 20) {
             continue;
         }
         n = new_texture();
@@ -2256,7 +2429,7 @@ static void nearer(void)
         move_texture(t, to);
         chain_out(old);
         chain_in(t);
-        s_alike[n] = s_alike[i], s_alike[i] = 0;
+        s_alike[n] = s_alike[i], s_alike[i] = 0, s_movingOf[n] = s_movingOf[i];
         old->version = old->serial = 0;
         bytes += t->size;
         s_nearer++;
@@ -2266,13 +2439,15 @@ static void nearer(void)
 /* room in the GE's memory between the textures that were used lately, or else in the main memory */
 static uint8_t *room(Texture *t)
 {
-    uint8_t *place = s_vram ? ring_place(RING_GE, t - s_textures, 90) : 0;
+    uint8_t *place = ring_place(RING_GE, t - s_textures, 90);
 
     return place ? place : ring_place(RING_MAIN, t - s_textures, 0);
 }
 
 static uint32_t s_turns;
-static uint32_t s_clutsMade, s_clutsAgain, s_goneClut[2048];
+static uint32_t s_clutsMade, s_clutsAgain;
+/* For mem_usage(), from its first call on: what was made before, with how much had been made then */
+static struct { struct Gone { uint32_t key, at, count; } texture[2048]; uint32_t clut[2048]; } *s_gone;
 
 /* returns the number of the palette in s_clut */
 static int palette(uint64_t tex0, int entries)
@@ -2361,8 +2536,11 @@ static int palette(uint64_t tex0, int entries)
     at = &s_clutFirst[mix(version, key) % 256];
     s_clutNext[i] = *at, *at = i;
     s_clutKey[i].key = key, s_clutKey[i].version = version, s_clutNow[i].turn = ++s_turns;
-    s_clutsMade++, s_clutsAgain += s_goneClut[mix(version, key) % 2048] == version;
-    s_goneClut[mix(version, key) % 2048] = version;
+    s_clutsMade++;
+    if (s_gone) {
+        s_clutsAgain += s_gone->clut[mix(version, key) % 2048] == version;
+        s_gone->clut[mix(version, key) % 2048] = version;
+    }
     if (small) {
         small->index = i, small->turn = s_turns;
     }
@@ -2433,9 +2611,11 @@ static SELDOM void make_small(Texture *t, int clut, int all)
 {
     static uint32_t frame, bytes;
     const int bits = t->format == GU_PSM_T4 ? 4 : t->format == GU_PSM_T8 ? 8 : 16;
-    const uint32_t size = t->needW * t->needH * bits / 8;
+    const int needW = t->needW >> t->half, needH = t->needH >> t->half;
+    const uint32_t size = needW * needH * bits / 8;
     static uint8_t key[256];
-    Level l[2] = { { t->data, t->needW, t->needH, t->stride * bits / 8 } };
+    Level l[SMALLER + 1] = { { t->data, needW, needH, t->stride * bits / 8 } }; /* the texture and its smaller ones */
+    Bare bare = { -1, 0 };
     uint8_t *at = t->small;
     ProfMark start;
     int k;
@@ -2450,11 +2630,20 @@ static SELDOM void make_small(Texture *t, int clut, int all)
     start = prof_begin();
     if (bits < 16) {
         make_key(key, s_clut[clut], 1 << bits);
+        if (ge_islands) {
+            find_bare(&bare, l, bits, s_clut[clut]);
+        }
     }
     for (k = 1; k <= t->room; k++) {
-        l[k & 1].data = at;
-        at += level_of(t->needW, t->needH, bits, k, &l[k & 1]);
-        make_smaller(&l[k & 1], &l[~k & 1], bits, key);
+        l[k].data = at;
+        at += level_of(needW, needH, bits, k, &l[k]);
+        make_smaller(&l[k], &l[k - 1], bits, key, &bare);
+        if (ge_islands) {
+            grow_islands(&l[k], bits, &bare);
+        }
+    }
+    if (!ge_islands) {
+        make_borders(l + 1, t->room, l, bits, bits < 16 ? s_clut[clut] : 0);
     }
     cache_out(t->small, (at - t->small + 63) & ~63);
     t->levels = t->room;
@@ -2595,6 +2784,56 @@ static int region_clamp(int lo, int hi, int size, int block, int *log, int *need
     return first;
 }
 
+/* With the PSP's optimized assets the large textures of the scene are only kept half as wide and high, a quarter of the memory: the ring of a PSP-1000 is small, and what is
+ * drawn there is seldom larger on the screen. Only those with a palette, and nothing of the menus. */
+static uint8_t *s_whole;                    /* the whole texture, while its smaller copy is made: 512 x 512 */
+
+static int s_halfFigures;
+
+void mem_half(int figures)
+{
+    s_halfFigures = figures;
+    s_whole = s_whole ? s_whole : plan_memory("whole textures", 512 * 512, PLAN_AGAIN);
+}
+
+/* Textures that the game changes all the time, water for example, stay whole: of them only the changed blocks are made. By their form and place. */
+static uint32_t s_moving[256];
+
+int port_in_menu(void); /* the sphere grid draws its frames and letters as if they were things of the scene */
+
+static int half_of(int needW, int needH, int bits, uint32_t key)
+{
+    return s_whole && !port_in_menu() && s_moving[key % 256] != key && bits < 16 && (ge_islands ? s_halfFigures : ge_distant || ge_solid) && needW >= 64 && needH >= 64 && !(needW & 15) && !(needH & 15);
+}
+
+/* decode() for such a texture: always all of it */
+static SELDOM int decode_half(Texture *t, int clut, int base, int width, int psm, int x0, int y0)
+{
+    static uint8_t key[256];
+    const int bits = t->format == GU_PSM_T4 ? 4 : 8;
+    Texture all = *t;
+    Level from, to;
+    Bare bare = { -1, 0 };
+    int made;
+
+    all.data = s_whole;
+    all.stride = (t->needW + 128 / bits - 1) & -(128 / bits);
+    made = decode(&all, base, width, psm, x0, y0, 1);
+    from = (Level){ s_whole, t->needW, t->needH, all.stride * bits / 8 };
+    to = (Level){ t->data, t->needW / 2, t->needH / 2, t->stride * bits / 8 };
+    make_key(key, s_clut[clut], 1 << bits);
+    if (ge_islands) {
+        find_bare(&bare, &from, bits, s_clut[clut]);
+    }
+    make_smaller(&to, &from, bits, key, &bare);
+    if (ge_islands) {
+        grow_islands(&to, bits, &bare);
+    } else {
+        make_borders(&to, 1, &from, bits, s_clut[clut]);
+    }
+    return made;
+}
+
 static SELDOM Texture *find_texture(uint64_t tex0, uint64_t clamp, struct Recent *recent)
 {
 #ifdef GE_CHECK
@@ -2672,6 +2911,20 @@ static SELDOM Texture *find_texture(uint64_t tex0, uint64_t clamp, struct Recent
             most = n < 0 ? most : n - 1;
         }
     }
+    if (!older && plan.half && s_moving[mix(alike, base) % 256] == mix(alike, base)) { /* water for example: its pictures, one after the other, would drive all others out of a small ring */
+        for (i = 0; i < TEXTURES; i++) {
+            t = &s_textures[i];
+            if (s_alike[i] == alike && s_movingOf[i] == mix(alike, base) && !ge_reads(t->used)) {
+                older = t;
+            }
+        }
+    }
+    if (older && older->half && ge_frame - older->made < 20) {
+        const uint32_t key = mix(alike, base);
+
+        s_moving[key % 256] = key;
+        older = 0;
+    }
     if (older) {
         start = prof_begin();
         chain_out(older);
@@ -2680,7 +2933,7 @@ static SELDOM Texture *find_texture(uint64_t tex0, uint64_t clamp, struct Recent
         chain_in(older);
         older->levels = 0;
         older->made = ge_frame;
-        i = decode(older, base, width, psm, x0, y0, 0);
+        i = older->half ? decode_half(older, recent->clut, base, width, psm, x0, y0) : decode(older, base, width, psm, x0, y0, 0);
         if (i) {
             cache_out(older->data, older->size);
             ge_now[G_TEXTURE_AT] = ~0u;
@@ -2696,13 +2949,14 @@ static SELDOM Texture *find_texture(uint64_t tex0, uint64_t clamp, struct Recent
     t = &s_textures[i];
     outBits = psm == T8H || psm == T4HL || psm == T4HH ? 8 : l->bits == 16 && !texa_is_bit() ? 32 : l->bits;
     minStride = 128 / outBits;
-    t->w = 1 << tw;
-    t->h = 1 << th;
     t->needW = needW, t->needH = needH;
-    t->stride = (needW + minStride - 1) & -minStride;
-    size = t->stride * outBits / 8 * ((needH + 7) & ~7);
+    t->half = half_of(needW, needH, outBits, mix(alike, base));
+    t->w = 1 << tw >> t->half;
+    t->h = 1 << th >> t->half;
+    t->stride = ((needW >> t->half) + minStride - 1) & -minStride;
+    size = t->stride * outBits / 8 * (((needH >> t->half) + 7) & ~7);
     size = (size + 63) & ~63;
-    t->room = ge_distant && outBits < 32 ? levels_of(needW, needH, outBits, &small) : 0;
+    t->room = ge_distant && outBits < 32 ? levels_of(needW >> t->half, needH >> t->half, outBits, &small) : 0;
     small = t->room ? small : 0;
     t->levels = 0;
     t->made = ge_frame;
@@ -2719,8 +2973,13 @@ static SELDOM Texture *find_texture(uint64_t tex0, uint64_t clamp, struct Recent
     t->picture = 0;
     t->serial = ++s_serials;
     s_alike[i] = alike;
+    s_movingOf[i] = s_moving[mix(alike, base) % 256];
     chain_in(t);
-    decode(t, base, width, psm, x0, y0, 1);
+    if (t->half) {
+        decode_half(t, recent->clut, base, width, psm, x0, y0);
+    } else {
+        decode(t, base, width, psm, x0, y0, 1);
+    }
     count_texture(t);
     cache_out(t->data, size);
     ge_now[G_TEXTURE_AT] = ~0u; /* the GE may have other pixels from this place in its cache */
@@ -2733,16 +2992,15 @@ static SELDOM Texture *find_texture(uint64_t tex0, uint64_t clamp, struct Recent
 
 /* The textures that were made since the last call; how many of these had been there before and would still be if the ring had so many MB */
 static uint32_t s_ringBytes, s_ringCount, s_again[5];
-static struct Gone { uint32_t key, at, count; } s_gone[2048];
 
 static void count_texture(const Texture *t)
 {
     static const uint8_t mb[4] = { 8, 10, 12, 16 };
     uint32_t key = mix(mix(t->form, t->region), t->version);
-    struct Gone *g = &s_gone[key % 2048];
+    struct Gone *g = s_gone ? &s_gone->texture[key % 2048] : 0;
     int i;
 
-    if (g->key == key) {
+    if (g && g->key == key) {
         uint32_t bytes = s_ringBytes - g->at;
 
         for (i = 0; i < 4 && bytes + t->size > (uint32_t)mb[i] << 20; i++) {
@@ -2751,14 +3009,17 @@ static void count_texture(const Texture *t)
     }
     s_made++, s_madeBytes += t->size;
     s_ringBytes += t->size, s_ringCount++;
-    *g = (struct Gone){ key, s_ringBytes, s_ringCount };
+    if (g) {
+        *g = (struct Gone){ key, s_ringBytes, s_ringCount };
+    }
 }
 
 const char *mem_usage(void)
 {
-    static char text[400];
+    static char text[460];
     int i, there = 0, used = 0, bytes = 0, usedBytes = 0, cluts = 0, near = 0, smaller = 0;
 
+    s_gone = s_gone ? s_gone : calloc(1, sizeof *s_gone);
     for (i = 0; i < TEXTURES; i++) {
         if (s_textures[i].data) {
             int now = ge_frame - s_textures[i].used < 30;
@@ -2776,9 +3037,30 @@ const char *mem_usage(void)
              there, bytes >> 10, (unsigned)s_arenaSize >> 10, used, usedBytes >> 10, near >> 10, (unsigned)s_nearer, smaller, (unsigned)s_made, (unsigned)s_madeBytes >> 10, (unsigned)s_again[0], (unsigned)s_again[1], (unsigned)s_again[2], (unsigned)s_again[3],
              (unsigned)s_again[4], cluts, (unsigned)s_clutsMade, (unsigned)s_clutsAgain, (unsigned)ge_vertexPeak >> 10,
              (unsigned)ge_listPeak * 4 >> 10, (unsigned)ge_full);
+    if (s_compact) {
+        i = strlen(text);
+        snprintf(text + i, sizeof text - i, "; %u pages of the GS memory got low bits", (unsigned)s_wholeCount);
+    }
     s_made = s_madeBytes = s_clutsMade = s_clutsAgain = ge_vertexPeak = ge_listPeak = ge_full = 0;
     memset(s_again, 0, sizeof s_again);
     return text;
+}
+
+/* All textures and palettes go: nothing of them is needed any more, and those of the next picture are made anew. Between two pictures, after ge_sync() */
+void mem_forget(void)
+{
+    int i;
+
+    for (i = 0; i < TEXTURES; i++) {
+        if (s_textures[i].data) {
+            forget(&s_textures[i]);
+        }
+    }
+    memset(s_clutFirst, -1, sizeof s_clutFirst);
+    memset(s_clutNow, 0, sizeof s_clutNow);
+    s_changes++;
+    ge_now[G_TEXTURE_AT] = ge_now[G_CLUT] = ~0u;
+    gs_version++, gs_textures++;
 }
 
 /* ---------------------------------------------------------------- for the characters of text.c */
@@ -2789,7 +3071,10 @@ uint32_t mem_page_changed(int page) { return s_page[page % PAGES].changed; }
 uint32_t mem_page_state(int page) /* a number for what is in it */
 {
     page %= PAGES;
-    return mix(page_number(page, LOW), page_number(page, HIGH));
+
+    const uint32_t low = page_number(page, LOW), high = page_number(page, HIGH);
+
+    return low == high ? low : mix(low, high); /* as state(): two equal ones would always give 0 */
 }
 
 void mem_colors(uint32_t *out16, uint64_t tex0)
@@ -2811,12 +3096,17 @@ int mem_texel4(uint64_t tex0, int x, int y)
 {
     int n = s_pixel4[(y & 15) * 32 + (x & 31)];
 
-    return s_mem[block_at(layout(T4), BITS(tex0, 0, 14), BITS(tex0, 14, 6), x >> 5, y >> 4) * 256 + (n >> 1)] >> (n & 1) * 4 & 15;
+    return block_mem(block_at(layout(T4), BITS(tex0, 0, 14), BITS(tex0, 14, 6), x >> 5, y >> 4))[n >> 1] >> (n & 1) * 4 & 15;
 }
 
 void mem_dump(GeDumpPut *put)
 {
-    put("gs_memory", s_mem, 4 << 20);           /* without the uploads that still wait in the game's memory: then s_in is another number than that of the block */
+    static const char *const names[2] = { "gs_memory", "gs_thin" }; /* gs_thin, gs_whole: a PSP-1000's form, block_mem() */
+
+    put(names[s_compact], s_mem, s_compact ? THIN_PAGES * 2048 + (PAGES - THIN_PAGES + WHOLE_PAGES) * 8192 : 4 << 20); /* without the uploads that still wait in the game's memory: then s_in is another number than that of the block */
+    if (s_compact) {
+        put("gs_whole", s_wholeOf, sizeof s_wholeOf);
+    }
     put("gs_number", s_number, sizeof s_number);
     put("gs_page", s_page, sizeof s_page);
     put("gs_in", s_in, sizeof s_in);

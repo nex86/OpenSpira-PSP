@@ -2,6 +2,7 @@
 #include "shot.h"
 #include "disc.h"
 #include "host.h"
+#include "parts.h"
 #include "paths.h"
 #include "picture.h"
 #include "ui.h"
@@ -20,9 +21,8 @@ enum { WIDE = 480, HIGH = 272, LINE = 1 + WIDE * 3,                      /* each
        SIZE = START + DATA + 4 + 12,                            /* CRC-32, IEND */
        PIECE = 16 << 10 };                                      /* between two of them the game gets to its own files */
 
-volatile int shot_wanted;
 static uint8_t *s_file;
-static SceUID s_memory;
+static SceUID s_memory, s_thread;
 static volatile int s_busy;
 static char s_name[40], s_said[64];
 
@@ -97,7 +97,7 @@ static int writer(SceSize size, void *args)
     sceKernelFreePartitionMemory(s_memory);
     osd_message(s_said);
     s_busy = 0;
-    return sceKernelExitDeleteThread(0);
+    return 0;
 }
 
 /* the picture that the display shows */
@@ -138,11 +138,10 @@ static int copy(void)
     return 1;
 }
 
-void shot_step(void)
+static int step(void)
 {
     static int wait;
     HostTime t;
-    SceUID thread;
 
     if (shot_wanted) {
         shot_wanted = 0;
@@ -150,25 +149,37 @@ void shot_step(void)
             wait = osd_message(0) ? 4 : 1; /* the message about the last one does not belong into this one */
         }
     }
+    if (s_thread) {
+        if (s_busy) {
+            return 1;
+        }
+        sceKernelWaitThreadEnd(s_thread, NULL); /* its code goes with the part */
+        sceKernelDeleteThread(s_thread);
+        s_thread = 0;
+    }
     if (!wait || --wait) {
-        return;
+        return wait;
     }
     s_memory = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "shot", PSP_SMEM_High, SIZE, NULL);
     if (s_memory < 0) {
         osd_message("Not enough memory for a screenshot here.");
-        return;
+        return 0;
     }
     s_file = sceKernelGetBlockHeadAddr(s_memory);
     host_clock(&t);
     snprintf(s_name, sizeof s_name, "screen_%02d-%02d-%02d-%02d-%02d.png", t.day, t.month, t.hour, t.minute, t.second);
-    thread = copy() ? sceKernelCreateThread("shot", writer, 0x30, 0x2000, PSP_THREAD_ATTR_USER, NULL) : -1;
+    s_thread = copy() ? sceKernelCreateThread("shot", writer, 0x30, 0x2000, PSP_THREAD_ATTR_USER, NULL) : -1;
     s_busy = 1;
-    if (thread < 0 || sceKernelStartThread(thread, 0, NULL) < 0) {
-        if (thread >= 0) {
-            sceKernelDeleteThread(thread);
-        }
-        sceKernelFreePartitionMemory(s_memory);
-        s_busy = 0;
-        osd_message("The screenshot could not be made.");
+    if (s_thread >= 0 && sceKernelStartThread(s_thread, 0, NULL) >= 0) {
+        return 1;
     }
+    if (s_thread >= 0) {
+        sceKernelDeleteThread(s_thread);
+    }
+    sceKernelFreePartitionMemory(s_memory);
+    s_thread = s_busy = 0;
+    osd_message("The screenshot could not be made.");
+    return 0;
 }
+
+PART ShotPart shot_part = { step };

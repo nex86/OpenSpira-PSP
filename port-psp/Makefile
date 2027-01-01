@@ -2,7 +2,7 @@
 #   make                 the program: $(BUILD)/OPENSPIRA/, to be copied as PSP/GAME/OPENSPIRA/: EBOOT.PBP (looks for enough memory),
 #                        OpenSpira.prx (the game), data/overlays.bin (battle effects) and in modules/ (see LAYOUT.md): iopsound.prx (sound),
 #                        meboot.prx (starts the second CPU), mefirm.prx (settles who has it, the firmware or the sound), profiler.prx (measurements),
-#                        crash.prx (reports about faults), clock.prx (clocks above 333 MHz), freecam.prx (the free camera), usblink.prx (the debugging connection over the USB cable)
+#                        crash.prx (reports about faults), freecam.prx (the free camera), usblink.prx (the debugging connection over the USB cable)
 #   make gen ELF_UK=... ELF_DE=... [TARGET=usa ELF=...]   gen/ again after an update of the decomp (addresses only, no game data)
 PSPDEV ?= $(HOME)/pspdev-v20261203/pspdev
 DECOMP ?= $(HOME)/osp/decomp
@@ -29,7 +29,7 @@ FILES  := $(FILE_$(TARGET))
 TARGET_D := $(if $(filter-out pal,$(TARGET)),$(shell python3 -B tools/release.py defines "$(DECOMP)" $(TARGET)))
 SDK   := $(PSPDEV)/psp/sdk
 CC    := psp-gcc
-VERSION := 0.1.5
+VERSION := 0.1.1.27
 # shown by the launcher; a + behind it: with changes that are not committed
 COMMIT ?= $(or $(shell git rev-parse --short=8 HEAD 2>/dev/null),unknown)
 
@@ -37,7 +37,7 @@ BASE  := -G0 -O2 -fno-strict-aliasing -fwrapv -fno-pic -MMD -MP
 # the game's sources: another printf and rand than the PSP's C library, and its results for arguments out of range. An access to address 0
 # stays one, as on the PS2: without the option the compiler puts a break behind it, which ends the program
 # FFX_PARTIAL_EE: the decomp's C files leave out the tables that the user's disc has (see gen/)
-GAME  := $(BASE) $(TARGET_D) -DFFX_PARTIAL_EE $(if $(EDGE_CHECK),-DEDGE_CHECK) -fno-math-errno -fpeel-loops -fno-isolate-erroneous-paths-dereference -std=gnu11 -w -I$(STAGE)/include -I$(GEN) -I$(STAGE)/src -Wa,-I$(STAGE) -Wno-incompatible-pointer-types -Wno-int-conversion \
+GAME  := $(BASE) $(TARGET_D) -DFFX_PARTIAL_EE $(if $(EDGE_CHECK),-DEDGE_CHECK) $(if $(FIGURE_CHECK),-DFIGURE_CHECK) -fno-math-errno -fpeel-loops -fno-isolate-erroneous-paths-dereference -std=gnu11 -w -I$(STAGE)/include -I$(GEN) -I$(STAGE)/src -Wa,-I$(STAGE) -Wno-incompatible-pointer-types -Wno-int-conversion \
          -Dprintf=ee_printf -Drand=ee_rand -Dsrand=ee_srand -D_impure_ptr=ee_impure_ptr \
          -Dacosf=ee_acosf -Dacos=ee_acos -Datan2f=ee_atan2f -Datan2=ee_atan2
 TRACE ?=
@@ -46,9 +46,11 @@ SND_TRACE ?=# 1 = the log shows every sound command and the load
 MEM_TRACE ?=# 1 = every texture is compared with a slow, simple copy of the GS memory (gfx_mem_test.h)
 GE_CHECK ?=# 1 = every command for the GE is looked at (gfx_ge_check.h)
 CALLS := $(if $(CALL_TRACE),-pg -DCALL_TRACE)
+SMALL ?=# 1 = every PSP is taken for a PSP-1000, for tests (host_small)
 EDGE_CHECK ?=# 1 = looks for triangles that are missing at the edges of the picture (gfx_edge_check.h), slow
+FIGURE_CHECK ?=# 1 = with "figures 1": are the figures the same with little memory (game/src/game/chr/port_figure_check.c)
 
-PORT  := $(BASE) $(if $(TRACE),-DGFX_TRACE=$(TRACE)) $(if $(SND_TRACE),-DSND_TRACE) $(if $(MEM_TRACE),-DMEM_TRACE) $(if $(GE_CHECK),-DGE_CHECK) $(if $(EDGE_CHECK),-DEDGE_CHECK) -std=gnu11 -Wall -Wextra -Isrc -I$(GEN) -I$(SDK)/include -D_PSP_FW_VERSION=660 -DVERSION='"$(VERSION)"' -DPROGRAM_FILE='"$(word 1,$(FILES))"' -DPATH_OVERLAYS='"$(word 2,$(FILES))"'
+PORT  := $(BASE) $(if $(TRACE),-DGFX_TRACE=$(TRACE)) $(if $(SND_TRACE),-DSND_TRACE) $(if $(MEM_TRACE),-DMEM_TRACE) $(if $(GE_CHECK),-DGE_CHECK) $(if $(EDGE_CHECK),-DEDGE_CHECK) $(if $(SMALL),-DSMALL_PSP) -std=gnu11 -Wall -Wextra -Isrc -I$(GEN) -I$(SDK)/include -D_PSP_FW_VERSION=660 -DVERSION='"$(VERSION)"' -DPROGRAM_FILE='"$(word 1,$(FILES))"' -DPATH_OVERLAYS='"$(word 2,$(FILES))"'
 FAST  := -O2
 # most of the game: small code. These parts take nearly all of its time in a step, and -O2 is faster there on the PSP
 GAME_FAST := $(foreach d,chr main op particle platform,$(OBJ)/src/game/$(d)/%)
@@ -92,10 +94,16 @@ endif
 EE_C   := $(wildcard src/ee_sdk.c)
 PORT_C := $(filter-out $(EE_C),$(wildcard src/*.c))
 PORT_O := $(patsubst src/%.c,$(OBJ)/port/%.o,$(PORT_C) $(EE_C)) $(OBJ)/port/ee_relocs.o $(OBJ)/port/ee_syms.o $(OBJ)/port/ee_dead.o $(OBJ)/port/mpeg_stubs.o
-MAIN_O := $(GAME_O) $(PORT_O) $(OBJ)/port/overlay_imports.o
+# what is in memory only while it is used (src/parts.h), in this order; the program itself is linked without it, but with what it calls
+PART_debug := debug_net debug_usb debug_link
+PART_shot  := shot
+PART_dump  := ge_dump
+PART_NAMES := debug shot dump
+PART_O := $(foreach p,$(PART_NAMES),$(PART_$p:%=$(OBJ)/port/%.o))
+MAIN_O := $(filter-out $(PART_O),$(GAME_O) $(PORT_O)) $(OBJ)/port/overlay_imports.o
 
-all: $(OUT)/EBOOT.PBP $(addprefix $(MODS)/,iopsound.prx meboot.prx mefirm.prx crash.prx clock.prx freecam.prx profiler.prx usblink.prx) $(RELEASES)
-	@rm -f $(addprefix $(OUT)/,OVERLAYS.BIN IOPSOUND.PRX meboot.prx MEFIRM.PRX CRASH.PRX CLOCK.PRX PROFILER.PRX USBLINK.PRX) # where builds before December 2026 put them
+all: $(OUT)/EBOOT.PBP $(addprefix $(MODS)/,iopsound.prx meboot.prx mefirm.prx memory.prx crash.prx freecam.prx profiler.prx usblink.prx) $(RELEASES)
+	@rm -f $(addprefix $(OUT)/,OVERLAYS.BIN IOPSOUND.PRX meboot.prx MEFIRM.PRX CRASH.PRX CLOCK.PRX PROFILER.PRX USBLINK.PRX modules/clock.prx) # where builds before December 2026 put them
 # the programs for the other releases, one after the other: each uses all of the computer's cores
 program: $(OUT)/$(word 1,$(FILES))
 $(RELEASES): $(OUT)/EBOOT.PBP
@@ -135,8 +143,8 @@ $(OBJ)/port/%.o: $(GEN)/%.S
 	@$(CC) $(BASE) -c $< -o $@
 
 # the effects' code goes to one file next to the program, its imports into the program
-$(LINK)/overlay_imports.S: $(GAME_O) $(PORT_O) $(OVL_O) gen/overlay_addrs.txt $(GEN)/overlay_addrs.txt tools/overlays.py tools/release.py
-	@printf '%s\n' $(GAME_O) $(PORT_O) > $(LINK)/main.txt
+$(LINK)/overlay_imports.S: $(filter-out $(PART_O),$(GAME_O) $(PORT_O)) $(OVL_O) gen/overlay_addrs.txt $(GEN)/overlay_addrs.txt tools/overlays.py tools/release.py
+	@printf '%s\n' $(filter-out $(PART_O),$(GAME_O) $(PORT_O)) > $(LINK)/main.txt
 	python3 -B tools/overlays.py link "$(DECOMP)" $(OBJ) $(LINK)/main.txt gen/overlay_addrs.txt $(OUT)/$(word 2,$(FILES)) $@ $(if $(filter-out pal,$(TARGET)),$(TARGET) $(GEN)/overlay_addrs.txt)
 $(OBJ)/port/overlay_imports.o: $(LINK)/overlay_imports.S
 	$(CC) $(BASE) -c $< -o $@
@@ -153,14 +161,20 @@ $(LINK)/linkfile.prx: $(MAIN_O) hot.txt tools/code_order.py
 $(LINK)/commit.txt: always
 	@echo '$(COMMIT)' | cmp -s - $@ || echo '$(COMMIT)' > $@
 .PHONY: always
-$(LINK)/OpenSpira.elf: $(LINK)/linkfile.prx $(LINK)/commit.txt
+$(LINK)/parts.txt: $(PART_O)
+	psp-ld -r $(PART_O) -o $(LINK)/parts.o
+	psp-nm -u $(LINK)/parts.o | awk '{ print "-Wl,-u," $$2 }' > $@
+$(LINK)/OpenSpira.elf: $(LINK)/linkfile.prx $(LINK)/commit.txt $(LINK)/parts.txt
 	echo "const char build_commit[] = \"$(COMMIT)\", build_time[] = \"$$(date '+%Y-%m-%d %H:%M')\";" | $(CC) $(PORT) -MF /dev/null -x c -c - -o $(OBJ)/port/stamp.o
-	$(CC) -G0 -specs=$(SDK)/lib/prxspecs -Wl,-q,-T$(LINK)/linkfile.prx -Wl,-zmax-page-size=128 -Wl,-Map=$(LINK)/OpenSpira.map \
-	  -L$(SDK)/lib $(SDK)/lib/prxexports.o @$(LINK)/objects.txt $(OBJ)/port/stamp.o $(LIBS) -o $@
+	$(CC) -G0 -specs=$(SDK)/lib/prxspecs -Wl,-q,-T$(LINK)/linkfile.prx -Wl,--wrap=module_start -Wl,-zmax-page-size=128 -Wl,-Map=$(LINK)/OpenSpira.map \
+	  -L$(SDK)/lib @$(LINK)/parts.txt $(SDK)/lib/prxexports.o @$(LINK)/objects.txt $(OBJ)/port/stamp.o $(LIBS) -o $@
 	psp-fixup-imports $@
 	python3 tools/check_imports.py $@ || (rm $@; false)
 	python3 tools/check_imports.py $@
 	@psp-size $@
+	$(foreach p,$(PART_NAMES),psp-ld -q --no-warn-mismatch -T tools/parts.ld --just-symbols=$@ $(PART_$p:%=$(OBJ)/port/%.o) -o $(LINK)/part_$p.elf || { rm $@; exit 1; };)
+	python3 -B tools/parts.py $@ $(OUT)/$(word 2,$(FILES)) $(PART_NAMES:%=$(LINK)/part_%.elf) || { rm $@; false; }
+	python3 -B tools/check_ulv.py $@ $(OUT)/$(word 2,$(FILES)) || { rm $@; false; }
 
 $(OUT)/$(word 1,$(FILES)): $(LINK)/OpenSpira.elf
 	psp-prxgen $< $@
@@ -168,7 +182,7 @@ $(OUT)/$(word 1,$(FILES)): $(LINK)/OpenSpira.elf
 	psp-nm -n $< | grep -iE " t | ee_mem$$" > $(OUT)/symbols$(if $(filter-out pal,$(TARGET)),-$(TARGET)).txt
 
 # the EBOOT only looks for enough memory and loads OpenSpira.prx: a program that is too large would end with the system's error number
-$(BUILD)/boot.prx: boot/boot.c src/paths.h Makefile
+$(BUILD)/boot.prx: boot/boot.c src/paths.h src/need.h src/inventory.h check/memory.h Makefile
 	$(CC) $(PORT) -c $< -o $(OBJ)/port/boot.o
 	$(CC) -G0 -nostartfiles -nostdlib -specs=$(SDK)/lib/prxspecs -Wl,-q,-T$(SDK)/lib/linkfile.prx -Wl,-zmax-page-size=128 \
 	  -L$(SDK)/lib $(SDK)/lib/prxexports.o $(OBJ)/port/boot.o -lpspmodinfo -lpspkubridge -lpspdebug -lpspdisplay -lpspge -lpspctrl -lpspuser -lc -lgcc -o $(BUILD)/boot.elf
@@ -181,9 +195,13 @@ $(OUT)/EBOOT.PBP: $(BUILD)/boot.prx assets/ICON0.PNG assets/PIC1.PNG $(OUT)/$(wo
 	mksfoex -d MEMSIZE=1 'OpenSpira' $(BUILD)/PARAM.SFO # no DISC_ID of its own: the XMB called the program's data corrupted with it (PSP, 6.61)
 	pack-pbp $@ $(BUILD)/PARAM.SFO assets/ICON0.PNG NULL NULL assets/PIC1.PNG NULL $(BUILD)/boot.prx NULL
 
-# OpenSpira Check: looks for the reason when OpenSpira does not start on a PSP; copied as PSP/GAME/OSCHECK/
-check: $(BUILD)/OSCHECK/EBOOT.PBP $(BUILD)/OSCHECK/MEMORY.PRX
-$(BUILD)/OSCHECK/MEMORY.PRX: check/memory.c check/memory.h check/exports.exp Makefile
+# PSP memory check: who has the PSP's memory, and why OpenSpira does not start; copied as PSP/GAME/MEMORYCHECK/
+check: $(BUILD)/MEMORYCHECK/EBOOT.PBP $(BUILD)/MEMORYCHECK/MEMORY.PRX
+$(BUILD)/MEMORYCHECK/MEMORY.PRX: $(MODS)/memory.prx
+	@mkdir -p $(@D)
+	cp $< $@
+# who has the memory: for the check at each start (src/memory_check.c)
+$(MODS)/memory.prx: check/memory.c check/memory.h check/exports.exp Makefile
 	@mkdir -p $(@D) $(OBJ)/check
 	psp-build-exports -b check/exports.exp > $(OBJ)/check/exports.c
 	$(CC) $(MEB) -c $(OBJ)/check/exports.c -o $(OBJ)/check/exports.o
@@ -192,17 +210,17 @@ $(BUILD)/OSCHECK/MEMORY.PRX: check/memory.c check/memory.h check/exports.exp Mak
 	psp-fixup-imports $(BUILD)/memory.elf
 	psp-prxgen $(BUILD)/memory.elf $@
 	python3 tools/prx_rules.py $@
-$(BUILD)/OSCHECK/EBOOT.PBP: check/check.c check/memory.h src/paths.h Makefile
+$(BUILD)/MEMORYCHECK/EBOOT.PBP: check/check.c check/memory.h src/paths.h src/need.h src/inventory.h src/inventory_text.h assets/CHECK_ICON0.PNG Makefile
 	@mkdir -p $(@D) $(OBJ)/check
 	$(CC) $(PORT) -Wno-format-truncation -c $< -o $(OBJ)/check/check.o
 	$(CC) -G0 -specs=$(SDK)/lib/prxspecs -Wl,-q,-T$(SDK)/lib/linkfile.prx -Wl,-zmax-page-size=128 -L$(SDK)/lib $(SDK)/lib/prxexports.o $(OBJ)/check/check.o \
-	  -lpspdebug -lpspdisplay -lpspge -lpspctrl -lpsppower -lpspsystemctrl_user -lpspkubridge -o $(BUILD)/check.elf
+	  -lpspdebug -lpspdisplay -lpspge -lpspctrl -lpsppower -lpsprtc -lpsputility -lpspsystemctrl_user -lpspkubridge -o $(BUILD)/check.elf
 	psp-fixup-imports $(BUILD)/check.elf
 	python3 tools/check_imports.py $(BUILD)/check.elf
 	psp-prxgen $(BUILD)/check.elf $(BUILD)/check.prx
 	python3 tools/prx_rules.py $(BUILD)/check.prx
-	mksfoex -d MEMSIZE=1 'OpenSpira Check' $(BUILD)/CHECK.SFO
-	pack-pbp $@ $(BUILD)/CHECK.SFO assets/ICON0.PNG NULL NULL NULL NULL $(BUILD)/check.prx NULL
+	mksfoex -d MEMSIZE=1 'PSP memory check' $(BUILD)/CHECK.SFO
+	pack-pbp $@ $(BUILD)/CHECK.SFO assets/CHECK_ICON0.PNG NULL NULL NULL NULL $(BUILD)/check.prx NULL
 
 # OpenSpira Bench: what a PSP does in which time, the same program for a PSP and an emulator (tools/bench.py); PSP/GAME/OSBENCH/, or OpenSpira's tools/benchmark.pbp
 bench: $(BUILD)/OSBENCH/EBOOT.PBP $(BUILD)/OSBENCH/benchk.prx
@@ -319,18 +337,6 @@ $(MODS)/mefirm.prx: mefirm/mefirm.c mefirm/mefirm.h mefirm/exports.exp Makefile
 	psp-prxgen $(BUILD)/mefirm.elf $@
 	python3 tools/prx_rules.py $@
 
-# clocks above 333 MHz (src/options.c); a kernel module that is loaded for each change and does not stay
-$(MODS)/clock.prx: clock/clock.c clock/clock.h clock/exports.exp Makefile
-	@mkdir -p $(@D) $(OBJ)/clock
-	psp-build-exports -b clock/exports.exp > $(OBJ)/clock/exports.c
-	$(CC) $(MEB) -c $(OBJ)/clock/exports.c -o $(OBJ)/clock/exports.o
-	$(CC) $(MEB) -Wextra -Wno-sign-compare -c $< -o $(OBJ)/clock/clock.o
-	$(CC) $(PRX) -nostdlib $(OBJ)/clock/clock.o $(OBJ)/clock/exports.o -lpspmodinfo -lpspsdk -lpspkernel -o $(BUILD)/clock.elf
-	psp-fixup-imports $(BUILD)/clock.elf
-	python3 tools/check_imports.py $(BUILD)/clock.elf
-	psp-prxgen $(BUILD)/clock.elf $@
-	python3 tools/prx_rules.py $@
-
 # the free camera (src/freecam.c); a user module, in the memory only while it is on
 $(MODS)/freecam.prx: freecam/freecam.c freecam/freecam.h freecam/exports.exp Makefile
 	@mkdir -p $(@D) $(OBJ)/freecam
@@ -431,13 +437,21 @@ test-movies: tests/movies_test.py src/movie_ipu.c src/movie.h
 	python3 -B tests/movies_test.py $(BUILD)/host/movie_ipu.so "$(ISO)"
 
 # the player of the converted movies on the PC: slow decoder, slow memory stick, and a decoder that gives nothing any more
-test-movie-file: tests/movie_file_test.c src/movie_file.c src/movie_mp4.c
+test-movie-file: tests/movie_file_test.c src/movie_file.c src/movie_mp4.c src/movie_pmf.c
 	@mkdir -p $(BUILD)/host
-	gcc -std=gnu11 -O2 -w -D_FILE_OFFSET_BITS=64 -Isrc -idirafter $(SDK)/include $< src/movie_mp4.c -o $(BUILD)/host/movie_file_test -lm
+	gcc -std=gnu11 -O2 -w -D_FILE_OFFSET_BITS=64 -Isrc -idirafter $(SDK)/include $< src/movie_mp4.c src/movie_pmf.c -o $(BUILD)/host/movie_file_test -lm
 	$(BUILD)/host/movie_file_test "$(MP4)" 12000 4000 -1
 	$(BUILD)/host/movie_file_test "$(MP4)" 34000 4000 -1
 	$(BUILD)/host/movie_file_test "$(MP4)" 12000 700 -1
 	$(BUILD)/host/movie_file_test "$(MP4)" 12000 4000 100
+	$(BUILD)/host/movie_file_test "$(MP4)" 12000 4000 -1 small
+	$(BUILD)/host/movie_file_test "$(MP4)" 12000 1000 -1 small
+
+# src/movie_pmf.c: make test-pmf PMF="<files of ffxprep.exe>"
+test-pmf: tests/pmf_test.c src/movie_pmf.c
+	@mkdir -p $(BUILD)/host
+	gcc -std=gnu11 -O2 -g -Wall -Wextra -fsanitize=address,undefined -Isrc $^ -o $(BUILD)/host/pmf_test
+	python3 tests/pmf_test.py $(BUILD)/host/pmf_test $(PMF)
 
 # usblink/usblink.c on this computer, with a pretended bus driver and a pretended PC
 test-usb: tests/usblink_test.c usblink/usblink.c usblink/usblink.h
@@ -470,5 +484,5 @@ crash-test:
 # a file whose rule fails goes away: OpenSpira.prx is there before tools/prx_rules.py looks at it, and the next make would take it as good
 .DELETE_ON_ERROR:
 
-.PHONY: all check bench gen clean vfpu-test vu0-test crash-test test-disc test-movies test-movie-file test-usb test-room test-small test-normals
+.PHONY: all check bench gen clean vfpu-test vu0-test crash-test test-disc test-movies test-movie-file test-pmf test-usb test-room test-small test-normals
 -include $(GAME_O:.o=.d) $(OVL_O:.o=.d) $(PORT_O:.o=.d) $(IOPS_O:.o=.d)

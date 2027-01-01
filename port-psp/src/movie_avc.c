@@ -1,7 +1,8 @@
 /* The firmware's decoders, see movie_avc.h.
  *
  * On the PSP the pictures go to the decoder as they are in the MP4 file: the way of the firmware's own video player (mpeg_vsh.prx). Where that is
- * missing, as in PPSSPP, they are packed as the games' movies are (MPEG program stream in a ring buffer). */
+ * missing, as in PPSSPP, and on a PSP-1000, which has too little memory for it, they are packed as the games' movies are (PMF: an MPEG program stream
+ * in a ring buffer). */
 #include "movie_avc.h"
 #include "gfx_int.h"
 #include "snd.h"
@@ -27,6 +28,7 @@ void sceMpegDelete(void **mpeg);
 int sceMpegInitAu(void **mpeg, void *stream, void *au);
 int sceMpegGetAvcNalAu(void **mpeg, const Nal *nal, void *au);
 int sceMpegAvcDecode(void **mpeg, void *au, int width, void *out, int *count);
+int sceMpegAvcDecodeMode(void **mpeg, int mode[2]);
 int sceMpegAvcDecodeDetail2(void **mpeg, Detail **detail);
 void *sceMpegMallocAvcEsBuf(void **mpeg);
 int sceMpegRingbufferConstruct(Ring *ring, int packets, void *data, int bytes, int (*callback)(void *, int, void *), void *argument);
@@ -52,7 +54,9 @@ int sceAudiocodecReleaseEDRAM(uint32_t *codec);
 static uint8_t s_au[64] __attribute__((aligned(64)));
 static Ring s_ring;
 static void *s_mpeg, *s_stream;
-static int s_open, s_nal, s_first, s_errors, s_sound; /* s_sound: the sound module had the Media Engine */
+static int s_open, s_first, s_errors, s_sound; /* s_sound: the sound module had the Media Engine */
+static int s_small;
+static int s_vsh, s_nal; /* mpeg_vsh.prx is there; the pictures go to it as they are in the file */
 static Mp4 s_file;
 static uint8_t *s_memory;
 
@@ -83,10 +87,10 @@ static int modules(void) /* 0 = loaded */
     if (!emulator()) {
         id = kuKernelLoadModule("flash0:/kd/mpeg_vsh.prx", 0, NULL);
         r = id < 0 ? id : sceKernelStartModule(id, 0, NULL, &status, NULL);
-        s_nal = r >= 0;
+        s_vsh = r >= 0;
     }
-    if (!s_nal) {
-        host_log("movie: pictures go to the decoder as a program stream (%08x)\n", r);
+    if (!s_vsh) {
+        host_log("movie: the firmware has no movie player (%08x)\n", r);
         r = sceUtilityLoadAvModule(PSP_AV_MODULE_MPEGBASE);
         if (r < 0) {
             host_log("movie: the firmware's movie library: %08x\n", r);
@@ -153,6 +157,9 @@ static int pack_next(void) /* 1 = there is a picture to pack */
     return 1;
 }
 
+int avc_holds(void) { return s_pack.left[2] != 0; }
+void avc_moved(uint32_t bytes) { s_pack.part[2] -= bytes; }
+
 static void packet(uint8_t *p)
 {
     static const uint8_t head[] = { 0, 0, 1, 0xBA, 0x44, 0, 4, 0, 4, 1, 1, 0x86, 0xA3, 0xF8, 0, 0, 1, 0xE0 };
@@ -208,9 +215,22 @@ static int fill_ring(void *data, int packets, void *unused)
     int i;
 
     (void)unused;
-    for (i = 0; i < packets && pack_next(); i++) {
+    for (i = 0; i < packets && !s_file.prefix && !s_pack.ended; i++) { /* a PMF has the packs already */
+        uint32_t bytes;
+        int begins = 0;
+        const uint8_t *from = s_pack.next(&bytes, &begins);
+
+        if (!from) {
+            s_pack.ended = 1;
+            break;
+        }
+        memcpy((uint8_t *)data + i * PACKET, from, PACKET);
+        s_pack.ahead += begins;
+    }
+    for (; i < packets && s_file.prefix && pack_next(); i++) {
         packet((uint8_t *)data + i * PACKET);
     }
+    sceKernelDcacheWritebackRange(data, i * PACKET);
     return i;
 }
 
@@ -229,6 +249,7 @@ static int packed_picture(AvcNext next, uint8_t *out)
     }
     r = sceMpegGetAvcAu(&s_mpeg, s_stream, s_au, &attribute);
     if (r >= 0) {
+        sceKernelDcacheWritebackInvalidateAll(); /* the place where the last output was */
         r = sceMpegAvcDecode(&s_mpeg, s_au, AVC_WIDTH, &s_unwanted, &count);
     }
     if (r < 0) {
@@ -243,6 +264,7 @@ static int packed_picture(AvcNext next, uint8_t *out)
 static int create(void) /* < 0 = an error */
 {
     const int mode = s_nal ? MODE : 0, bytes = sceMpegQueryMemSize(mode);
+    uint8_t *work = s_memory + (s_nal ? TOP : 0);
     int r = 0;
 
     memset(&s_ring, 0, sizeof s_ring);
@@ -250,9 +272,9 @@ static int create(void) /* < 0 = an error */
         int size = sceMpegRingbufferQueryMemSize(PACKETS);
 
         memset(&s_pack, 0, sizeof s_pack);
-        r = size > AVC_MEMORY - TOP - WORK ? -1 : sceMpegRingbufferConstruct(&s_ring, PACKETS, s_memory + TOP + WORK, size, fill_ring, 0);
+        r = size > AVC_SMALL - WORK ? -1 : sceMpegRingbufferConstruct(&s_ring, PACKETS, work + WORK, size, fill_ring, 0);
     }
-    r = r < 0 ? r : bytes < 0 || bytes > WORK ? -1 : sceMpegCreate(&s_mpeg, s_memory + TOP, bytes, &s_ring, AVC_WIDTH, mode, s_nal ? (uint32_t)s_memory : 0);
+    r = r < 0 ? r : bytes < 0 || bytes > WORK ? -1 : sceMpegCreate(&s_mpeg, work, bytes, &s_ring, AVC_WIDTH, mode, s_nal ? (uint32_t)s_memory : 0);
     if (r < 0) {
         host_log("movie: sceMpegCreate with %d bytes: %08x\n", bytes, r);
         return r;
@@ -262,6 +284,7 @@ static int create(void) /* < 0 = an error */
     if (s_nal) {
         r = sceMpegInitAu(&s_mpeg, s_memory + STREAM, s_au);
     } else {
+        sceMpegAvcDecodeMode(&s_mpeg, (int[2]) { -1, s_small ? 0 : 3 }); /* 16 or 32 bits a pixel */
         s_stream = sceMpegRegistStream(&s_mpeg, 0, 0);
         r = sceMpegInitAu(&s_mpeg, sceMpegMallocAvcEsBuf(&s_mpeg), s_au);
     }
@@ -286,7 +309,7 @@ int avc_again(int anew)
     return create() < 0;
 }
 
-const char *avc_open(const Mp4 *m, uint8_t *memory)
+const char *avc_open(const Mp4 *m, uint8_t *memory, int small)
 {
     int r;
 
@@ -297,10 +320,12 @@ const char *avc_open(const Mp4 *m, uint8_t *memory)
     if (modules()) {
         return "the firmware has no movie decoder for programs";
     }
+    s_nal = s_vsh && !small && m->prefix;
+    s_small = small;
     s_file = *m;
     s_first = 1;
     s_errors = 0;
-    if (!s_nal && (m->prefix != 4 || 8 + m->spsBytes + m->ppsBytes > (int)sizeof s_pack.head)) {
+    if (!s_nal && m->prefix && (m->prefix != 4 || 8 + m->spsBytes + m->ppsBytes > (int)sizeof s_pack.head)) {
         return "its pictures cannot be packed";
     }
     r = sceMpegInit();
@@ -392,22 +417,25 @@ int avc_picture(AvcNext next, uint8_t *out)
 
 /* ---------------------------------------------------------------- sound */
 
+#define AT3PLUS 0x1000
 #define AAC 0x1003
 #define AAC_READS 0x600         /* the decoder reads as much, however long the frame is */
 
-int aac_open(int rate)
+static int codec_open(int codec, int before, int rate) /* before, rate: the codec's first word of its own for the memory, and for the start */
 {
     int r;
 
     memset(s_codec, 0, sizeof s_codec);
-    r = sceAudiocodecCheckNeedMem(s_codec, AAC);
+    s_codec[5] = codec == AT3PLUS;
+    s_codec[10] = before;
+    r = sceAudiocodecCheckNeedMem(s_codec, codec);
     if (r >= 0) {
-        r = sceAudiocodecGetEDRAM(s_codec, AAC);
+        r = sceAudiocodecGetEDRAM(s_codec, codec);
         s_codecOpen = r >= 0;
     }
     if (r >= 0) {
         s_codec[10] = rate;
-        r = sceAudiocodecInit(s_codec, AAC);
+        r = sceAudiocodecInit(s_codec, codec);
     }
     if (r < 0) {
         host_log("movie: the sound's decoder: %08x\n", r);
@@ -415,9 +443,38 @@ int aac_open(int rate)
     return r < 0;
 }
 
+int aac_open(int rate) { return codec_open(AAC, 0, rate); }
+
+int at3_open(const uint8_t *frame)
+{
+    const int form = frame[2] | frame[3] << 8;
+
+    return codec_open(AT3PLUS, form, form);
+}
+
+static uint8_t s_in[AAC_READS] __attribute__((aligned(64)));
+
+int at3_frame(const uint8_t *in, uint32_t bytes, int16_t *out)
+{
+    int r;
+
+    if (!s_codecOpen || bytes <= 8 || bytes - 8 > sizeof s_in) {
+        return 0;
+    }
+    memcpy(s_in, in + 8, bytes - 8);
+    s_codec[6] = (uint32_t)s_in;
+    s_codec[8] = (uint32_t)out;
+    s_codec[12] = 0; /* the frame comes without its head */
+    sceKernelDcacheWritebackInvalidateRange(s_in, sizeof s_in);
+    sceKernelDcacheWritebackInvalidateRange(out, 8192);
+    sceKernelDcacheWritebackInvalidateRange(s_codec, sizeof s_codec);
+    r = sceAudiocodecDecode(s_codec, AT3PLUS);
+    sceKernelDcacheInvalidateRange(out, 8192);
+    return r >= 0;
+}
+
 int aac_frame(const uint8_t *in, uint32_t bytes, int16_t *out)
 {
-    static uint8_t s_in[AAC_READS] __attribute__((aligned(64)));
     int r;
 
     if (!s_codecOpen || bytes > AAC_READS) {

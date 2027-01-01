@@ -66,7 +66,7 @@ def main():
 
         def finish():
             if room is not None:
-                report.write("%s | %s | %d us |%s | %s" % (room, result or "ok", cpu, "".join(" %s %.1f" % (n, int(us) / 1000) for n, us in zip(parts[::2], parts[1::2])), " ; ".join(dict.fromkeys(notes))[:900])
+                report.write("%s | %s | %d us |%s | %s" % (room, result or "ok", cpu, "".join(" %s %.1f" % (n, int(us) / 1000) for n, us in zip(parts[::2], parts[1::2])), " ; ".join(dict.fromkeys(notes))[:900 if result in ("", "ok") else 9000])
                              + (" ; %d bad accesses" % len(bad) if bad else "") + "\n")
                 report.flush()
         try:

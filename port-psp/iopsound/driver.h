@@ -27,6 +27,7 @@ typedef struct {
     u8 vol, pan, reverb;
     u8 pad[7];
 } WdRegion;
+#define REGION_TAIL 0x80000000u /* of flags, set by the loader: only the sample's beginning is in memory */
 
 typedef struct {
     u16 magic;            /* "WD" */
@@ -49,6 +50,8 @@ typedef struct {
     u32 flags;            /* 0x10000: track n plays on voice n - 1 */
     u32 pad[2];
 } BgmHead;                /* then per track: length (4 bytes), events */
+
+#define SILENT_STOP 0x5030u /* a block of silence that ends the voice */
 
 /* --- */
 typedef struct DrvTrack DrvTrack;
@@ -238,6 +241,7 @@ const WdHead *iop_bank_slot(int slot);
 void iop_bank_use(int what, int id);  /* func_00B5EC: 1 effect ended, 2 in use, 4 music ended */
 void iop_bgm_use(int on, int id);     /* func_00C1C8 */
 void iop_bgm_clear(int id);           /* func_00C7A4 */
+u32 iop_tail_start(int voice, u32 ssa, int tied); /* the loop address for a REGION_TAIL */
 void iop_stream_half(int half);       /* the ring's half 0 or 1 is free for the next data */
 void iop_error(int bit);              /* func_00F0D4 */
 void iop_spu_sync(const void *p, u32 size); /* the data cache's part of the SPU state goes to memory */

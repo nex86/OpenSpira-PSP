@@ -13,6 +13,7 @@ void host_fatal(const char *format, ...) __attribute__((format(printf, 1, 2), no
 
 /* --- memory of the PS2 program (ee_mem.c) */
 int ee_load(void);              /* the executable's data from the disc; 0 = done */
+unsigned int ee_host(unsigned int a); /* where that address of the PS2 is; 0 = nothing is there */
 #include "region.h"
 
 /* --- threads (psp_thread.c). Priorities: the EE's, 0..127, lower runs first */
@@ -45,6 +46,7 @@ void pad_poll(void);            /* at each vertical blank of the PS2 */
 void pad_next(int last);        /* moves on to the next sample for the game */
 int pad_menu_waits(void);       /* the same, but it is still to be asked for */
 int pad_menu_requested(void);   /* L + START were pressed: 1 once */
+int pad_menu_first(void);       /* it was the row on the game's page Config: 1 once */
 void pad_flush(void);           /* buttons that are held now do not reach the game */
 extern volatile uint32_t pad_used; /* s, the last button in the game */
 
@@ -61,6 +63,7 @@ int64_t host_changed(const char *path);              /* when the file was writte
 void host_sync(void);                                /* everything written is on the memory stick */
 int host_append(const char *name, const void *data, int size); /* to a file in the program's folder, which is closed again; < 0 = error */
 int host_free_kb(void);
+int host_small(void);                                            /* 1 = a PSP-1000, with 32 MB */
 int host_emulator(void);                                         /* 1 = in PPSSPP */
 typedef struct { char name[64]; int size, folder; } HostEntry;
 int host_dir_open(const char *path);                 /* < 0 = error */
@@ -95,7 +98,5 @@ extern int debug_usb_kind;                           /* see usblink/usblink.h */
 extern char debug_text[120];                         /* what the connection does now, for the menu */
 extern char debug_code[16], debug_net_address[16];
 void debug_switch(void);                             /* debug_way has changed */
-void debug_net_switch(void);
-void debug_usb_switch(void);
 void debug_net_again(void);                          /* connects anew */
 extern int debug_start;                              /* the game starts without the launcher */

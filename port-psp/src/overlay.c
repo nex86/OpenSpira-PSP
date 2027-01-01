@@ -5,6 +5,7 @@
 #include "ee_mem.h"
 #include "host.h"
 #include "paths.h"
+#include "ulv.h"
 #include <psputils.h>
 #include <string.h>
 #include <stdio.h>
@@ -97,7 +98,7 @@ void overlay_check(void)
 /* The game has read file `index` of disc group 0x11 (size bytes) to PLACE. Runs in the disc thread, before the game learns of it. */
 void overlay_loaded(int index, int size)
 {
-    uint8_t *file = ee_mem + (PLACE - EE_LO);
+    uint8_t *file = (uint8_t *)ee_host(PLACE);
     uint32_t head[3], entry[2] = { 0, 0 }, *p, *work, n, functions = 0, addresses = 0, start = host_time_us();
     Part part;
     int fd;
@@ -125,7 +126,7 @@ void overlay_loaded(int index, int size)
             host = own_function(work + part.relocs, part.funcs, v - PLACE);
             functions += host != 0;
             if (!host)
-                host = v + ((uint32_t)ee_mem - EE_LO);
+                host = ee_host(v);
         } else if (v >= overlay_funcs[0].ee && v < DATA_LO + 64) { /* below DATA_LO: the main program's code, in SCES_504.92 a bit further */
             host = (uint32_t)main_function(v);
         }
@@ -134,6 +135,7 @@ void overlay_loaded(int index, int size)
             addresses++;
         }
     }
+    ulv_effect((uint32_t *)overlay_code, part.code);
     sceKernelDcacheWritebackRange(overlay_code, part.code);
     sceKernelIcacheInvalidateAll();
     host_log("battle effect %d: %u KB of code, %u addresses in the data (%u own functions), %u ms\n", index, (unsigned)part.code >> 10,

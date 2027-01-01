@@ -1,7 +1,7 @@
 <# Test of the window of ffxprep.exe: what preptool.json remembers, and "Install latest OpenSpira only". No game data is needed.
-usage: powershell -File ffxprep_window_test.ps1 <folder with ffxprep.exe> <empty work folder> [-Picture FILE.png]
+usage: powershell -File ffxprep_window_test.ps1 <folder with ffxprep.exe> <empty work folder> [-Picture FILE.png] [-Images "FIRST.iso;SECOND.iso"]
 The settings of the person who runs it are not touched: the program gets another APPDATA. #>
-param([Parameter(Mandatory)][string]$Program, [Parameter(Mandatory)][string]$Work, [string]$Picture)
+param([Parameter(Mandatory)][string]$Program, [Parameter(Mandatory)][string]$Work, [string]$Picture, [string]$Images)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
 Add-Type 'using System; using System.Runtime.InteropServices; public static class Win { [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr w, IntPtr dc, uint how);
@@ -58,6 +58,7 @@ function Save-Picture([IntPtr]$Window, [string]$File) {
 }
 function Set-Tick([string]$Name) { (Get-Named $Name).GetCurrentPattern($T).Toggle(); Start-Sleep -Milliseconds 100 }
 function Test-Tick([string]$Name) { (Get-Named $Name).GetCurrentPattern($T).Current.ToggleState -eq 'On' }
+function Test-Enabled([string]$Name) { (Get-Named $Name).Current.IsEnabled }
 function Stop-Tool { $p.CloseMainWindow() | Out-Null; if (-not $p.WaitForExit(8000)) { $p.Kill(); throw 'it does not close' } }
 function Read-Json([string]$File) { [IO.File]::ReadAllText($File) | ConvertFrom-Json }
 
@@ -68,6 +69,11 @@ New-Bundle "$one\OPENSPIRA" 202612250900 'old'
 New-Bundle "$two\OPENSPIRA" 202612251000 'new'
 New-Item -ItemType Directory -Force "$stick\PSP\GAME\Homebrew\Tool" | Out-Null
 $category = 'Put it into a category of the plugin Game Categories Lite (optional)'
+$movies = 'Convert HD Remaster movies'
+$originals = 'Include the original PS2 movies (IPU, 2.5 GB) even where there are HD movies'
+$mode = 'PSP-1000 mode: makes the settings that a PSP-1000 needs (optimized assets, original movies)'
+$assets = 'Optimize assets for PSP (required for PSP-1000)'
+$vbf = 'C:\Spiele\FFX_Data.vbf'
 $iso = 'C:\Spiele\FFX ' + [char]0xE4 + ' & 1.iso'
 
 Start-Tool $one
@@ -81,7 +87,6 @@ $b[0].GetCurrentPattern($V).SetValue($iso)
 $b[1].GetCurrentPattern($V).SetValue($stick)
 Set-Tick $category
 (Get-Boxes)[2].GetCurrentPattern($V).SetValue('Homebrew')
-Set-Tick 'Convert PS2 movies'
 Set-Tick 'Compare every byte of game data that is already there (slow)'
 Start-Sleep -Milliseconds 700
 Test-That 'not installed yet' ((Get-Text) -match 'Not installed yet') (Get-Text)
@@ -105,14 +110,62 @@ $said = Close-Dialog
 Test-That 'a dialog tells that Start is through' ($said -match 'Everything is copied\.' -and $said.Contains($to)) $said
 Set-Tick 'Prepare PS2 game data'
 (Get-Boxes)[0].GetCurrentPattern($V).SetValue($iso)
+Set-Tick $movies
+(Get-Boxes)[3].GetCurrentPattern($V).SetValue($vbf)
 Start-Sleep -Milliseconds 700
 Stop-Tool
 $j = Read-Json "$one\preptool.json"
-Test-That 'the file has the paths and ticks' ($j.iso -eq $iso -and $j.target -eq $stick -and $j.category -eq 'Homebrew' -and $j.gameData -and -not $j.ps2Movies -and $j.everyByte -and $null -eq $j.videoKbit) ($j | Out-String)
+Test-That 'the file has the paths and ticks' ($j.iso -eq $iso -and $j.target -eq $stick -and $j.category -eq 'Homebrew' -and $j.gameData -and $j.hdMovies -and $j.vbf -eq $vbf -and $j.originalMovies -and $null -eq $j.PSObject.Properties['ps2Movies'] -and $j.everyByte -and $null -eq $j.videoKbit) ($j | Out-String)
 
 Start-Tool $one
 $b = Get-Boxes
-Test-That 'the next start has them again' ((Get-Value $b[0]) -eq $iso -and (Get-Value $b[1]) -eq $stick -and (Get-Value $b[2]) -eq 'Homebrew' -and (Test-Tick $category) -and -not (Test-Tick 'Convert PS2 movies') -and (Test-Tick 'Compare every byte of game data that is already there (slow)')) (Get-Text)
+Test-That 'the next start has them again' ((Get-Value $b[0]) -eq $iso -and (Get-Value $b[1]) -eq $stick -and (Get-Value $b[2]) -eq 'Homebrew' -and (Test-Tick $category) -and (Test-Tick $movies) -and (Get-Value $b[3]) -eq $vbf -and (Test-Tick 'Compare every byte of game data that is already there (slow)')) (Get-Text)
+Stop-Tool
+
+# the PSP-1000 mode has settings of its own, but not for the HD movies
+Start-Tool $one
+Set-Tick $originals
+Set-Tick $mode
+Test-That 'the PSP-1000 mode sets the original movies and the optimized assets' ((Test-Tick $originals) -and -not (Test-Enabled $originals) -and (Test-Tick $assets) -and -not (Test-Enabled $assets))
+Test-That 'the HD movies stay free and as they were' ((Test-Tick $movies) -and (Test-Enabled $movies) -and (Get-Boxes)[3].Current.IsEnabled)
+if ($Picture) { Save-Picture $p.MainWindowHandle ([IO.Path]::ChangeExtension($Picture, 'mode.png')) }
+Set-Tick $movies
+Start-Sleep -Milliseconds 700
+Stop-Tool
+$j = Read-Json "$one\preptool.json"
+Test-That 'the file keeps the settings without the mode' ($j.psp1000 -and -not $j.originalMovies -and -not $j.optimize -and -not $j.hdMovies) ($j | Out-String)
+Start-Tool $one
+Test-That 'the mode is there again, the HD movies as chosen in it' ((Test-Tick $mode) -and (Test-Tick $originals) -and -not (Test-Tick $movies) -and (Test-Enabled $movies))
+Set-Tick $movies
+Set-Tick $mode
+Test-That 'without the mode the own settings are back, the HD movies stay' (-not (Test-Tick $originals) -and (Test-Enabled $originals) -and -not (Test-Tick $assets) -and (Test-Tick $movies))
+Set-Tick $originals
+Start-Sleep -Milliseconds 700
+Stop-Tool
+
+# of a version that also converted the disc's movies
+$text = [IO.File]::ReadAllText("$one\preptool.json") -replace '"hdMovies"', "`"ps2Movies`": true,`n  `"hdMovies`""
+[IO.File]::WriteAllText("$one\preptool.json", $text)
+Start-Tool $one
+Test-That 'a file with the setting for PS2 movies is read' ((Get-Value (Get-Boxes)[0]) -eq $iso -and (Test-Tick $movies) -and -not (Test-Path "$one\preptool.unreadable.json") -and $text -match 'ps2Movies')
+Set-Tick $movies
+Start-Sleep -Milliseconds 700
+Stop-Tool
+Test-That 'and written without it' ([IO.File]::ReadAllText("$one\preptool.json") -notmatch 'ps2Movies')
+
+Start-Tool $one
+$several = if ($Images) { $Images -split ';' } else { $iso, 'C:\Spiele\second one.iso' }
+(Get-Boxes)[0].GetCurrentPattern($V).SetValue(($several | ForEach-Object { "`"$_`"" }) -join ' ')
+Start-Sleep -Milliseconds 1500
+Test-That 'several disc images are listed' ((Get-Text) -match "$($several.Count) discs, one after the other: ") (Get-Text)
+if ($Picture) { Save-Picture $p.MainWindowHandle ([IO.Path]::ChangeExtension($Picture, 'discs.png')) }
+Stop-Tool
+$j = Read-Json "$one\preptool.json"
+Test-That 'and remembered' ($j.iso -eq $several[0] -and @($j.moreIsos).Count -eq $several.Count - 1 -and $j.moreIsos[0] -eq $several[1]) ($j | Out-String)
+Start-Tool $one
+Test-That 'the next start has all of them' ((Get-Value (Get-Boxes)[0]) -eq (($several | ForEach-Object { "`"$_`"" }) -join ' ')) (Get-Value (Get-Boxes)[0])
+(Get-Boxes)[0].GetCurrentPattern($V).SetValue($iso)
+Start-Sleep -Milliseconds 700
 Stop-Tool
 
 Rename-Item "$stick" 'away' # the PSP is not connected

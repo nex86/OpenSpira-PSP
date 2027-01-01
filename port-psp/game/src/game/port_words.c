@@ -43,10 +43,16 @@ static char s_japanese[][2][128] = {
     { "左スティック", "スティック" },
 };
 
+/* The disc's table of its Japanese letters. The game has only that of the language that it uses, and the English one lacks most of them: it is kept once at the start. */
+enum { LETTERS = 1040 };
+static u8 s_letters[LETTERS * 2];
+
+void port_letters_keep(void) { __builtin_memcpy(s_letters, g_TOSjisConvTable, sizeof s_letters); }
+
 /* From the letters of our sources into the game's code, in place. Japanese: from Shift-JIS, two bytes a letter, by the disc's own table; its codes have one or two. */
 void port_text(char *text, int language)
 {
-    enum { LETTERS = 1040, LINE = 0xD0 };
+    enum { LINE = 0xD0 };
     u8 *from = (u8 *)text, *to = from;
     int i;
 
@@ -62,7 +68,7 @@ void port_text(char *text, int language)
             from++;
             continue;
         }
-        for (i = 0; i < LETTERS - 1 && (g_TOSjisConvTable[i * 2] != from[0] || g_TOSjisConvTable[i * 2 + 1] != from[1]); i++) {
+        for (i = 0; i < LETTERS - 1 && (s_letters[i * 2] != from[0] || s_letters[i * 2 + 1] != from[1]); i++) {
         }
         if (i >= LINE) {
             *to++ = 0x2B + i / LINE;
@@ -96,6 +102,47 @@ int port_code_of(int c) /* the code of an ASCII character in the game's texts */
     return 3; /* | */
 }
 
+/* English words in the game's code, for the Japanese font, too: it has the letters on its second page, a byte for the page and one for the letter */
+u8 *port_ascii(u8 *to, int room, const char *from)
+{
+    static const char signs[] = " !\"#$%&'()*+,-./:;<=>?";
+    enum { SIGNS = 0x3A, PAGE_2 = 0x2C /* A to Z from 30 on, then a to z */, PAGE_5 = 0x2F, APOSTROPHE = 0x98 /* there */, QUOTE = 0x59, NEW_LINE = 3 };
+    int japanese = port_language() == LANGUAGE_JAPANESE, i;
+    u8 *at = to, *end = to + room - 1;
+
+    for (; *from != 0; from++) {
+        int c = *from == '\\' ? '/' : *from, page = 0, code;    /* no font has a backslash */
+
+        if (c == '\n') {
+            code = NEW_LINE;
+        } else if (c >= '0' && c <= '9') {
+            code = c;
+        } else if (c >= 'A' && c <= 'Z') {
+            code = c - 'A' + (japanese ? 0x30 : 0x50), page = japanese ? PAGE_2 : 0;
+        } else if (c >= 'a' && c <= 'z') {
+            code = c - 'a' + (japanese ? 0x4A : 0x70), page = japanese ? PAGE_2 : 0;
+        } else {
+            for (i = 0; signs[i] != 0 && signs[i] != c; i++) {
+            }
+            code = SIGNS + (signs[i] != 0 ? i : 0);
+            if (japanese && c == '\'') {
+                page = PAGE_5, code = APOSTROPHE;
+            } else if (japanese && (c == '"' || c == '#' || c == '$')) {        /* long vowel, wave and dots at these codes; # and $ are nowhere */
+                code = c == '"' ? QUOTE : SIGNS;
+            }
+        }
+        if (at + (page != 0) >= end) {
+            break;
+        }
+        if (page != 0) {
+            *at++ = page;
+        }
+        *at++ = code;
+    }
+    *at = 0;
+    return to;
+}
+
 static int fits(const u8 *text, const char *words, int japanese)
 {
     int n;
@@ -123,7 +170,7 @@ u8 *port_words(u8 *text)
         return text;
     }
     if (japanese && !s_ready) {
-        if (g_TOSjisConvTable[0] == 0) {
+        if (s_letters[0] == 0) {
             return text; /* not loaded yet */
         }
         s_ready = 1;

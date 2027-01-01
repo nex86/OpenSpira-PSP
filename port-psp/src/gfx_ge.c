@@ -4,6 +4,7 @@
 #include "dialog.h"
 #include "ge_dump.h"
 #include "picture.h"
+#include "plan.h"
 #include "ui.h"
 #include <math.h>
 #include <pspdisplay.h>
@@ -14,20 +15,20 @@
 
 /* ---------------------------------------------------------------- list and vertices */
 
-#define LIST_WORDS 0x10000
-#define VERTEX_SIZE (1536 << 10)         /* two pictures; the fullest scene of the campfire has 512 KB in one */
-static uint32_t s_lists[LIST_WORDS] __attribute__((aligned(64)));
-static uint8_t s_vertexMemory[VERTEX_SIZE] __attribute__((aligned(64)));
+#define LIST_WORDS plan.commands          /* two pictures */
+#define VERTEX_SIZE plan.vertices         /* two pictures */
+static uint32_t *s_lists;
+static uint8_t *s_vertexMemory;
 /* The GE draws a picture while the CPU makes the next one, so each has a half of both. After ge_sync all of them is free. */
-static uint32_t *s_list = s_lists;
-static uint8_t *s_vertices = s_vertexMemory;
-static int s_half, s_words = LIST_WORDS, s_bytes = VERTEX_SIZE; /* s_words, s_bytes: how much of them is free for this picture */
+static uint32_t *s_list;
+static uint8_t *s_vertices;
+static int s_half, s_words, s_bytes; /* s_words, s_bytes: how much of them is free for this picture */
 static uint32_t s_vertexPos, s_vertexKicked;    /* used; written back from the cache */
 static uint32_t s_late;                         /* bytes at the end of the memory that ge_vertices_late has given away */
-static uint32_t *s_kicked = s_lists;            /* up to here the GE may read */
+static uint32_t *s_kicked;                      /* up to here the GE may read */
 static int s_id = -1;                           /* the list's number, -1 = the GE does not have it yet */
 static uint32_t s_next;                         /* where the GE goes on to read vertices */
-uint32_t *ge_at = s_lists, ge_now[256];
+uint32_t *ge_at, ge_now[256];
 uint32_t ge_frame, ge_round, ge_vertexPeak, ge_listPeak, ge_full;
 
 /* says once what is not done, or not exactly */
@@ -191,7 +192,7 @@ static int end_list(uint32_t place)
 {
     ProfMark wait;
 
-    if (s_vertexPos > VERTEX_SIZE / 2 || (s_late && s_bytes == VERTEX_SIZE) || ge_at > s_list + LIST_WORDS / 2 - 8 || ge_at == s_list) {
+    if ((int)s_vertexPos > VERTEX_SIZE / 2 || (s_late && s_bytes == VERTEX_SIZE) || ge_at > s_list + LIST_WORDS / 2 - 8 || ge_at == s_list) {
         return 0;
     }
     ge_put(G_FINISH, 0);
@@ -212,6 +213,9 @@ static int end_list(uint32_t place)
     return 1;
 }
 
+/* so many bytes ge_vertices can give away at once: after ge_sync, and without the late ones */
+int ge_most(void) { return (s_late && s_half == 0 && s_bytes == VERTEX_SIZE / 2 ? VERTEX_SIZE / 2 : VERTEX_SIZE) - (int)s_late; }
+
 /* makes sure that the next pieces of memory for vertices, together this large, live until the GE has drawn them */
 void ge_reserve(int bytes)
 {
@@ -222,6 +226,9 @@ void ge_reserve(int bytes)
         prof_count[(int)(s_vertexPos + s_late) + bytes > s_bytes ? COUNT_FULL_VERTICES : COUNT_FULL_LIST]++;
         ge_sync();
         gfx_stats.waitTime += prof_end(PROF_GE_WAIT, wait);
+        if ((int)s_late + bytes > s_bytes) {
+            host_fatal("no room for %d KB of vertices", bytes >> 10);
+        }
     }
 }
 
@@ -500,6 +507,10 @@ int ge_picture_read(int base, int width, int psm, int x0, int y0, int w, int h, 
         return 0;
     }
     wide = p->format == GU_PSM_8888 ? 4 : 2;
+    if (wide == 4 && h > 1 && 512 * 4 * ((int)(h * SCALE_Y) + 2) > VERTEX_SIZE / 2) { /* in two parts */
+        ge_picture_read(base, width, psm, x0, y0, w, h / 2, out);
+        return ge_picture_read(base, width, psm, x0, y0 + h / 2, w, h - h / 2, out + h / 2 * w * size);
+    }
     page = (base - p->base) >> 5;
     dx = page % 8 * 64 + x0, dy = page / 8 * (is16(psm) ? 64 : 32) + y0;
     if (!columns[511]) {
@@ -519,7 +530,7 @@ int ge_picture_read(int base, int width, int psm, int x0, int y0, int w, int h, 
     if (s_bytes < VERTEX_SIZE) {
         lent = s_vertexMemory + (s_half ? 0 : VERTEX_SIZE / 2);
     } else {
-        if (((s_vertexPos + 63) & ~63) + bytes + s_late > VERTEX_SIZE) {
+        if ((int)(((s_vertexPos + 63) & ~63) + bytes + s_late) > VERTEX_SIZE) {
             ge_sync();
         }
         lent = s_vertices + ((s_vertexPos + 63) & ~63);
@@ -599,6 +610,26 @@ struct Side {
 };
 static Side s_sides[8];
 static Side *s_side, *s_waits;  /* that is drawn to; that has to go to the GS memory */
+/* The GE holds two pieces of 16 pixels of a row: a wider area reads all of them again in each row, the clear of the picture took 0.6 instead of 0.3 ms. */
+int ge_columns(void *vertices)
+{
+    Vertex *const to = vertices;
+    const Vertex from = to[0], end = to[1];
+    int x = ((int)from.x & ~31) + 32, n = 0;
+
+    if (!(from.x > -1 && end.x <= 32 * GE_COLUMNS) || end.x - from.x <= 48) {
+        return 2;
+    }
+    for (;; x += 32, n += 2) {
+        to[n] = from, to[n + 1] = end;
+        to[n].x = n ? x - 32 : from.x;
+        if (x >= end.x) {
+            return n + 2;
+        }
+        to[n + 1].x = x;
+    }
+}
+
 int ge_small, ge_alphaPasses, ge_sideWaits; /* ge_small: 1 = a small picture, 2 = that of a movie */
 #define STRIP 0x2100
 #define MOVIE_W 640.0f
@@ -625,11 +656,12 @@ static int is_side(uint64_t frame)
 
 static int is_strip(uint64_t frame) { return (frame & 0x3F3F01FF) == (STRIP / 32 | 8 << 16); }
 
-/* FRAME changes. A small picture is drawn also in a step without a picture: the effect may need it for a long time */
+/* FRAME changes. A small picture is drawn also in a step without a picture: the effect may need it for a long time. So is the large one for effects: when one
+ * scene goes over into the next, the last picture of the old one is copied there once */
 void ge_target(uint64_t frame)
 {
     static uint32_t skipped; /* the step, + 1 */
-    const int side = is_side(frame);
+    const int side = is_side(frame) || (frame & 0x3F01FF) == (0x1A00 / 32 | 8 << 16);
 
     not_small();
     if (side && gfx_skip) {
@@ -1034,15 +1066,29 @@ void gfx_draw_kept(int alpha, int gray)
 
 /* A plane of 8-bit values over the middle of the screen, in strips that fit the GE's texture cache. A texture has 512 columns at most, a
  * wider plane is drawn from two. The last line on the screen stays inside of the plane, behind it lies the next one. */
+static void plane_colors(const uint32_t *colors)
+{
+    ge_set(G_CLUT, (uint32_t)colors);
+    ge_set(G_CLUT + 1, (uint32_t)colors >> 8 & 0xF0000);
+    ge_put(G_CLUT_LOAD, 32);
+}
+
+static void plane_part(const uint8_t *plane, int part, int width)
+{
+    uint32_t at = (uint32_t)plane + part * 256 * 8; /* blocks of 16 x 8 */
+
+    ge_set(G_TEXTURE_AT, at);
+    ge_set(G_TEXTURE_WIDTH, (at >> 8 & 0xF0000) | width);
+    ge_put(G_TEXTURE_FLUSH, 0);
+}
+
 static void draw_plane(const uint8_t *plane, int width, int height, const uint32_t *colors, float wide)
 {
     const float start = (SCREEN_W - wide) / 2, perX = width / wide, perY = (height - 0.5f) / (SCREEN_H - 0.5f);
     const int left = start > 0 ? (int)start + 1 : 0, right = SCREEN_W - left;
     int x, next, part, last = -1;
 
-    ge_set(G_CLUT, (uint32_t)colors);
-    ge_set(G_CLUT + 1, (uint32_t)colors >> 8 & 0xF0000);
-    ge_put(G_CLUT_LOAD, 32);
+    plane_colors(colors);
     for (x = left; x < right; x = next) {
         float u = (x - start) * perX;
         Vertex *v = ge_vertices(2 * sizeof *v);
@@ -1051,16 +1097,45 @@ static void draw_plane(const uint8_t *plane, int width, int height, const uint32
         next = next < right ? next : right;
         part = (next - start) * perX + 1 > 512;
         if (part != last) {
-            uint32_t at = (uint32_t)plane + part * 256 * 8; /* blocks of 16 x 8 */
-
-            ge_set(G_TEXTURE_AT, at);
-            ge_set(G_TEXTURE_WIDTH, (at >> 8 & 0xF0000) | width);
-            ge_put(G_TEXTURE_FLUSH, 0);
+            plane_part(plane, part, width);
             last = part;
         }
         v[0] = (Vertex) { u - part * 256, 0, 0xFFFFFFFF, x, 0, 0 };
         v[1] = (Vertex) { u - part * 256 + (next - x) * perX, SCREEN_H * perY, 0xFFFFFFFF, next, SCREEN_H, 0 };
         ge_draw(GU_SPRITES, V_FLAT, sizeof *v, 2, v, 0);
+    }
+}
+
+/* The even lines of a plane alone. The GE's filter would take the odd ones between them, so each line of the screen is drawn by itself: the even line above
+ * it, then the one below it over that with the share that it has. Neighbours on the screen read the same blocks of the texture. */
+static void draw_even_lines(const uint8_t *plane, int width, int height, const uint32_t *colors, float wide)
+{
+    const float start = (SCREEN_W - wide) / 2, perX = width / wide, perY = (height - 0.5f) / (SCREEN_H - 0.5f);
+    const int left = start > 0 ? (int)start + 1 : 0, right = SCREEN_W - left, middle = width > 512 ? SCREEN_W / 2 : right;
+    int part, below, y;
+
+    plane_colors(colors);
+    ge_set(G_BLEND_FUNC, GU_SRC_ALPHA | GU_ONE_MINUS_SRC_ALPHA << 4);
+    for (part = 0; part < (width > 512 ? 2 : 1); part++) {
+        const int x0 = part ? middle : left, x1 = part ? right : middle;
+        const float u0 = (x0 - start) * perX - part * 256, u1 = (x1 - start) * perX - part * 256;
+
+        plane_part(plane, part, width);
+        for (below = 0; below < 2; below++) {
+            Vertex *v = ge_vertices(SCREEN_H * 2 * sizeof *v);
+
+            ge_set(G_BLEND, below);
+            for (y = 0; y < SCREEN_H; y++) {
+                float at = ((y + 0.5f) * perY - 0.5f) / 2;
+                int line = at > 0 ? (int)at : 0, share = at > line ? (int)((at - line) * 255) : 0;
+                uint32_t color = below ? (uint32_t)share << 24 | 0xFFFFFF : 0xFFFFFFFF;
+
+                line += below && line < height / 2 - 1;
+                v[2 * y] = (Vertex) { u0, 2 * line + 0.5f, color, x0, y, 0 };
+                v[2 * y + 1] = (Vertex) { u1, 2 * line + 0.5f, color, x1, y + 1, 0 };
+            }
+            ge_draw(GU_SPRITES, V_FLAT, sizeof *v, SCREEN_H * 2, v, 0);
+        }
     }
 }
 
@@ -1086,17 +1161,18 @@ void gfx_fill(int block, uint32_t value, int depth)
         ge_set(G_DEPTH_MASK, 0);
         s_eye.lost = 1;
     }
-    v = ge_vertices(2 * sizeof *v);
+    v = ge_vertices(GE_COLUMNS * 2 * sizeof *v);
     v[0] = (Vertex) { 0, 0, color, 0, 0, (value & 0xFFFFFF) * gfx_depth_unit };
     v[1] = (Vertex) { 0, 0, color, SCREEN_W, SCREEN_H, (value & 0xFFFFFF) * gfx_depth_unit };
-    ge_draw(GU_SPRITES, V_FLAT, sizeof *v, 2, v, 0);
+    ge_draw(GU_SPRITES, V_FLAT, sizeof *v, ge_columns(v), v, 0);
 }
 
 /* planes: Y, then Cb and Cr with half the width and height, in the GE's order of blocks. colors: what Y, Cb, Cr add and what Cb, Cr subtract */
-void gfx_planes(const uint8_t *planes, int width, int height, const uint32_t (*colors)[256], int wide)
+void gfx_planes(const uint8_t *planes, int width, int height, const uint32_t (*colors)[256], int how)
 {
     const Picture *to = find_picture(BITS(gs[R_FRAME], 0, 9) * 32);
     const uint8_t *cb = planes + width * height, *cr = cb + width * height / 4;
+    const int wide = how & PLANES_WIDE;
     const float shown = wide ? SCREEN_W : SCREEN_H * 4 / 3.0f;
     const int side = wide ? 0 : (int)((SCREEN_W - shown) / 2) + 1;
     Vertex *v;
@@ -1123,7 +1199,7 @@ void gfx_planes(const uint8_t *planes, int width, int height, const uint32_t (*c
     ge_set(G_TEXTURE_FORMAT, GU_PSM_T8);
     ge_set(G_TEXTURE_SIZE, 0x909);
     ge_set(G_CLUT_FORMAT, GU_PSM_8888 | 0xFF << 8);
-    draw_plane(planes, width, height, colors[0], shown);
+    (how & PLANES_MIXED ? draw_even_lines : draw_plane)(planes, width, height, colors[0], shown);
     ge_set(G_BLEND, 1);
     ge_set(G_BLEND_FUNC, GU_FIX | GU_FIX << 4);
     ge_set(G_BLEND_FUNC + 1, 0xFFFFFF);
@@ -1136,7 +1212,7 @@ void gfx_planes(const uint8_t *planes, int width, int height, const uint32_t (*c
     ge_kick();
 }
 
-void gfx_picture(const uint8_t *colors)
+void gfx_picture(const uint8_t *colors, int small)
 {
     const Picture *to = find_picture(BITS(gs[R_FRAME], 0, 9) * 32);
     Vertex *v;
@@ -1156,7 +1232,7 @@ void gfx_picture(const uint8_t *colors)
     ge_set(G_TEXTURE_FILTER, 0);
     ge_set(G_TEXTURE_WRAP, 0x101);
     ge_set(G_TEXTURE_MODE, 0);
-    ge_set(G_TEXTURE_FORMAT, GU_PSM_8888);
+    ge_set(G_TEXTURE_FORMAT, small ? GU_PSM_5650 : GU_PSM_8888);
     ge_set(G_TEXTURE_SIZE, 0x909);
     ge_set(G_TEXTURE_AT, (uint32_t)colors);
     ge_set(G_TEXTURE_WIDTH, ((uint32_t)colors >> 8 & 0xF0000) | 512);
@@ -1287,7 +1363,7 @@ static uint32_t look_mark(uint32_t frame) { return (frame % 29 + 1) * 0x0841; } 
 static void depth_look(void)
 {
     const int i = ge_frame % 3, y = i * LOOK_H;
-    const float u = (ge_frame * 7 & 15) - 7.5f, w = 512 / LOOK_W, v = ge_frame * 4 % 9 - 4, h = 9;
+    const float u = (ge_frame * 7 & 15) - 7.5f, w = 512 / LOOK_W, v = (int)(ge_frame * 4 % 9) - 4, h = 9;
     Vertex *o;
 
     s_looks[i].there = 0;
@@ -1534,7 +1610,7 @@ void ge_show_nothing(void)
 /* ---------------------------------------------------------------- state */
 
 const Texture *ge_texture, *ge_text;
-int ge_distant;
+int ge_distant, ge_islands, ge_solid;
 float ge_uv[4];
 int ge_fogged, ge_alpha = 0x80, ge_alphaScale = 256, ge_alphaAdd, ge_bright;
 static uint32_t s_version, s_others, s_textures, s_blends; /* gs_version, and how many of the changes were not only of the texture or ALPHA; gs_textures, gs_blends */
@@ -1695,6 +1771,81 @@ void gfx_over(void (*draw)(void))
     ge_guest(0);
 }
 
+/* The background is kept with 16 bits where the depths are: the next picture clears them. There is no place for another one with 32. */
+static uint32_t s_aloneList[1024] __attribute__((aligned(64)));
+static int s_alone; /* which of the two places comes next */
+
+static void alone_copy(uint32_t from, int fromFormat, uint32_t to, int toFormat)
+{
+    static const ScePspIMatrix4 steps = { { -4, 0, -3, 1 }, { 2, -2, 3, -1 }, { -3, 1, -4, 0 }, { 3, -1, 2, -2 } };
+    struct { int16_t u, v, x, y, z; } *v;
+    int x;
+
+    sceGuStart(GU_DIRECT, s_aloneList);
+    menu_state(to, 2);
+    sceGuDrawBufferList(toFormat, (void *)to, 512);
+    sceGuDisable(GU_BLEND);
+    if (toFormat == GU_PSM_5650) {
+        sceGuSetDither(&steps);
+        sceGuEnable(GU_DITHER);
+    }
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuTexMode(fromFormat, 0, 0, 0);
+    sceGuTexImage(0, 512, 512, 512, (void *)VRAM(from));
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+    sceGuTexFlush();
+    v = sceGuGetMemory(SCREEN_W / 16 * 2 * sizeof *v);
+    for (x = 0; x < SCREEN_W / 16; x++) { /* narrow strips suit the texture's cache */
+        v[x * 2].u = v[x * 2].x = x * 16;
+        v[x * 2 + 1].u = v[x * 2 + 1].x = x * 16 + 16;
+        v[x * 2].v = v[x * 2].y = v[x * 2].z = v[x * 2 + 1].z = 0;
+        v[x * 2 + 1].v = v[x * 2 + 1].y = SCREEN_H;
+    }
+    sceGuDrawArray(GU_SPRITES, GU_TEXTURE_16BIT | GU_VERTEX_16BIT | GU_TRANSFORM_2D, SCREEN_W / 16 * 2, 0, v);
+    sceGuDisable(GU_DITHER);
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuEnable(GU_BLEND);
+    sceGuFinish();
+    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
+}
+
+static uint32_t alone_place(void) { return s_alone ? s_shown->place : hidden()->place; }
+
+void gfx_alone_begin(void)
+{
+    ge_guest(1);
+    drain();
+    s_alone = 0;
+    alone_copy(hidden()->place, GU_PSM_8888, DEPTH_PLACE, GU_PSM_5650);
+}
+
+void gfx_alone_step(void (*draw)(void))
+{
+    alone_copy(DEPTH_PLACE, GU_PSM_5650, alone_place(), GU_PSM_8888);
+    sceGuStart(GU_DIRECT, s_aloneList);
+    menu_state(alone_place(), 2);
+    sceGuFinish();
+    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
+    draw();
+    sceGeDrawSync(0);
+    sceDisplayWaitVblankStart();
+    display_place(alone_place(), PSP_DISPLAY_SETBUF_IMMEDIATE);
+    s_alone ^= 1;
+}
+
+static void nothing(void) {}
+
+void gfx_alone_end(void)
+{
+    while (!s_alone) { /* the next one goes to the game's hidden place, so this one is to be seen */
+        gfx_alone_step(nothing);
+    }
+    gfx_alone_step(nothing);
+    alone_copy(DEPTH_PLACE, GU_PSM_5650, hidden()->place, GU_PSM_8888);
+    ge_guest(0);
+}
+
 void ge_dump_pictures(GeDumpSay *say)
 {
     static const char *const names[5] = { "game 1", "game 2", "effects", "depth", "small" };
@@ -1722,6 +1873,10 @@ void ge_dump_pictures(GeDumpSay *say)
 
 void ge_init(void)
 {
+    ge_at = s_list = s_kicked = s_lists = plan_memory("lists", LIST_WORDS * 4, PLAN_STAYS);
+    s_words = LIST_WORDS;
+    s_vertices = s_vertexMemory = plan_memory("vertices", VERTEX_SIZE, PLAN_AGAIN);
+    s_bytes = VERTEX_SIZE;
     sceGuInit();
     state_init();
     plain_state();
@@ -1830,16 +1985,17 @@ static void set_scissor(uint64_t s)
 static void smaller_textures(const Texture *t, int levels)
 {
     const int bits = t->format == GU_PSM_T4 ? 4 : t->format == GU_PSM_T8 ? 8 : 16, w = 31 - __builtin_clz(t->w), h = 31 - __builtin_clz(t->h);
+    const int needW = t->needW >> t->half, needH = t->needH >> t->half;
     uint32_t at = (uint32_t)t->small;
     int k;
 
     for (k = 1; k <= levels; k++) { /* as level_of in gfx_small.h */
-        const int stride = ((t->needW >> k) * bits / 8 + 15) & ~15;
+        const int stride = (((needW >> k) * bits + 7) / 8 + 15) & ~15;
 
         ge_set(G_TEXTURE_AT + k, at);
         ge_set(G_TEXTURE_WIDTH + k, (at >> 8 & 0xF0000) | stride * 8 / bits);
         ge_set(G_TEXTURE_SIZE + k, (w > k ? w - k : 0) | (h > k ? h - k : 0) << 8);
-        at += stride * (((t->needH >> k) + 7) & ~7);
+        at += stride * (((needH >> k) + 7) & ~7);
     }
     ge_set(G_TEXTURE_LEVEL, (prof_bias & 0xFF) << 16); /* by the distance */
 }
@@ -1859,7 +2015,7 @@ typedef struct {
     uint32_t stamp, at, width, mode, form, size, clut, func;
     const Texture *t;
     uint16_t wrap, shown;
-    int16_t left, top, scale;
+    int16_t scale;
     uint8_t add, entries;
 } KnownTexture;
 #define KNOWN 32
@@ -1885,6 +2041,13 @@ static inline uint32_t texture_stamp(void)
     return s_stamp;
 }
 
+static inline void texels(const Texture *t)
+{
+    const float scale = t->half ? 0.5f : 1; /* mem_half() */
+
+    ge_uv[0] = ge_uv[1] = scale, ge_uv[2] = -t->left * scale, ge_uv[3] = -t->top * scale;
+}
+
 static void set_texture(int ctx)
 {
     const uint32_t stamp = texture_stamp();
@@ -1897,7 +2060,7 @@ static void set_texture(int ctx)
     int levels;
 
     if (known->stamp == (stamp << 2 | filter) && known->tex0 == tex0 && known->clamp == clamp && !ge_text) {
-        ge_uv[0] = ge_uv[1] = 1, ge_uv[2] = -known->left, ge_uv[3] = -known->top;
+        texels(known->t);
         ge_texture = known->t, ge_alphaScale = known->scale, ge_alphaAdd = known->add;
         ge_set(G_TEXTURE, 1);
         if (ge_set(G_TEXTURE_AT, known->at) | ge_set(G_TEXTURE_WIDTH, known->width) | ge_set(G_TEXTURE_MODE, known->mode)) {
@@ -1930,7 +2093,7 @@ static void set_texture(int ctx)
         ge_uv[0] = SCALE_X, ge_uv[1] = SCALE_Y, ge_uv[2] = at[0] * SCALE_X, ge_uv[3] = at[1] * SCALE_Y;
     } else if (!t) {
         t = mem_texture(tex0, clamp);
-        ge_uv[2] = -t->left, ge_uv[3] = -t->top;
+        texels(t);
     }
     ge_texture = t;
     ge_set(G_TEXTURE, 1);
@@ -1972,13 +2135,14 @@ static void set_texture(int ctx)
     ge_set(G_TEXTURE_FUNC, how);
     if (!t->picture && !ge_text && stamp == texture_stamp()) { /* the lookup has changed nothing */
         *known = (KnownTexture){ tex0, clamp, stamp << 2 | filter | ge_distant << 1, place & 0xFFFFFF, (place >> 8 & 0xF0000) | t->stride, 1 | levels << 16, ge_now[G_TEXTURE_FORMAT],
-            ge_now[G_TEXTURE_SIZE], (uint32_t)t->clut, how, t, wrap, (levels ? filter | 4 : filter) | filter << 8, t->left, t->top, ge_alphaScale, ge_alphaAdd, s_entries };
+            ge_now[G_TEXTURE_SIZE], (uint32_t)t->clut, how, t, wrap, (levels ? filter | 4 : filter) | filter << 8, ge_alphaScale, ge_alphaAdd, s_entries };
     }
 }
 
 static void texture_or_not(int ctx, int prim)
 {
     if (prim & 0x10) {
+        ge_solid = !(prim & 0x100) && BITS(gs[R_TEST + ctx], 16, 3) != 3; /* with depths: the names at the game's beginning are drawn over everything */
         set_texture(ctx);
     } else {
         no_texture();

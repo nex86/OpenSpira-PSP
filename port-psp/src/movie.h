@@ -15,6 +15,7 @@ int ipu_picture(const uint8_t *chunk, const uint8_t *reference, uint8_t *out); /
  * that it skips. */
 enum { IPU_RGB32, IPU_RGB16, IPU_PLANES };
 typedef struct { const uint8_t *data; uint32_t bytes, control /* IPU_CTRL */, pos /* bits */; } IpuStream;
+int ipu_mixed(const uint8_t *luma, int width, int height);   /* the picture's even and odd lines are of two moments */
 int ipu_tiles(IpuStream *s, int width, int height, int format, void *out); /* 0 = done */
 uint32_t ipu_next(const IpuStream *s);      /* the pos behind the start code after the picture at pos, without decoding it */
 
@@ -36,16 +37,17 @@ void movie_draw(void);                      /* the newest picture that is ready,
 void movie_tiles(IpuStream *s, const uint8_t *intra, int width, int height, int format, void *out); /* ipu_tiles, waits for it */
 void movie_background(const IpuStream *chunk, int number, const uint8_t *intra, int width, int height, uint8_t *planes); /* planes: for two pictures */
 void movie_background_end(void);
-void movie_draw_planes(const uint8_t *planes, int width, int height, int wide); /* wide: the background of a room, as wide as its camera */
+void movie_draw_planes(const uint8_t *planes, int width, int height, int how); /* how: PLANES_... */
 
 /* --- movie_file.c: the movies that ffxprep.exe converted. movie.c passes on what the game asks of it while one plays */
 extern int movie_file_original;             /* config/debug.cfg: the disc's own movies and nothing else */
-extern int movie_file_set;                  /* the player's choice: 0 = the disc's own (IPU), 1 = the PS2's as MP4, 2 = the HD Remaster's as MP4 */
-int movie_file_count(int set, int disc);    /* converted movies on the memory stick; disc: region.h */
-int movie_file_begin(int movie, uint32_t sector); /* number of the game, the place of the disc's; 1 = there is a converted one: it plays instead */
+extern int movie_file_small;                /* config/debug.cfg: as on a PSP-1000 */
+extern int movie_file_set;                  /* the player's choice: 0 = the disc's own (IPU), 1 = the HD Remaster's (MP4) */
+int movie_file_count(int disc);             /* HD movies on the memory stick; disc: region.h */
+int movie_file_begin(int movie, uint32_t sector); /* number of the game, the place of the disc's; 1 = the HD Remaster's plays instead */
 int movie_file_on(void);
-int movie_file_again(void);                 /* 1 = the firmware could not decode it: the next file was chosen, or the disc's (movie_file_on) */
-int movie_file_pictures(void);              /* as the game counts them, 25 a second */
+int movie_file_again(void);                 /* 1 = the firmware could not decode it: the disc's was chosen */
+int movie_file_pictures(void);              /* as the game counts them: 25 a second, 30 on the USA and International discs */
 int movie_file_width(int number);           /* of the disc's picture */
 int movie_file_wide(void);                  /* 1 = 16:9, made of the whole width of the disc's 4:3 picture and the middle of its height */
 const uint8_t *movie_file_camera(int number); /* 48 bytes, 0 = it has none */

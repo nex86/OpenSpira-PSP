@@ -1,22 +1,22 @@
 # Ordner-Layout der PSP-Installation
 
 Stand 27.12.2026. Auftrag: das Layout unter `OPENSPIRA/` ordnen, ohne dass Spielstände, Einstellungen, Karten, Filme oder Spieldaten verloren
-gehen. Die Namen stehen an einer Stelle, `src/paths.h`; der Bootteil, das Klangmodul, OpenSpira Check und der Benchmark benutzen dieselbe Datei.
+gehen. Die Namen stehen an einer Stelle, `src/paths.h`; der Bootteil, das Klangmodul, PSP memory check und der Benchmark benutzen dieselbe Datei.
 
 ## 1. Zielbaum
 
 ```text
 OPENSPIRA/
   EBOOT.PBP  OpenSpira.prx  VERSION.TXT
-  config/       settings.ini  [debug.cfg]            dazu die Marken saving, clock.txt und die Testeingaben casts.txt, loops.bin, draw.bin
+  config/       settings.ini  [debug.cfg]            dazu die Marke saving und die Testeingaben casts.txt, loops.bin, draw.bin
   logs/         openspira.log crash.log hang.log startup.log benchmark.log test.log record_<n>.log profile_<n>.csv
-  modules/      clock.prx crash.prx freecam.prx iopsound.prx meboot.prx mefirm.prx profiler.prx usblink.prx
+  modules/      crash.prx freecam.prx iopsound.prx meboot.prx mefirm.prx memory.prx profiler.prx usblink.prx
   data/         overlays.bin  usa.prx usa.bin  international.prx international.bin
   tools/        [benchmark.pbp benchk.prx test.pbp]  nur für Entwickler, nicht im Release
   gamedata/     SCES-50490/ SLUS-20312/ SLPS-25088/ ...                      vom Nutzer (ffxprep)
+                movies/  HD/SHARED/ *.CAM      vom Nutzer (ffxprep), für alle Discs gemeinsam; bis 0.1.8 MOVIES/ je Disc
   saves/        SCES-50490/ ...                      vom Nutzer
   memorycards/  Mcd001.ps2 ...                       vom Nutzer
-  MOVIES/       PS2/ HD/ *.CAM                       vom Nutzer (ffxprep), unverändert
 ```
 
 ## 2. Ausgangslage (Commit 472c11ec, Branch claude/cpp-psp-port, Arbeitsbaum sauber)
@@ -41,7 +41,6 @@ rest 140 Prüfungen).
 | `Config/loops.bin`, `loops.now`, `draw.bin` | Eingaben des Benchmarks und seine Marke | PC | `bench.c` | bleibt `config/` | Eingaben bleiben von Ausgaben getrennt |
 | `Config/casts.txt` | Testeingabe für Kämpfe | PC | `debug_effects.c` | bleibt `config/` | – |
 | `Config/saving` | Marke: Speichern war offen | `savedata.c` | `savedata.c` | bleibt `config/saving` | derselbe Ordner, die Wiederherstellung findet sie |
-| `Config/clock.txt` | Marke: Takt über 333 MHz auf Probe | `options.c` | `options.c` | bleibt `config/clock.txt` | derselbe Ordner |
 | `me_test.tmp` | Marke: Media Engine war beim Start | `iopsound/module.c` | dieselbe | bleibt im Wurzelordner | – |
 | `put.tmp`, `<name>.old`, `<name>~new`, `~old` | Zwischendateien | `debug_link.c`, `config.c`, `mc.c` | dieselben, `boot.c` (`OpenSpira.prx.old`) | neben der Datei, zu der sie gehören | – |
 | `OVERLAYS.BIN` | Kampfeffekte dieses Baus | Makefile | `overlay.c`, Check | `data/overlays.bin` | die Bauprüfung bleibt; die alte Datei räumt ffxprep weg |
@@ -52,7 +51,8 @@ rest 140 Prüfungen).
 | `VERSION.TXT` | Dateiliste mit Prüfsummen | `package.py`, ffxprep | ffxprep, Check | bleibt | Fassung 2 mit Unterordnern, Fassung 1 wird weiter gelesen |
 | `Gamedata/`, `Saves/`, `Memorycards/` | Daten des Nutzers | ffxprep, `mc.c` | `launcher.c`, `mc.c`, `bench.c`, Check | `gamedata/`, `saves/`, `memorycards/` | vorhandene Ordner werden so benutzt, wie sie heißen; nichts wird kopiert oder verschoben |
 | `gamedata/<Disc>/PSP.BIN` | umgerechnete Bilder der eigenen Disc | ffxprep | `psp_bin.c` | neu seit 27.12.2026 | nie im Paket; fehlt sie, zeigt das Spiel die Bilder der Disc |
-| `MOVIES/`, `ms0:/PSP/SAVEDATA/` | Filme, PSP-Spielstände | ffxprep, System | `movie_file.c`, `mc.c` | bleibt | – |
+| `gamedata/<Disc>/PSP_OPTIMIZED.BIN` | Figuren mit kleineren Texturen (ihr Schalter halbiert auch die der Karten und Effekte, beim Laden) | ffxprep | `disc.c` | neu seit 31.12.2026 | nie im Paket; fehlt sie, kommen die Dateien der Disc |
+| `gamedata/movies/` (bis 0.1.8 `MOVIES/`), `ms0:/PSP/SAVEDATA/` | Filme, PSP-Spielstände | ffxprep, System | `movie_file.c`, `mc.c` | bleibt | – |
 
 Zusammengesetzte Pfade beginnen alle mit `host_dir()` (Ordner des Programms aus `argv[0]`); `boot.c`, `check.c`, `bench.c` und
 `tests/vfpu_main.c` haben ihre eigene Wurzel. Verzeichnisse durchsuchen `launcher.c` (Spiele), `mc.c` (Karten, Spielstände), `boot.c` und Check

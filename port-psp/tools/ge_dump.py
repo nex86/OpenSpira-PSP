@@ -14,7 +14,7 @@ usage: ge_dump.py <file.dump> [folder] [--no-ram]        without a folder: one w
   raw/           the memories: vram_before, vram_after, gs_memory, ee_memory (begins at the PS2's 0x300000), scratchpad, vu1, the port's tables
 
 The dump has parts of the game in it, and so has all of this: keep it to yourself."""
-import os, struct, sys
+import os, re, struct, sys
 
 import numpy as np
 from PIL import Image
@@ -523,9 +523,26 @@ def main():
     Image.fromarray(np.ascontiguousarray(pictures.one(after, shown & 0x3FFFFF, 3)[:, :480]), "RGB").save(os.path.join(folder, "screen.png"))
     for line in info[0].splitlines():
         if line.startswith("game: ") and "--no-ram" not in sys.argv:
-            raw("ee_memory.bin", mem.get(int(line.split("ee_mem ")[1].split()[0], 16), 0x2000000 - 0x300000))
+            at, lo, gap, top, high, heap, heap_end = (int(x.strip(","), 16) for x in re.search(
+                r"ee_mem (\w+) = PS2 (\w+) to (\w+) and (\w+) to (\w+), heap (\w+) to (\w+)", line).groups())
+            ee = bytearray(high - 0x300000)  # as the PS2 has it
+            ee[:gap - 0x300000] = mem.get(at + 0x300000 - lo, gap - 0x300000)
+            ee[0xA00000 - 0x300000:0xA00000 - 0x300000 + heap_end - heap] = mem.get(heap, heap_end - heap)
+            ee[top - 0x300000:] = mem.get(at + gap - lo, high - top)
+            raw("ee_memory.bin", bytes(ee))
     tables = {"gs_memory", "gs_number", "gs_page", "gs_in", "textures", "palettes", "palette_key", "palette_used", "vu1", "scratchpad", "gs", "ge_context", "ge_matrices"}
     for p in parts:
+        if p[0] == "gs_thin":  # a PSP-1000's form, see block_mem() in src/gfx_mem.c: 312 pages with the highest byte of each word, then the whole ones
+            places = next(np.frombuffer(q[4], "<i2") for q in parts if q[0] == "gs_whole" and q[3] == p[3])
+            data, pages = np.frombuffer(p[4], np.uint8), np.zeros((512, 8192), np.uint8)
+            thin = [i for i in range(512) if i < 0xD0 or 0x108 <= i < 0x170]
+            pages[thin, 3::4] = data[:len(thin) * 2048].reshape(-1, 2048)
+            full = data[len(thin) * 2048:].reshape(-1, 8192)
+            pages[[i for i in range(512) if i not in thin]] = full[:512 - len(thin)]
+            for k, i in enumerate(places):
+                if i >= 0:
+                    pages[i] = full[512 - len(thin) + k]
+            raw("gs_memory" + ("_before" if p[3] == 0 else "") + ".bin", pages.tobytes())
         if p[0] in tables:
             raw(p[0] + ("_before" if p[3] == 0 else "") + ".bin", p[4])
     open(os.path.join(folder, "log.txt"), "wb").write(b"".join(p[4] for p in parts if p[0] == "log"))

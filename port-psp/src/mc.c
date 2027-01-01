@@ -2267,7 +2267,7 @@ static void worker(void *unused)
 
 int sceMcInit(void)
 {
-    const char *mode = config_get("save_mode", "card");
+    const char *mode = config_get("save_mode", "psp");
 
     if (s_storage)
         return 0;

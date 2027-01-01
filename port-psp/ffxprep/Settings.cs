@@ -10,17 +10,21 @@ namespace FfxPrep;
 sealed record Settings
 {
     public string Iso { get; init; } = "";
+    public string[] MoreIsos { get; init; } = [];  // when several were chosen
     public string Target { get; init; } = "";       // the memory stick or folder as it was chosen
     public string? Category { get; init; }          // of the plugin Game Categories Lite; null: none
     public string Vbf { get; init; } = "";
+    public bool Psp1000 { get; init; }              // the mode with its own settings; gameData to originalMovies are the ones without it, but everyByte and hdMovies count in both
     public bool GameData { get; init; } = true;
     public bool EveryByte { get; init; }
     public bool PspGraphics { get; init; } = true;
-    public bool Ps2Movies { get; init; } = true;
+    public bool Optimize { get; init; }
+    public bool OptimizeFor1000 { get; init; } = true; // else for PSP-2000 and 3000
     public bool HdMovies { get; init; }
     public bool OriginalMovies { get; init; } = true;
     public int? VideoKbit { get; init; }            // null: those of the movies that are there, or the usual ones
     public int? AudioKbit { get; init; }
+    public string? MovieFormat { get; init; }       // "mp4", "pmf", or null: that of the movies that are there
 
     public const string FileName = "preptool.json";
     static readonly string Here = Path.Combine(AppContext.BaseDirectory, FileName), Copy = Environment.ExpandEnvironmentVariables($@"%APPDATA%\OpenSpira PSP\{FileName}");

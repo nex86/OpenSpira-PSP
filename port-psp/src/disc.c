@@ -14,6 +14,9 @@ static struct { int fd; int64_t size; char name[20]; } s_file[FILES]; /* fd 0: o
 static char s_folder[256];
 static struct { uint32_t first, count, at; int file; } s_run[RUNS]; /* sectors of the disc, their place in the file */
 static int s_files, s_runs;
+/* PSP_OPTIMIZED.BIN of ffxprep.exe (ffxprep/Optimize.cs): files of the game in a smaller form, each for the same sectors of the disc */
+typedef struct { uint32_t first, count, at; } Patch; /* sectors: of the disc, and in the file; in the order of the disc */
+static struct { Patch *patch; int count, fd; struct { uint32_t key; int at, size; } *group; int groups; int64_t clips; } s_better; /* clips: where the motions begin */
 static int64_t s_total;
 static char s_error[128];
 static uint8_t s_buf[SECTOR] __attribute__((aligned(64)));
@@ -21,11 +24,101 @@ static uint8_t s_buf[SECTOR] __attribute__((aligned(64)));
 const char *disc_error(void) { return s_error; }
 int64_t disc_size(void) { return s_total; }
 
+static void better_close(void)
+{
+    if (s_better.fd > 0)
+        host_close(s_better.fd);
+    free(s_better.patch);
+    free(s_better.group);
+    s_better.group = 0, s_better.groups = 0;
+    s_better.patch = 0, s_better.count = 0, s_better.fd = 0;
+}
+
+int disc_optimized(const char *folder, const char *serial, int on)
+{
+    struct { char magic[8], serial[16]; uint32_t form, count, sectors, crc; } h; /* crc: of the list, which follows */
+    char path[280];
+    Patch *list = 0;
+    int fd, bytes = 0, form = 0;
+    uint32_t i;
+
+    better_close();
+    snprintf(path, sizeof path, "%sPSP_OPTIMIZED.BIN", folder);
+    fd = host_open(path, 0);
+    if (fd < 0)
+        return 0;
+    if (host_pread(fd, 0, &h, sizeof h) == sizeof h && !memcmp(h.magic, "OPSOPT 1", 8) && !strncmp(h.serial, serial, sizeof h.serial) && h.count - 1 < 8192
+        && host_size(fd) == (int64_t)h.sectors * SECTOR) {
+        bytes = h.count * sizeof *list;
+        list = malloc(bytes);
+    }
+    if (list && host_pread(fd, sizeof h, list, bytes) == bytes && disc_crc(0, list, bytes) == h.crc) {
+        for (i = 0; i < h.count && list[i].at <= h.sectors && list[i].count <= h.sectors - list[i].at && (!i || list[i].first >= list[i - 1].first + list[i - 1].count); i++) {}
+        form = i == h.count ? (int)h.form : 0;
+    }
+    host_log("PSP_OPTIMIZED.BIN: %s, %s\n", !form ? "damaged, of another disc, or made by another ffxprep.exe" : form == 1000 ? "for a PSP-1000" : "for a PSP-2000 or 3000", form && on ? "used" : "not used");
+    if (form && on) {
+        s_better.patch = list, s_better.count = h.count, s_better.fd = fd;
+        if (list[h.count - 1].first == 0xFFFF0000) {
+            struct { char magic[8]; int count; } c;
+
+            s_better.clips = (int64_t)list[h.count - 1].at * SECTOR;
+            if (host_pread(fd, s_better.clips, &c, sizeof c) == sizeof c && !memcmp(c.magic, "CLIPS 1", 8) && c.count > 0 && c.count < 4096) {
+                bytes = c.count * sizeof *s_better.group;
+                s_better.group = malloc(bytes);
+                s_better.groups = s_better.group && host_pread(fd, s_better.clips + sizeof c, s_better.group, bytes) == bytes ? c.count : 0;
+            }
+        }
+        return form;
+    }
+    free(list);
+    host_close(fd);
+    return form;
+}
+
+int disc_clips(unsigned key, int *at)
+{
+    int i;
+
+    for (i = 0; i < s_better.groups && s_better.group[i].key != key; i++) {}
+    if (i == s_better.groups)
+        return 0;
+    *at = s_better.group[i].at;
+    return s_better.group[i].size;
+}
+
+int disc_clip_read(int at, void *buf, int size) { return host_pread(s_better.fd, s_better.clips + at, buf, size) == size ? 0 : DISC_READ; }
+
+/* The patch with this sector, or 0; *end: sectors until that changes */
+static const Patch *better_of(uint32_t sector, uint32_t *end)
+{
+    int lo = 0, hi = s_better.count;
+
+    while (lo < hi) { /* the first one that ends behind it */
+        const int m = (lo + hi) / 2;
+
+        if (s_better.patch[m].first + s_better.patch[m].count <= sector)
+            lo = m + 1;
+        else
+            hi = m;
+    }
+    *end = 0xFFFFFFFF;
+    if (lo == s_better.count)
+        return 0;
+    if (s_better.patch[lo].first > sector) {
+        *end = s_better.patch[lo].first - sector;
+        return 0;
+    }
+    *end = s_better.patch[lo].first + s_better.patch[lo].count - sector;
+    return &s_better.patch[lo];
+}
+
 void disc_close(void)
 {
     while (s_files > 0)
         if (s_file[--s_files].fd > 0)
             host_close(s_file[s_files].fd);
+    better_close();
     s_runs = 0;
     s_total = 0;
 }
@@ -205,13 +298,25 @@ int disc_pread(int64_t pos, void *buf, int size)
     while (done < size) {
         uint32_t sector = (pos + done) / SECTOR;
         int64_t in, left;
+        uint32_t same;
+        const Patch *better = better_of(sector, &same);
         int n, there;
+
+        left = (int64_t)same * SECTOR - (pos + done) % SECTOR; /* up to where one place has it */
+        if (better) {
+            n = left < size - done ? (int)left : size - done;
+            if (host_pread(s_better.fd, (int64_t)(better->at + sector - better->first) * SECTOR + (pos + done) % SECTOR, (char *)buf + done, n) != n)
+                return DISC_READ;
+            done += n;
+            continue;
+        }
 
         for (i = 0; i < s_runs && sector - s_run[i].first >= s_run[i].count; i++) {}
         if (i == s_runs)
             return DISC_ABSENT;
         in = pos + done - (int64_t)s_run[i].first * SECTOR;
-        left = (int64_t)s_run[i].count * SECTOR - in;
+        if (left > (int64_t)s_run[i].count * SECTOR - in)
+            left = (int64_t)s_run[i].count * SECTOR - in;
         n = left < size - done ? (int)left : size - done;
         in += (int64_t)s_run[i].at * SECTOR;
         left = s_file[s_run[i].file].size - in; /* a file may end within its last sector: zeros follow, as on the disc */

@@ -15,6 +15,7 @@
 #include "gfx_int.h"
 #include "launcher.h"
 #include "options.h"
+#include "parts.h"
 #include "paths.h"
 #include "record.h"
 #include "ui.h"
@@ -35,8 +36,6 @@ typedef struct {
     uint16_t seen[RAM_PAGES + VRAM_PAGES];      /* the last list for which it was looked at */
 } Work;
 
-int ge_dump_keys, ge_dump_on;
-volatile int ge_dump_wanted;
 extern const char build_commit[], build_time[]; /* made by the Makefile */
 extern const uint32_t overlay_build;
 int kuKernelGetModel(void);
@@ -323,7 +322,7 @@ static void ge_registers(void) /* it has nothing to do */
     put("gs", gs, sizeof gs);
 }
 
-void ge_dump_list(const uint32_t *from, const uint32_t *end)
+static void dump_list(const uint32_t *from, const uint32_t *end)
 {
     launcher_pause(1);
     s_look = ++s_list;
@@ -334,14 +333,14 @@ void ge_dump_list(const uint32_t *from, const uint32_t *end)
     launcher_pause(0);
 }
 
-void ge_dump_state(const uint32_t *at, int kind, int ctx, int prim)
+static void dump_state(const uint32_t *at, int kind, int ctx, int prim)
 {
     s_list++;       /* it belongs to the list that comes */
     part("state", (uint32_t)at, gs, 0x50 * 8, kind << 16 | ctx << 12 | (prim & 0xFFF));
     s_list--;
 }
 
-void ge_dump_scene(void) { part("scene", 0, 0, 0, s_list + 1); }
+static void dump_scene(void) { part("scene", 0, 0, 0, s_list + 1); }
 
 /* ---------------------------------------------------------------- begin and end */
 
@@ -382,7 +381,8 @@ static int begin(void)
     say("OpenSpira-PSP " VERSION ", commit %s, built %s, overlays %08x\n", build_commit, build_time, (unsigned)overlay_build);
     say("model: PSP %d%s, firmware %08x, CPU %d MHz, bus %d MHz\n", kuKernelGetModel() + 1, host_emulator() ? " (an emulator)" : "", sceKernelDevkitVersion(), scePowerGetCpuClockFrequencyInt(), scePowerGetBusClockFrequencyInt());
     say("time: %04d-%02d-%02d %02d:%02d:%02d, %u s after the start\n", t.year, t.month, t.day, t.hour, t.minute, t.second, (unsigned)(host_time_us() / 1000000));
-    say("game: %s, ee_mem %08x = PS2 %08x to %08x\n", region_info(ee_region)->file, (unsigned)ee_mem, EE_LO, EE_HI);
+    say("game: %s, ee_mem %08x = PS2 %08x to %08x and %08x to %08x, heap %08x to %08x\n", region_info(ee_region)->file, (unsigned)ee_mem, EE_LO, EE_GAP, EE_TOP, EE_HI,
+        (unsigned)ee_heap, (unsigned)ee_heapEnd);
     record_place(s_said, sizeof s_said);
     say("place: %s\n", s_said);
     for (i = 0; i < OPTIONS; i++) {
@@ -412,7 +412,8 @@ static void bar(volatile uint32_t *top, int full) /* of 256; over the last lines
 static void end(void)
 {
     const uint32_t log = log_pos, had = log < LOG_SIZE ? log : LOG_SIZE, first = (log - had) & (LOG_SIZE - 1), last = LOG_SIZE - first < had ? LOG_SIZE - first : had;
-    const uint32_t from = (uint32_t)ee_mem & ~(PAGE - 1), size = (uint32_t)ee_mem + (EE_HI - EE_LO) - from;
+    const uint32_t start[2] = { (uint32_t)ee_mem & ~(PAGE - 1), (uint32_t)ee_heap & ~(PAGE - 1) }, sizes[2] = { (uint32_t)ee_mem + EE_SIZE - start[0], (uint32_t)ee_heapEnd - start[1] };
+    const uint32_t size = sizes[0] + sizes[1];
     const int lists = s_list;
     uint32_t at;
     void *top = 0;
@@ -450,7 +451,7 @@ static void end(void)
         if (top && at % (1 << 20) == 0) {
             bar(top, at / (size >> 8));
         }
-        page(from + at, 0);
+        page(at < sizes[0] ? start[0] + at : start[1] + ((at - sizes[0]) & ~(PAGE - 1)), 0);
     }
     if (top) {
         bar(top, -1);
@@ -473,7 +474,7 @@ static void end(void)
     }
 }
 
-void ge_dump_step(void)
+static int dump_step(void)
 {
     static int wait;
 
@@ -481,7 +482,7 @@ void ge_dump_step(void)
         if (gfx_drawn) { /* otherwise the step had no picture: the next one */
             end();
         }
-        return;
+        return ge_dump_on;
     }
     if (ge_dump_wanted) {
         ge_dump_wanted = 0;
@@ -489,6 +490,9 @@ void ge_dump_step(void)
     }
     if (wait && !--wait) {
         ge_sync();
-        begin();
+        return begin();
     }
+    return wait;
 }
+
+PART DumpPart dump_part = { dump_step, dump_list, dump_scene, dump_state };

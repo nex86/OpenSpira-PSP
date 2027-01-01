@@ -8,6 +8,12 @@ void gfx_map_tint(const float add[4], const float scale[4]);          /* for all
 void gfx_map_object(void *packet, unsigned int quadwords, const unsigned int constants[4]); /* the last one: float, how far the wind has moved it */
 void gfx_map_end(void);
 
+/* While a room loads: the packets in a shorter form (src/gfx_map_short.h) */
+int gfx_map_pack_begin(void);                                           /* 0 = they stay as they are */
+int gfx_map_pack(void *to, void *packet, int quadwords);                /* to: not behind the packet; returns its quadwords there */
+void gfx_map_pack_end(void);
+int gfx_map_little(void);                                               /* 1 = the memory is so little that time may be lost for it */
+
 /* Distant parts of the map with fewer details (src/gfx_lod.h). The packets of the map's objects, a YiPacketNode each, side by side in cells: */
 typedef struct {
     float x, y, z, r;               /* the ball around it */

@@ -2,6 +2,8 @@
 #include "../game/include/gfx_face.h"
 #include "gfx_int.h"
 #include "launcher.h"
+#include "lent.h"
+#include "plan.h"
 #include "ge_dump.h"
 #include "shot.h"
 #include "ui.h"
@@ -19,9 +21,25 @@ FILE *gfx_trace;
 
 void gfx_init(void)
 {
+    plan_init();
     ge_init();
     mem_init();
     gs[R_PRMODECONT] = 1;
+}
+
+void gfx_quiet(void) /* all that was begun is drawn: the memory does not change any more */
+{
+    ge_flush();
+    ge_sync();
+}
+
+void gfx_forget(void)
+{
+    ge_flush();
+    vu1_forget();
+    ge_sync();
+    text_forget();
+    mem_forget();
 }
 
 /* ---------------------------------------------------------------- screen primitives */
@@ -1624,7 +1642,7 @@ static __attribute__((noinline)) const uint32_t *flat(GifPath *g, const uint32_t
                     to[3].c = to[4].c = to[5].c;
                 }
             }
-            s_batchCount += need == 4 ? 6 : need;
+            s_batchCount += need == 4 ? 6 : (prim & 0x17) == 6 && !ge_small ? ge_columns(to) : need;
         } while (--rounds);
         g->end = tag[0] >> 15 & 1;
     }
@@ -1830,7 +1848,7 @@ static const uint32_t *shapes(const uint32_t *tag, uint32_t *empty)
     uint32_t c = 0;
     GfxFaces f;
     Places places;
-    int open = 0, prim = 0;
+    int open = 0, prim = 0, hides = 0;
 
     do {
         const GfxShape *s = (const GfxShape *)(tag + 16), *end = s + tag[6];
@@ -1862,6 +1880,9 @@ static const uint32_t *shapes(const uint32_t *tag, uint32_t *empty)
                     __asm__ volatile("vmov.p C702, C700\n\tvmov.p C712, C710\n\tvmov.p C730, C722\n\tvmov.p C732, C722\n\tvmov.p C722, C720");
                 }
                 last = 0;
+                /* with no alpha nothing of it passes the test: sparks and smoke that come or go */
+                hides = s_batchPasses == 1 && !ge_alphaPasses && ge_now[G_ALPHA_TEST] == 1 && (ge_now[G_ALPHA_FUNC] & 255) == GU_GREATER
+                    && (!f.textured || (ge_now[G_TEXTURE_FUNC] & 255) == GU_TFX_MODULATE);
             }
             if (!open) {
                 continue;
@@ -1870,6 +1891,9 @@ static const uint32_t *shapes(const uint32_t *tag, uint32_t *empty)
                 c = finish(&f, s->c, s->fog);
             }
             last = s;
+            if (hides && !(c >> 24)) {
+                continue;
+            }
             v = (Vertex *)f.out;
             __asm__ volatile("lv.q C000, 16(%1)\n\tlv.q C100, 32(%1)\n\tvmul.q C000, C000, C720\n\tvus2i.p C200, C100\n\tvus2i.p C210, C102\n\tvadd.q C000, C000, C730\n\t"
                              "vi2f.q C200, C200, 19\n\tvi2f.q C210, C210, 19\n\tlv.q C010, 48(%1)\n\tvmul.q C200, C200, C700\n\tvmul.q C210, C210, C700\n\t"
@@ -2199,6 +2223,14 @@ static void vif(const uint32_t *p, int n)
                 continue;
             }
         }
+        if (code >> 24 == MAP_SHORT) {
+            BEFORE_OTHERS();
+            vu1_changed = 1;
+            n -= (code & 0xFFFF) - 1;
+            p += vu1_short_batch(p - 1) - 1;
+            start_program();
+            continue;
+        }
         if (command == 0x6C && number && number * 4 <= n && !s_vif.mode && s_vif.cl == s_vif.wl) { /* UNPACK of whole quadwords that are all here */
             int at = (immediate & 1023) + (immediate >> 15 ? s_vif.tops : 0);
 
@@ -2395,7 +2427,9 @@ void gfx_idle(int state) /* the game waits for the next frame's time: 1 = from n
         since = prof_begin();
         start = host_time_us();
         prof_idling = 1;
+        lent_rest(1);
     } else if (state == 0) {
+        lent_rest(0);
         prof_idling = 0;
         prof_end(PROF_IDLE, since);
         gfx_stats.idleTime += host_time_us() - start;

@@ -20,6 +20,17 @@ typedef struct {
     const IopsTables *tables;        /* only read by module_start */
 } IopsHost;
 
+/* the module's memory, in bytes and multiples of 64. What is smaller than in the full form (src/snd.c) is done in another way: see iops.c */
+typedef struct {
+    uint32_t samples;      /* end of the SPU's memory: an address of the PS2, at most 0x1F5220 */
+    uint32_t heap;         /* bank headers, sequences, effects */
+    uint32_t buffer;       /* one sequence, effect file or bank header on its way */
+    uint32_t battle;       /* battle banks and streams on their way; 0 = they are read in the game's memory */
+    uint32_t shouts;       /* all shouts, or one that is read when it is called: shouts() */
+    uint32_t reverb;       /* each of two rings */
+    uint32_t stack;        /* each of two threads, and the Media Engine */
+} IopsSizes;
+
 typedef struct {
     uint32_t sound;        /* ms of sound since the last call */
     uint32_t cpu;          /* us that the main CPU worked for it */
@@ -39,9 +50,11 @@ typedef struct {
     IopsHost host;
     volatile int level[IOPS_LEVELS];
     volatile int mono;
+    IopsSizes size;
     /* the module's functions; all but stats and second_cpu may be called from any thread */
     void (*rpc)(int function, const void *send, int sendSize, void *receive, int receiveSize); /* server 0x1000 */
     void (*transfer)(const void *data, uint32_t address, int size); /* DMA to an address that rpc has given out */
+    void (*shouts)(uint32_t sector, uint32_t size); /* the shouts' file on the disc, in place of its transfer */
     uint32_t (*count)(void);         /* finished load commands (server 0x1001 waits for it) */
     int (*second_cpu)(int on);       /* 1 = render on the Media Engine: returns 1 if it does; 0 = give it back to the firmware: < 0 = its program does not run */
     void (*pause)(int on);           /* 1 = no sound, no disc access, Media Engine in reset; 0 = go on */

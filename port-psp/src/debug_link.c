@@ -43,11 +43,6 @@
 
 #define BUFFER 4096
 
-extern unsigned char ee_mem[];
-
-int debug_way;
-char debug_text[120], debug_code[16];
-
 /* ---------------------------------------------------------------- the way out; one thread uses it, that of the present connection */
 
 static Link *s_link;
@@ -148,12 +143,16 @@ static int bytes(char *p)
 static uint8_t *memory(uint32_t at, uint32_t size)
 {
     static const struct { uint32_t from, to; unsigned char *host; } map[] = {
-        { 0x00010000, 0x00014000, (unsigned char *)0x00010000 }, { EE_LO, EE_HI, ee_mem },
+        { 0x00010000, 0x00014000, (unsigned char *)0x00010000 },
         { 0x04000000, 0x04800000, (unsigned char *)0x44000000 }, { 0x08800000, 0x0BC00000, (unsigned char *)0x08800000 },
         { 0x70000000, 0x70004000, (unsigned char *)0x00010000 },
     };
     unsigned i;
 
+    if (at >= EE_LO && at < EE_HI && size < EE_HI - at) {
+        i = ee_host(at);
+        return i && ee_host(at + size - !!size) == i + size - !!size ? (uint8_t *)i : NULL;
+    }
     for (i = 0; i < sizeof map / sizeof *map; i++)
         if (at >= map[i].from && at < map[i].to && size <= map[i].to - at)
             return map[i].host + (at - map[i].from);
@@ -231,7 +230,7 @@ static const char *present(const char *name)
     static const char *const names[][2] = { { "OVERLAYS.BIN", PATH_OVERLAYS }, { "BENCH.PBP", PATH_TOOLS "benchmark.pbp" }, { "BENCHK.PRX", PATH_TOOLS "benchk.prx" },
         { "TEST.PBP", PATH_TOOLS "test.pbp" }, { "TEST.BIN", PATH_TOOLS "test.bin" }, { "IOPSOUND.PRX", PATH_MODULE("iopsound") }, { "MEBOOT.PRX", PATH_MODULE("meboot") },
         { "MEFIRM.PRX", PATH_MODULE("mefirm") }, { "CRASH.PRX", PATH_MODULE("crash") }, { "PROFILER.PRX", PATH_MODULE("profiler") }, { "USBLINK.PRX", PATH_MODULE("usblink") },
-        { "CLOCK.PRX", PATH_MODULE("clock") }, { "Config/" NAME_SETTINGS_OLD, "config/" NAME_SETTINGS }, { "Config/" NAME_COMMANDS_OLD, "config/" NAME_COMMANDS },
+        { "Config/" NAME_SETTINGS_OLD, "config/" NAME_SETTINGS }, { "Config/" NAME_COMMANDS_OLD, "config/" NAME_COMMANDS },
         { "Config/crash.txt", LOG_CRASH }, { "Config/hang.txt", LOG_HANG }, { "Config/log.txt", LOG_LAST }, { "Config/start.txt", LOG_START }, { "Config/bench.txt", LOG_BENCH },
         { "Config/test.txt", LOG_TEST }, { "Config/record_1.txt", PATH_LOGS "record_1.log" } };
     unsigned i;
@@ -751,22 +750,4 @@ int link_step(Link *l)
     if (l->known && (did || n))
         scePowerTick(PSP_POWER_TICK_ALL); /* measured from the PC: no standby because nobody presses a button */
     return n < 0 ? -1 : did || n;
-}
-
-void link_own(int on)
-{
-    static volatile int owned; /* both threads have the same priority: neither comes between the look and the change */
-
-    while (on && owned)
-        sceKernelDelayThread(50000);
-    owned = on;
-}
-
-/* debug_way has changed: the threads of the ways see it and end, and the chosen one begins */
-void debug_switch(void)
-{
-    if (debug_way)
-        prof_on = 1; /* the state line has the times */
-    debug_net_switch();
-    debug_usb_switch();
 }

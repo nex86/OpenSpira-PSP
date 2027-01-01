@@ -16,7 +16,6 @@ float gfx_stiff_figures(void) { return gfx_lod[LOD_FIGURES] == 0 ? 0 : gfx_lod[L
 #define LOD_CELLS 250
 #define LOD_LONGEST 25          /* a triangle with a longer side: the GE could leave it out near the edge of the picture */
 #define LOD_WIDEST 30           /* half of a part's box */
-#define LOD_MOST (1280 << 10)   /* bytes of vertices */
 #define LOD_REST (1 << 20)      /* that stay free: for the system's dialogs and the modules of the WLAN */
 /* by gfx_lod: where the first form begins; from three times of it on the second one. Distances for a view as wide as the usual one: a corner that moves by
  * 1 / 480 of its distance moves by a pixel. */
@@ -75,7 +74,7 @@ static void lod_lists_gone(int same)
     }
 }
 
-int gfx_lod_wanted(void) { return gfx_lod[LOD_MESH] || gfx_lod[LOD_VEGETATION] || gfx_sight[0] < SIGHTS - 1; }
+int gfx_lod_wanted(void) { return plan.distant && (gfx_lod[LOD_MESH] || gfx_lod[LOD_VEGETATION] || gfx_sight[0] < SIGHTS - 1); }
 
 int gfx_lod_is(const void *map, unsigned int key)
 {
@@ -128,7 +127,7 @@ static int lod_kind(const Node *node)
         const Item *item = &s_items[i];
         const int kind = item->what & 7;
 
-        if ((kind != AS_IT_IS && kind != WITH_MORPH) || inherits(&s_states[item->what >> 3 & 0x1FFF]) || s_more[i].longest > LOD_LONGEST
+        if ((kind != AS_IT_IS && kind != WITH_MORPH) || inherits(&s_states[STATE_OF(item)]) || s_more[i].longest > LOD_LONGEST
             || item->sx > LOD_WIDEST || item->sy > LOD_WIDEST || item->sz > LOD_WIDEST) {
             return 0;
         }
@@ -276,7 +275,7 @@ static int lod_corners(void)
         for (i = cell->first; cell->lod && i < cell->first + cell->count; i++) {
             for (j = s_make.nodes[i]->first; j < (int)(s_make.nodes[i]->first + s_make.nodes[i]->count); j++) {
                 const Item *item = &s_items[j];
-                const MapVertex *v = PLACE(item);
+                const MapVertex *v = item_vertices(item);
 
                 for (k = 0; (item->what & 7) == AS_IT_IS && k < COUNT(item); k++) {
                     int n = lod_corner(&v[k].x, c);
@@ -349,7 +348,7 @@ static void lod_join(uint16_t *join, float grid)
 
 static int lod_stack(const GfxMapCell *cell, const Item *item, int side, int kind)
 {
-    const int state = item->what >> 3 & 0x1FFF;
+    const int state = STATE_OF(item);
     int i;
 
     for (i = cell->stack; i < s_make.stackCount; i++) {
@@ -367,7 +366,7 @@ static int lod_stack(const GfxMapCell *cell, const Item *item, int side, int kin
 /* does the item need the alpha of its colors? */
 static int lod_wide(const Item *item)
 {
-    const uint32_t *c = (item->what & 7) == WITH_MORPH ? &MORPH_OF((const uint32_t *)PLACE(item) - 7)->c : &PLACE(item)->c;
+    const uint32_t *c = (item->what & 7) == WITH_MORPH ? &MORPH_OF((const uint32_t *)PLACE(item) - 7)->c : &item_vertices(item)->c;
     const int step = (item->what & 7) == WITH_MORPH ? sizeof(MorphVertex) / 2 : sizeof(MapVertex) / 4;
     int i;
 
@@ -461,7 +460,7 @@ static int lod_triangles(uint8_t *to, int forms)
                         }
                     }
                 } else {
-                    const MapVertex *v = PLACE(item);
+                    const MapVertex *v = item_vertices(item);
 
                     for (n = 0; n < triangles; n++, v += 3, of += 3) {
                         for (form = 0; form < forms; form++) {
@@ -633,7 +632,7 @@ int gfx_lod_make(const void *map, unsigned int key, const GfxMapPacket *packets,
         }
         rest = count * sizeof(GfxMapPacket) + s_make.cellCount * (sizeof(Item) + sizeof(GfxMapCell) + 4) + s_make.stackCount * sizeof(Stack) + 64;
         bytes = lod_layout(0, forms);
-        if (bytes > LOD_MOST || free - rest - bytes < LOD_REST || !(to = lod_block(rest + bytes, PSP_SMEM_Low, &s_lod.block))) {
+        if (bytes > plan.distant || free - rest - bytes < LOD_REST || !(to = lod_block(rest + bytes, PSP_SMEM_Low, &s_lod.block))) {
             continue;
         }
         gfx_map_lod.packets = memcpy(to, s_make.packets, count * sizeof(GfxMapPacket));

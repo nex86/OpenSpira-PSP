@@ -9,7 +9,7 @@
 #define SPU_BLOCK 200          /* frames per spu_render call (one 240 Hz driver interrupt) */
 #define SPU_RAM_SIZE 0x400000u /* address space of the desktop version */
 #define SPU_BANK_ADDR 0x5000u  /* the bank's sample data starts here */
-#define SPU_RVB_SAMPLES 0x8000 /* 4 for each place in the work area, 8191 is the last one of all modes */
+#define SPU_RVB_SAMPLES 0x8000 /* the most for a ring: 4 for each place in the work area, 8191 is the last one of all modes */
 
 enum { ENV_OFF = 0, ENV_ATTACK, ENV_DECAY, ENV_SUSTAIN, ENV_RELEASE };
 
@@ -32,6 +32,7 @@ typedef struct {
     int mode, active; /* active: something was sent to the reverb since the last reset */
     s16 evol_l, evol_r;
     int out_l, out_r, prev_l, prev_r;
+    s32 room;         /* samples in buf; a mode that needs more stays silent */
 } SpuReverb;
 
 typedef struct {
@@ -41,13 +42,12 @@ typedef struct {
     u32 pmon[2], non[2], vmixl[2], vmixr[2], vmixel[2], vmixer[2];
     int noise_clock[2], noise_level[2], noise_cnt[2];
     SpuReverb rv[2];
-    s16 rvb_mem[2][SPU_RVB_SAMPLES];
     /* scratch for one block */
     s32 dry[SPU_BLOCK * 2], wet[SPU_BLOCK * 2];
     s16 noise[SPU_BLOCK], mod[2][SPU_BLOCK];
 } Spu;
 
-void spu_init(Spu *s, const u8 *smp, u32 smp_size);
+void spu_init(Spu *s, const u8 *smp, u32 smp_size, s16 *reverb, s32 room); /* reverb: two rings of room samples */
 
 void spu_set_ssa(Spu *s, int v, u32 a);
 void spu_set_lsa(Spu *s, int v, u32 a);

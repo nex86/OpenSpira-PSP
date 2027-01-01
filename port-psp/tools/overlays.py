@@ -31,6 +31,7 @@ import release
 
 BASE, FIRST, CONTAINERS = 0x1B00000, 9044, 714
 EE_LO, DATA_LO = 0x300000, 0x300500
+EE_GAP = 0x797000  # ee_mem has nothing from here to BASE, see src/ee_mem.h
 R32, R26, RHI, RLO = 2, 4, 5, 6
 TYPE = {R32: 0, R26: 1, RHI: 2, RLO: 3}
 # function starts that overlay_map.py joins or splits, seen in the machine code
@@ -249,7 +250,7 @@ class Linker:
         key = name, a
         if key not in s.cache:
             if a is not None and BASE <= a < 0x2000000:
-                r = 1, a - s.ee_lo
+                r = 1, a - s.ee_lo - (BASE - EE_GAP)
             else:
                 r = None
                 for n in [name] + (s.dc.names[a] if a is not None else []):

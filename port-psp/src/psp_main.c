@@ -2,8 +2,15 @@
 #include "host.h"
 #include "config.h"
 #include "crash.h"
+#include "ee_mem.h"
 #include "gfx.h"
 #include "launcher.h"
+#include "memory_check.h"
+#include "lent.h"
+#include "swap.h"
+#include "ulv.h"
+#include "options.h"
+#include "plan.h"
 #include "snd.h"
 #include "paths.h"
 #include <pspkernel.h>
@@ -22,7 +29,7 @@ void overlay_check(void); /* overlay.c */
 PSP_MODULE_INFO("OpenSpira", PSP_MODULE_USER, 0, 1);
 PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
 PSP_MAIN_THREAD_STACK_SIZE_KB(256);
-PSP_HEAP_SIZE_KB(2048); /* the figures' models (gfx_vu1.c, up to 1.4 MB) and small things; the game has its own heap in ee_mem */
+PSP_HEAP_SIZE_KB(2048); /* the figures' models (gfx_vu1.c, up to 1.4 MB) and small things; the game has its own heap (ee_mem.c) */
 
 void Sg_Main(int argc, char **argv);
 
@@ -31,7 +38,7 @@ void Sg_Main(int argc, char **argv);
 char log_ring[LOG_SIZE];
 volatile uint32_t log_pos;
 
-/* For OpenSpira Check (check/check.c): if it made the file logs/startup.log, the first messages also go there at once, so that a start that stops
+/* For PSP memory check (check/check.c): if it made the file logs/startup.log, the first messages also go there at once, so that a start that stops
  * without a picture shows how far it came. */
 static char s_steps[300];
 static volatile int s_stepsLeft;
@@ -339,6 +346,33 @@ int host_append(const char *name, const void *data, int size)
     return n == size ? n : -1;
 }
 
+int kuKernelGetModel(void); /* of the custom firmware: 0 = PSP-1000; an error is not 0 */
+
+int host_small(void)
+{
+    static int8_t is = -1;
+
+#ifdef SMALL_PSP
+    is = 1;
+#endif
+    if (is < 0)
+        is = kuKernelGetModel() == 0;
+    return is;
+}
+
+/* The first code of the program, before the C library takes its heap and makes the main thread: smaller ones for a PSP-1000. The most seen: a stack
+ * of 5 KB, a heap of 630 KB for the figures' models and 300 for the rest. */
+int __real_module_start(SceSize size, void *args);
+
+int __wrap_module_start(SceSize size, void *args)
+{
+    if (host_small()) {
+        sce_newlib_stack_kb_size = 64;
+        sce_newlib_heap_kb_size = 1100;
+    }
+    return __real_module_start(size, args);
+}
+
 int host_emulator(void)
 {
     static int8_t is = -1; /* it is asked in each picture */
@@ -456,6 +490,7 @@ int main(int argc, char **argv)
     snprintf(s_steps, sizeof s_steps, "%s" LOG_START, s_dir);
     s_stepsLeft = 300;
     host_log("start: %s\n", program);
+    ulv_init();
     paths_init();
     launcher_init(program, argc > 1 ? argv[1] : 0);
     t = sceKernelCreateThread("callbacks", callback_thread, 0x11, 0x2000, PSP_THREAD_ATTR_USER, NULL);
@@ -464,17 +499,26 @@ int main(int argc, char **argv)
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     host_float_mode();
     host_memory_report("at the start");
+    memory_look(); /* crash_init takes some */
     crash_init();
     host_log("start: settings\n");
     config_load();
     debug_init();
+    if (!host_small())
+        ee_memory();
     host_log("start: graphics\n");
+    lent_init();
     gfx_init();
     host_log("start: launcher\n");
     launcher_run();
+    if (plan.half || (option_optimized && option_optimized_used && option_optimized_there == 1000))
+        mem_half(!option_optimized_used); /* the file has the figures so already */
     overlay_check();
     host_log("start: sound\n");
     snd_init();
+    if (host_small())
+        ee_memory(); /* all that is left */
+    swap_init();
     host_memory_report("before the game");
     crash_game = 1;
     Sg_Main(0, NULL);

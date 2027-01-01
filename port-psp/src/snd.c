@@ -41,14 +41,14 @@ static int read_disc(int64_t position, void *buffer, int size)
     return disc_pread(position, buffer, size) != size;
 }
 
-int snd_level[4] = { 10, 10, 10, 10 }, snd_mono;
+int snd_master = 10, snd_level[4] = { 10, 10, 10, 10 }, snd_mono;
 
 void snd_levels(void)
 {
     int i;
 
     for (i = 0; i < 4; i++)
-        s_link.level[i] = snd_level[i] * snd_level[i] * 256 / 100; /* half of the way sounds like half as loud */
+        s_link.level[i] = snd_master * snd_master * snd_level[i] * snd_level[i] * 256 / 10000; /* half of the way sounds like half as loud */
     s_link.mono = snd_mono;
 }
 
@@ -89,6 +89,24 @@ static void from_disc(IopsTables *t)
     host_log("sound: %d of 2 tables from the disc in %u us\n", good, (unsigned)(host_time_us() - start));
 }
 
+/* The module's memory: that of the PS2's driver, or on a PSP-1000 what the disc's data needs. Measured: a sequence has up to 55,296 bytes, a shout 22,528,
+ * and the largest reverb of any music, mode 5, 44,504 bytes for each side. With 1,536 KB for the samples each of the 320 rooms has its music and all its
+ * effects, but for one to three of the small banks in 205 and 326, or the music there if it comes last; 1,400 KB are too little for seven of them. Two pieces
+ * at once often do not fit: then the one that plays ends before the next one is loaded (music_ends() in iops.c) */
+static const IopsSizes s_full = { 0x1F5220, 0x2CF00, 0x10000, 0x31000, 0x84000, 0x10000, 0x4000 },
+                       s_small = { 1536 * 1024, 0x1F000, 0xD800, 0, 0x6000, 0xAE00, 0x2000 };
+
+int snd_samples = -1;
+
+int snd_shouts(uint32_t sector, uint32_t size)
+{
+    if (!s_link.shouts || s_link.size.shouts >= size) {
+        return 0;
+    }
+    s_link.shouts(sector, size);
+    return 1;
+}
+
 void snd_init(void)
 {
     IopsLink *link = &s_link;
@@ -100,6 +118,9 @@ void snd_init(void)
     snd_quiet(0);
     from_disc(&tables);
     s_link.host = (IopsHost){ read_disc, host_log, standby, host_dir(), movie_audio_read, &tables };
+    s_link.size = (snd_samples < 0 ? host_small() : snd_samples > 0) ? s_small : s_full;
+    if (snd_samples > 0)
+        s_link.size.samples = snd_samples * 1024;
     snprintf(path, sizeof path, "%s" PATH_MODULE("iopsound"), host_dir());
     id = sceKernelLoadModule(path, 0, NULL);
     if (id >= 0)

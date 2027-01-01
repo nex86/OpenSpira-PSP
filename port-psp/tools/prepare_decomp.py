@@ -9,7 +9,7 @@ rebuilds just those). The changes are mechanical, so that an update of the decom
   asm           register pins and empty statements dropped (the same rule as the decomp's own tools/portcheck.py); one that gives its input
                 to another variable -> an assignment
   u_long128     a 16-byte structure (no 128-bit integers on 32-bit targets); assignments of numbers through U128_SET
-  addresses     fixed EE work memory (0x01AFFFFF..0x02000000) -> EE_ADDR(...), the scratchpad 0x70000000 -> EE_SPR(...),
+  addresses     fixed EE work memory (0x01B00000..0x02000000) -> EE_ADDR(...), a pointer compared with one -> EE_PS2(pointer), the scratchpad 0x70000000 -> EE_SPR(...),
                 hardware registers (0x1000xxxx, 0x1200xxxx) -> EE_HW(...), plain memory; writes that start a DMA -> a call
   locals        arrays on the stack: the EE's compiler gave each whole quadwords, and the game writes a fourth number behind float[3]
                 -> float[4], the same for the other plain types
@@ -25,6 +25,7 @@ PIN = re.compile(r'(register\b[^;=]*?|\b\w+\s*)__asm__\s*\(\s*"\$?[a-z]*\d*"\s*\
 EMPTY = re.compile(r'__asm__\s*(?:volatile|__volatile__)?\s*\(\s*""')
 COPY = re.compile(r'__asm__ volatile\(""\s*:\s*"=r"\((\w+)\)\s*:\s*"0"\((\w+)\)\)')
 FIXED = re.compile(r'\b0x0?(?:1[B-Fb-f][0-9A-Fa-f]{5}|1[Aa][Ff]{5}|A00000)[uU]?\b')
+COMPARED = re.compile(r'(\((?:uptr|sptr)\)[\w.>-]+|\bDISC_ADDR\(\w+\)|\bkey) (<=|>=|<|>) (0x0?[12][0-9A-Fa-f]{6})U?\b')
 HW = re.compile(r'(\*\s*\)\s*)(0x1(?:000[0-9A-Fa-f]{4}|200[01][0-9A-Fa-f]{3}))\b')
 KICKS = (
     (re.compile(r'\b(?:DMA_GIF_CHANNEL->chcr\.word|GIF_CHCR) = (?:0x100|GIF_CHANNEL_BUSY|ABM_DMA_START);'), "eeGifKick();"),
@@ -103,6 +104,7 @@ def fixed_addresses(text, path):
         rest = line[len(code):]
         code = SPR_DMA.sub("(void *)EE_SPR(0x70000000)", code)
         if not re.match(r"\s*case ", code):  # battle scenes have such numbers
+            code = COMPARED.sub(lambda m: "EE_PS2(%s) %s %s" % (m[1], m[2], m[3].replace("0x", "0X")), code)  # X: not one for the next line
             code = FIXED.sub(lambda m: "EE_ADDR(%s)" % m[0], code)
         code = HW.sub(lambda m: "%sEE_HW(%s)" % (m[1], m[2]), code)
         for kick, call in KICKS:

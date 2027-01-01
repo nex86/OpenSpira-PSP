@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """Test of ffxprep.exe with the tester's own disc image (nothing of it is in this repository).
 
-usage: ffxprep_test.py <ffxprep.exe> <empty work folder with 25 GB free> <disc.iso> [another disc.iso] [--vbf FFX_Data.vbf]
+usage: ffxprep_test.py <ffxprep.exe> <empty work folder with 25 GB free> <disc.iso> [another disc.iso] [--vbf FFX_Data.vbf] [--at3tool folder]
        ffxprep_test.py <ffxprep.exe> <empty work folder> none        only the copying of OpenSpira itself
-Takes the game's files from the image, damages some, stops and goes on, adds a second disc; converts short movies, damages one, stops, adds the
-remaster's, leaves the converted movies' originals out and takes them in again. The bytes are compared by gamedata_check.py."""
-import binascii, glob, hashlib, os, shutil, struct, subprocess, sys
+Takes the game's files from the image, damages some, stops and goes on, adds a second disc; converts short movies of the remaster, damages one, stops,
+moves those of older versions, leaves their originals out and takes them in again. Without --vbf the movies are files that are made up here. The bytes of the
+game are compared by gamedata_check.py."""
+import binascii, glob, hashlib, mmap, os, re, shutil, struct, subprocess, sys
 
 args = sys.argv[1:]
-vbf = None
+vbf = at3tool = None
 if "--vbf" in args:
     i = args.index("--vbf")
     vbf = args[i + 1]
+    del args[i:i + 2]
+if "--at3tool" in args: # with at3tool.exe: the movies as PMF, too
+    i = args.index("--at3tool")
+    at3tool = args[i + 1]
     del args[i:i + 2]
 exe, work, iso = os.path.abspath(args[0]), os.path.abspath(args[1]), args[2]
 other = args[3] if len(args) > 3 else None
@@ -31,6 +36,16 @@ def check(what, ok, more=""):
     if not ok:
         bad += 1
         print(ascii(more))
+
+
+def file_of(image):
+    """SCES_504.90"""
+    with open(image, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as b:
+        return re.search(rb"BOOT2 *= *cdrom0:\\(\w{4}_\d{3}\.\d\d)", b)[1].decode()
+
+
+def serial_of(image):
+    return file_of(image).replace("_", "-").replace(".", "")
 
 
 def sha(path, start=0, size=None):
@@ -203,6 +218,11 @@ new = bundle(os.path.join(work, "new"), 202612251000, EBOOT_PBP=b"boot" * 999, O
 shutil.rmtree(os.path.dirname(to), ignore_errors=True) # of a test that was broken off
 out = run("--to", to, "--program", os.path.join(work, "nothing"), code=1)
 check("without a program there is nothing to do", "OPENSPIRA is missing" in out and not os.path.exists(to), out)
+for more in ((), ("--psp1000",), ("--game", "--hd", "x.vbf")):
+    out = run("--iso", "x.iso", "--to", to, "--ps2", *more, "--program", old, code=1)
+    check("--ps2 is an error that says why", "no longer converted" in out and not os.path.exists(to), out)
+for more in (("--no-original-movies",), ("--optimize", "2000")):
+    check("what does not go with --psp1000", "--psp1000 goes without" in run("--iso", "x.iso", "--to", to, "--psp1000", *more, code=1))
 check("the program alone", "3 files copied" in run("--to", to, "--program", old) and content("OLD.PRX") == b"old" and os.path.isdir(os.path.join(to, "memorycards")))
 for n in ("config/settings.ini", "saves/mine", "memorycards/Mcd001.ps2"):
     open(os.path.join(to, n), "wb").write(n.encode())
@@ -272,54 +292,177 @@ check("and stays when it is right", "PSP.BIN: there and right" in run("--iso", i
 os.remove(name("PSP.BIN"))
 check("it is not made when it is not wanted", "PSP.BIN" not in run("--iso", iso, "--to", to, "--game", "--no-psp-graphics") and not os.path.exists(name("PSP.BIN")))
 run("--iso", iso, "--to", to)
+was = {f: hashlib.sha256(open(name(f), "rb").read()).hexdigest() for f in files if not f.startswith("MOVIE_")}
+small = lambda *o: run("--iso", iso, "--to", to, "--no-psp-graphics", *o)
+check("PSP_OPTIMIZED.BIN is made without the game's data", "PSP_OPTIMIZED.BIN: written" in small("--optimize", "1000"))
+b = open(name("PSP_OPTIMIZED.BIN"), "rb").read()
+form, count, sectors, crc = struct.unpack_from("<4I", b, 24)
+rows = [struct.unpack_from("<3I", b, 40 + 12 * i) for i in range(count)]
+check("its head and list", b[:8] == b"OPSOPT 1" and b[8:24].rstrip(b"\0").decode() == serial_of(iso) and form == 1000 and sectors * 2048 == len(b) and binascii.crc32(b[40:40 + 12 * count]) == crc
+      and count > 300 and all(a[0] + a[1] <= c[0] and a[2] + a[1] == c[2] for a, c in zip(rows, rows[1:])), (form, count, sectors))
+check("and stays when it is right", "PSP_OPTIMIZED.BIN: there and right" in small("--optimize", "1000"))
+check("the other form is another file", "PSP_OPTIMIZED.BIN: written" in small("--optimize", "2000") and len(open(name("PSP_OPTIMIZED.BIN"), "rb").read()) < len(b))
+check("the game's data are as before", all(hashlib.sha256(open(name(f), "rb").read()).hexdigest() == h for f, h in was.items()))
+os.remove(name("PSP_OPTIMIZED.BIN"))
 damage(name("INDEX.TXT"), 40)
 check("a damaged index is made anew, the files stay", "0 files written" in run("--iso", iso, "--to", to, "--game") and open(name("INDEX.TXT")).read() == disc)
 if other:
     run("--iso", other, "--to", to, "--game")
     folders = sorted(os.listdir(os.path.dirname(data)))
+    folders = [f for f in folders if f != "movies"]
     check("another disc has its own folder", len(folders) == 2 and open(name("INDEX.TXT")).read() == disc, folders)
     same(other, os.path.join(os.path.dirname(data), [f for f in folders if f != "SCES-50490"][0]))
 
-movies = os.path.join(to, "MOVIES")
+movies = os.path.join(to, "gamedata", "movies")
+HD = movies + "/HD/SHARED"
+old = to + "/MOVIES"
 only = ["--only", "2,44"]
-out = run("--iso", iso, "--to", to, "--ps2", *only, "--stop-after", "4", code=3)
-check("stopped: no half movie", not glob.glob(movies + "/PS2/*.tmp"))
-out = run("--iso", iso, "--to", to, "--ps2", *only)
-check("both movies are there", "0 failed" in out and len(glob.glob(movies + "/PS2/*.mp4")) == 2, out)
-check("a second run keeps them", "0 converted, 2 were there" in run("--iso", iso, "--to", to, "--ps2", *only))
-damage(sorted(glob.glob(movies + "/PS2/*.mp4"))[0], 50000)
-check("a damaged movie is made anew", "1 converted, 1 were there" in run("--iso", iso, "--to", to, "--ps2", *only))
-encoder = lambda: open(movies + "/PS2/index.txt").read().split("encoder ")[1].splitlines()[0]
-check("the usual rates", " 1500k/3000k " in encoder() and " aac 192k " in encoder(), encoder())
-usual = {f: os.path.getsize(f) for f in glob.glob(movies + "/PS2/*.mp4")}
-out = run("--iso", iso, "--to", to, "--ps2", *only, "--kbit", "700", "--audio-kbit", "96", "--plan")
-check("other rates: told before that both are written", not out.split("PS2 movies")[1].splitlines()[0].endswith(" 0 MB"), out)
-out = run("--iso", iso, "--to", to, "--ps2", *only, "--kbit", "700", "--audio-kbit", "96")
-small_ones = {f: os.path.getsize(f) for f in glob.glob(movies + "/PS2/*.mp4")}
-check("other rates: both are made again, smaller", "2 converted, 0 were there" in out and " 700k/1400k " in encoder() and " aac 96k " in encoder()
-      and len(small_ones) == 2 and not set(small_ones) & set(usual) and sum(small_ones.values()) < 0.6 * sum(usual.values()), out)
-check("without rates those of the movies stay", "0 converted, 2 were there" in run("--iso", iso, "--to", to, "--ps2", *only))
-for wrong in (("--kbit", "20"), ("--kbit", "9000"), ("--audio-kbit", "500"), ("--kbit", "x")):
-    check("rates that cannot be used", "Error" in run("--iso", iso, "--to", to, "--ps2", *only, *wrong, code=1))
-index = open(movies + "/PS2/index.txt").read()
-if other:
-    run("--iso", other, "--to", to, "--ps2", *only)
-    check("the other disc's movies are added", all(l in open(movies + "/PS2/index.txt").read() for l in ("SCES_504.90", "SCES_504.92")))
-if vbf:
-    index = open(movies + "/PS2/index.txt").read()
-    out = run("--to", to, "--hd", vbf, *only)
-    check("the remaster's movies without the image", "0 failed" in out and "2 converted" in out and open(movies + "/PS2/index.txt").read() == index, out)
-    check("a wrong archive is refused", "Error" in run("--to", to, "--hd", iso, code=1))
+all_discs = "SCES,SLUS,SLPS_250.88"
+images = [iso] + [other] * bool(other)
+names = lambda f: sorted(os.path.basename(n) for n in glob.glob(f))
+tree = lambda *folders: {f: (sha(f), os.stat(f).st_mtime_ns) for d in folders for a, _, x in os.walk(d) for f in (os.path.join(a, n) for n in x)}
+text_of = lambda folder: open(folder + "/index.txt").read()
+
+
+def indexed(folder, text):
+    with open(folder + "/index.txt", "w", newline="") as f:
+        f.write(text + "end %08x\n" % binascii.crc32(text.encode()))
+
+
+def make_up(folder, kind="HD", kbit=900):
+    """files that are called as the movies 2 and 44, with their index"""
+    os.makedirs(folder, exist_ok=True)
+    text = "OPENSPIRA-MOVIES 1\nset %s\nencoder ffmpeg-9.1 libx264 slow main 2.1 %dk/%dk refs 2 aac 96k format 2\n" % (kind, kbit, kbit * 2)
+    for n in (2, 44):
+        b = b"%s movie %d" % (kind.encode(), n) * 99999
+        name = "%03d-%s.mp4" % (n, hashlib.sha256(b).hexdigest()[:8])
+        open(folder + "/" + name, "wb").write(b)
+        text += "movie %d %s %s %d %08x 336 30 1 44100 1024 0 %s\n" % (n, all_discs, name, len(b), binascii.crc32(b), hashlib.sha256(b).hexdigest()[:16])
+    indexed(folder, text)
+
+
+def remake(old, folder, discs):
+    """copies the movies of a folder to where an older version had them"""
+    os.makedirs(old, exist_ok=True)
+    for f in glob.glob(folder + "/*.mp4"):
+        shutil.copy(f, old)
+    indexed(old, text_of(folder).split("end ")[0].replace(all_discs, discs))
+
+
+# the disc's movies as MP4 of earlier versions: not used any more, not touched
+unused = [os.path.join(to, "gamedata", "movies", "PS2"), os.path.join(to, "MOVIES", "PS2")]
+told = lambda out, folders: out.count("not used by OpenSpira any more and can be deleted by hand.") == 1 and all(f in out for f in folders)
+check("without such a folder nothing is said", "not used by OpenSpira" not in run("--iso", iso, "--to", to))
+make_up(HD)
+check("the originals of two HD movies stay out", "2 left out" in run("--iso", iso, "--to", to, "--game", "--no-original-movies") and listed() == files and open(name("INDEX.TXT")).read() != disc)
+shutil.rmtree(movies + "/HD")
+make_up(unused[0] + "/SHARED", "PS2")
+make_up(unused[1] + "/SCES-50490", "PS2")
+kept = tree(*unused)
 out = run("--iso", iso, "--to", to, "--game", "--no-original-movies")
-check("the originals of the two converted movies stay out", "2 left out" in out, out)
-check("only those: 9 files of the PS2's modules and these two", "11 left out" in same(iso, data))
-os.remove(sorted(glob.glob(movies + "/PS2/044-*.mp4"))[0])
+check("an original whose movie is there as a PS2 MP4 only comes back", "0 left out" in out and open(name("INDEX.TXT")).read() == disc and ", 9 left out" in same(iso, data), out)
+size = sum(os.path.getsize(f) for f in kept)
+check("one sentence says where the PS2 MP4s are, and their size", told(out, unused) and "(%d MB)" % -(-size >> 20) in out, out)
+check("also when only OpenSpira itself is copied", told(run("--to", to, "--program", new2), unused))
+if other:
+    check("and once for two discs", told(run("--iso", iso, "--iso", other, "--to", to), unused))
+check("they are as before", len(kept) == 6 and tree(*unused) == kept)
+shutil.rmtree(unused[0] + "/SHARED")
+os.remove(glob.glob(unused[1] + "/SCES-50490/044-*")[0])
+kept = tree(*unused)
+check("a folder without movies is not named", told(out := run("--iso", iso, "--to", to), unused[1:]) and unused[0] not in out, out)
+
 if vbf:
-    os.remove(sorted(glob.glob(movies + "/HD/044-*.mp4"))[0])
-check("without its converted file an original comes back", "1 left out" in run("--iso", iso, "--to", to, "--game", "--no-original-movies") and "10 left out" in same(iso, data))
+    hd = lambda *more, image=iso, code=0: run("--iso", image, "--to", to, "--hd", vbf, *only, *more, code=code)
+    encoder = lambda: text_of(HD).split("encoder ")[1].splitlines()[0]
+    hd("--stop-after", "6", code=3)
+    check("stopped: no half movie", not glob.glob(HD + "/*.tmp"))
+    out = hd()
+    check("both movies are there", "0 failed" in out and len(names(HD + "/*.mp4")) == 2, out)
+    check("a second run keeps them", "0 converted, 2 were there" in hd())
+    damage(HD + "/" + names(HD + "/*.mp4")[0], 50000)
+    check("a damaged movie is made anew", "1 converted, 1 were there" in hd())
+    check("the usual rates, not those of the PS2 MP4s", " 1500k/3000k " in encoder() and " aac 192k " in encoder(), encoder())
+    os.remove(HD + "/index.txt")
+    check("without their index the files are found again", "HD movie 2:" not in (out := hd()) and len(names(HD + "/*.mp4")) == 2 and "0 failed" in out and "0 converted, 2 were there" in hd(), out)
+    usual = {f: os.path.getsize(f) for f in glob.glob(HD + "/*.mp4")}
+    out = hd("--kbit", "700", "--audio-kbit", "96", "--plan")
+    check("other rates: told before that both are written", not out.split("HD Remaster movies")[1].splitlines()[0].endswith(" 0 MB"), out)
+    out = hd("--kbit", "700", "--audio-kbit", "96")
+    small_ones = {f: os.path.getsize(f) for f in glob.glob(HD + "/*.mp4")}
+    check("other rates: both are made again, smaller", "2 converted, 0 were there" in out and " 700k/1400k " in encoder() and " aac 96k " in encoder()
+          and len(small_ones) == 2 and not set(small_ones) & set(usual) and sum(small_ones.values()) < 0.6 * sum(usual.values()), out)
+    check("without rates those of the movies stay", "0 converted, 2 were there" in hd())
+    check("PMF without at3tool.exe is refused", "at3tool.exe" in hd("--movie-format", "pmf", "--at3tool", work, code=1) and len(names(HD + "/*.mp4")) == 2)
+    if at3tool:
+        as_pmf = ("--at3tool", at3tool)
+        out = hd("--movie-format", "pmf", "--audio-kbit", "100", "--kbit", "700", *as_pmf)
+        check("PMF: both are made, the MP4 files are gone", "2 converted" in out and len(names(HD + "/*.pmf")) == 2 and not names(HD + "/*.mp4") and " at3+ 96k pmf " in encoder(), out)
+        check("without a format that of the movies stays", "0 converted, 2 were there" in hd(*as_pmf))
+        damage(HD + "/" + names(HD + "/*.pmf")[0], 50000)
+        check("a damaged PMF is made anew", "1 converted, 1 were there" in hd(*as_pmf))
+        os.remove(HD + "/index.txt")
+        check("without their index the PMF files are found again", "0 converted" not in (out := hd("--movie-format", "pmf", "--audio-kbit", "96", "--kbit", "700", *as_pmf)) and "HD movie 2:" not in out and len(names(HD + "/*.pmf")) == 2, out)
+        out = hd("--movie-format", "mp4", "--audio-kbit", "96", "--kbit", "700")
+        check("back to MP4", "2 converted" in out and len(names(HD + "/*.mp4")) == 2 and not names(HD + "/*.pmf") and " aac 96k " in encoder(), out)
+    for wrong in (("--movie-format", "avi"), ("--kbit", "20"), ("--kbit", "9000"), ("--audio-kbit", "500"), ("--kbit", "x")):
+        check("rates that cannot be used", "Error" in hd(*wrong, code=1))
+    check("a wrong archive is refused", "Error" in run("--to", to, "--hd", iso, code=1))
+    out = run("--iso", iso, "--to", to, "--psp1000", "--hd", vbf, *only, "--plan")
+    check("--psp1000 goes with the HD movies", all(p in out for p in ("HD Remaster movies", "Optimized assets", "Original PS2 movies")), out)
+else:
+    make_up(HD)
+index = text_of(HD)
+check("a movie is for all discs", all(l.split()[2] == all_discs for l in index.splitlines() if l.startswith("movie ")), index)
+if vbf and other:
+    out = hd(image=other)
+    check("another disc uses the same movies", "0 converted, 2 were there" in out and text_of(HD) == index and os.listdir(movies + "/HD") == ["SHARED"], out)
+before_move = names(HD + "/*.mp4")
+for case in ("0.1.8", "0.1.5"): # a folder for each disc; all in one
+    if case == "0.1.8":
+        for image in images:
+            remake("%s/HD/%s" % (old, serial_of(image)), HD, file_of(image))
+    else:
+        shutil.rmtree(old) # now without PS2 MP4s in it
+        os.makedirs(old)
+        remake(old + "/HD", HD, "SCES,SLUS")
+    os.replace("%s/%s.CAM" % (movies, file_of(iso)), "%s/%s.CAM" % (old, file_of(iso)))
+    shutil.rmtree(movies)
+    out = run("--iso", iso, "--to", to)
+    check(case + ": the older movies are in the new folder once, the old ones are gone", not os.path.exists(old + "/HD") and os.path.exists("%s/%s.CAM" % (movies, file_of(iso)))
+          and names(HD + "/*.mp4") == before_move and [l for l in text_of(HD).splitlines() if l.startswith("movie ")] == [l for l in index.splitlines() if l.startswith("movie ")], out)
+    if case == "0.1.8":
+        check("but not the PS2 MP4s", os.listdir(old) == ["PS2"] and tree(*unused) == kept, out)
+        check("told how much is saved", (" less, because" in out) == bool(other), out)
+    else:
+        check("nothing is left of the older folder", not os.path.exists(old))
+    if vbf:
+        check("and stay as they are", all("0 converted, 2 were there" in hd(image=d) for d in images))
+out = run("--iso", iso, "--to", to, "--game", "--no-original-movies")
+check("the originals of the two HD movies stay out", "2 left out" in out, out)
+check("only those: 9 files of the PS2's modules and these two", "11 left out" in same(iso, data))
+originals = lambda *more: [l for l in run("--iso", iso, "--to", to, "--game", "--no-original-movies", *more, "--plan").splitlines() if l.startswith("Original PS2")][0].split()[3:5]
+check("for a PSP-1000 they are always there", float(originals("--optimize", "1000")[0]) > float(originals()[0]))
+os.remove(glob.glob(HD + "/044-*.mp4")[0])
+check("without its HD file an original comes back", "1 left out" in run("--iso", iso, "--to", to, "--game", "--no-original-movies") and "10 left out" in same(iso, data))
 run("--iso", iso, "--to", to, "--game")
-check("all originals again", listed() == files and open(name("INDEX.TXT")).read() == disc, listed())
+check("all originals again", listed() == files and open(name("INDEX.TXT")).read() == disc, (listed(), files, open(name("INDEX.TXT")).read(), disc))
 after = os.stat(iso)
+if other:
+    both = ["--iso", iso, "--iso", other, "--to", to, "--game"] + ["--hd", vbf, *only] * bool(vbf)
+    shutil.rmtree(to)
+    out = run(*both, "--plan")
+    check("two images: a plan for both, shared movies once", all("Game data " + serial_of(i) in out for i in (iso, other)) and out.count("HD Remaster movies") == bool(vbf) and "Together" in out, out)
+    out = run(*both)
+    check("one after the other", "Disc 1 of 2" in out and "Disc 2 of 2" in out and "Done, all 2 discs." in out and (not vbf or "2 converted, 0 were there" in out and "0 converted, 2 were there" in out), out)
+    for i in (iso, other):
+        same(i, os.path.join(os.path.dirname(data), serial_of(i)))
+        check("PSP.BIN of each", len(pictures(os.path.join(os.path.dirname(data), serial_of(i), "PSP.BIN"))) == {"SCES": 24, "SLPS": 22, "SLUS": 15}[serial_of(i)[:4]])
+    check("a second run keeps all", run(*both).count(": 0 files written") == 2)
+    copy = os.path.join(work, "copy.iso")
+    os.link(iso, copy) if os.path.splitdrive(iso)[0] == os.path.splitdrive(copy)[0] else open(copy, "wb").write(b"no disc" * 999)
+    check("a wrong or doubled image is named before anything is written", "copy.iso" in run(*both, "--iso", copy, code=1))
+    os.remove(copy)
 check("the image is untouched", (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns))
 shutil.rmtree(os.path.dirname(to))
 print("all right" if not bad else "%d WRONG" % bad)

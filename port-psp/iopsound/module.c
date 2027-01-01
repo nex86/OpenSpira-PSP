@@ -31,6 +31,7 @@ static union { Spu spu; } __attribute__((aligned(64))) s_spu;
 static s32 s_mix[SPU_BLOCK * 2] __attribute__((aligned(64)));
 static s16 s_out[BUFFERS][FRAMES * 2] __attribute__((aligned(64)));
 static IopsLink *s_link;
+static u32 s_stack;                    /* bytes for each thread and for the Media Engine */
 
 static SceUID s_render = -1, s_loader = -1;
 static SceUID s_own;                   /* held by the render thread while it makes a buffer, else by who changes tables or the ME */
@@ -46,7 +47,7 @@ typedef struct { /* uncached on both sides */
     volatile int level[3], leveled;    /* new volumes */
 } MeBox;
 static union { MeBox box; } __attribute__((aligned(64))) s_box;
-static u8 s_meStack[16384] __attribute__((aligned(64)));
+static u8 *s_meStack;
 #define SYSTEM_TIME (*(volatile u32 *)0xbc600000) /* us; only the kernel and the Media Engine can read it there */
 #define BOX ((MeBox *)os_uncached(&s_box))
 static int s_me;                       /* it renders */
@@ -70,7 +71,7 @@ static void blocks(s16 *out)
 int os_remote(void)
 {
     char here;
-    return (u32)&here - (u32)s_meStack < sizeof s_meStack;
+    return (u32)&here - (u32)s_meStack < s_stack;
 }
 
 /* the Media Engine's whole data cache: write back and forget */
@@ -221,7 +222,7 @@ static int me_take(void)
         b->done = b->go;
         sceKernelDcacheWritebackInvalidateAll();
         const u32 beat = b->beat;
-        const int r = ffxMeStart(me_main, &s_box, s_meStack + sizeof s_meStack, 1 /* never 0: see player/kernel/stub.S */);
+        const int r = ffxMeStart(me_main, &s_box, s_meStack + s_stack, 1 /* never 0: see player/kernel/stub.S */);
         for (int i = 0; r >= 0 && i < 40; i++) {
             sceKernelDelayThread(1000 + i * 500);
             if (b->beat - beat > 2) return s_me = 1;
@@ -458,17 +459,28 @@ int module_start(SceSize size, void *args)
     memset(BOX, 0, sizeof(MeBox));
     s_firm.go = (volatile unsigned *)&BOX->go;
     s_firm.done = (volatile unsigned *)&BOX->done;
-    iops_init(&host, &s_spu.spu);
+    s_stack = s_link->size.stack;
+    const u32 bytes = s_stack + iops_memory(&s_link->size);
+    const SceUID block = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "iopsound", PSP_SMEM_Low, bytes + 64, NULL);
+    if (block < 0) {
+        host.log("sound: no memory, %u KB: %08x\n", (unsigned)bytes / 1024, (unsigned)block);
+        return 1;
+    }
+    s_meStack = (u8 *)(((u32)sceKernelGetBlockHeadAddr(block) + 63) & ~63u);
+    memset(s_meStack, 0, bytes);
+    iops_init(&host, &s_spu.spu, &s_link->size, s_meStack + s_stack);
     r = sceAudioSRCChReserve(FRAMES, SPU_RATE, 2);
     if (r < 0) {
         host.log("sound: no output: %08x\n", (unsigned)r);
+        sceKernelFreePartitionMemory(block);
         return 1;
     }
-    s_render = sceKernelCreateThread("iops render", render_thread, 0x12, 0x4000, PSP_THREAD_ATTR_USER, NULL);
-    s_loader = sceKernelCreateThread("iops loader", loader_thread, 0x20, 0x4000, PSP_THREAD_ATTR_USER, NULL);
+    s_render = sceKernelCreateThread("iops render", render_thread, 0x12, (int)s_stack, PSP_THREAD_ATTR_USER, NULL);
+    s_loader = sceKernelCreateThread("iops loader", loader_thread, 0x20, (int)s_stack, PSP_THREAD_ATTR_USER, NULL);
     if (s_render < 0 || s_loader < 0) return 1;
     s_link->rpc = iops_rpc;
     s_link->transfer = iops_transfer;
+    s_link->shouts = iops_shouts;
     s_link->count = iops_count;
     s_link->second_cpu = second_cpu;
     s_link->pause = module_pause;

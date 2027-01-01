@@ -3,7 +3,7 @@
 	.balign 64
 	.globl ee_mem
 ee_mem:
-	.space 0x1d03000
+	.space 0x99a000
 	.globl Ch_EffectPrevTexAttr
 	.set Ch_EffectPrevTexAttr, ee_mem + 0x26642e
 	.globl Ch_EffectTexAttr

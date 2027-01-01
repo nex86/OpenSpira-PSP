@@ -20,6 +20,7 @@ static unsigned get(const Level *l, int bits, int x, int y)
 int main(void)
 {
     static const int all[] = { 4, 8, 16 };
+    static const Bare none = { -1, 0 };
     uint8_t key[256], *memory = calloc(1, 1 << 21);
     int round, wrong = 0, pixels = 0;
 
@@ -43,7 +44,7 @@ int main(void)
             uint32_t size = level_of(w, h, bits, k, &small);
 
             small.data = memory + at;
-            make_smaller(&small, &big, bits, key);
+            make_smaller(&small, &big, bits, key, &none);
             for (y = 0; y < small.h; y++) {
                 for (x = 0; x < small.w; x++, pixels++) {
                     unsigned v[4], is = get(&small, bits, x, y);
@@ -75,6 +76,62 @@ int main(void)
             printf("too little room\n"), wrong++;
         for (i = at; i < at + 64; i++)
             wrong += memory[i] != 0xAB;
+    }
+    /* an island of 10 to 13 on a color: that is in no smaller copy inside of the island or one pixel beside it; and each border has only colors of its own border */
+    for (round = 0; round < 200; round++) {
+        static uint32_t colors[256];
+        const int bits = round & 1 ? 4 : 8, w = 64 << rnd() % 3, h = 64 << rnd() % 3, x0 = 1 + rnd() % 20, y0 = 1 + rnd() % 20, x1 = x0 + 16 + rnd() % (w - x0 - 17), y1 = y0 + 16 + rnd() % (h - y0 - 17);
+        uint32_t bytes, at;
+        const int n = levels_of(w, h, bits, &bytes);
+        Level whole, big, small, levels[SMALLER];
+        Bare bare;
+        int k, x, y;
+
+        for (k = 0; k < 256; k++)
+            colors[k] = k * 0x010305 | 0x80000000u;
+        make_key(key, colors, 256);
+        at = level_of(w, h, bits, 0, &whole);
+        whole.data = memory;
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++)
+                put_level(&whole, bits, x, y, x >= x0 && x <= x1 && y >= y0 && y <= y1 ? 10 + (x * 7 + y * 5) % 4 : 3);
+        bare.color = 3, bare.clear = 0;
+        if ((x1 - x0) * (y1 - y0) < w * h / 8) {
+            find_bare(&bare, &whole, bits, colors);
+            if (bare.color != 3)
+                printf("bare color %d\n", bare.color), wrong++;
+        }
+        for (k = 1, big = whole; k <= n; k++) {
+            at += level_of(w, h, bits, k, &small);
+            small.data = memory + at - small.stride * ((small.h + 7) & ~7);
+            make_smaller(&small, &big, bits, key, &bare);
+            grow_islands(&small, bits, &bare);
+            for (y = (y0 >> k) - 1; y <= (y1 >> k) + 1; y++)
+                for (x = (x0 >> k) - 1; x <= (x1 >> k) + 1; x++) {
+                    const int corner = (x < x0 >> k || x > x1 >> k) && (y < y0 >> k || y > y1 >> k);
+
+                    if (x >= 0 && y >= 0 && x < small.w && y < small.h && !corner && level_pixel(&small, bits, x, y) == 3 && wrong++ < 10)
+                        printf("the bare color is in an island: %d bits, %d x %d, level %d, %d %d\n", bits, w, h, k, x, y);
+                }
+            big = small;
+        }
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++)
+                put_level(&whole, bits, x, y, x < 2 || y < 2 || x >= w - 2 || y >= h - 2 ? 10 + rnd() % 4 : 3);
+        for (k = 1, at = level_of(w, h, bits, 0, &small); k <= n; k++) {
+            const uint32_t size = level_of(w, h, bits, k, &levels[k - 1]);
+
+            levels[k - 1].data = memory + at, at += size;
+            memset(levels[k - 1].data, bits == 8 ? 3 : 0x33, size);
+        }
+        make_borders(levels, n, &whole, bits, colors);
+        for (k = 1; k <= n; k++) {
+            small = levels[k - 1];
+            for (y = 0; y < small.h; y++)
+                for (x = 0; x < small.w; x++)
+                    if ((level_pixel(&small, bits, x, y) != 3) != (!x || !y || x == small.w - 1 || y == small.h - 1) && wrong++ < 10)
+                        printf("border: level %d, %d %d: %d\n", k, x, y, level_pixel(&small, bits, x, y));
+        }
     }
     free(memory);
     printf("smaller textures: %d pixels, %d wrong\n", pixels, wrong);

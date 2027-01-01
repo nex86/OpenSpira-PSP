@@ -10,6 +10,10 @@ enum {
 
 int disc_open(const char *folder);                  /* e.g. "ms0:/PSP/GAME/OPENSPIRA/gamedata/" */
 void disc_close(void);
+int disc_optimized(const char *folder, const char *serial, int on); /* PSP_OPTIMIZED.BIN there: for which PSP, 1000 or 2000; 0 = none for this disc. on: from now on
+                                                                      * its files take the place of the disc's. That is only right before the game starts: it keeps their sizes */
+int disc_clips(unsigned key, int *at);              /* a group of motions that are read one by one (ffxprep/Motions.cs), key: module << 16 | file. Its size and place, 0 = none */
+int disc_clip_read(int at, void *buf, int size);    /* of these, 0 = done */
 int64_t disc_size(void);
 const char *disc_error(void);                       /* text for the last error */
 int disc_pread(int64_t pos, void *buf, int size);   /* bytes read or < 0; may cross any number of parts */

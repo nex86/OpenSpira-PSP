@@ -2,6 +2,8 @@
 #include "dialog.h"
 #include "gfx.h"
 #include "host.h"
+#include "launcher.h"
+#include "lent.h"
 #include "picture.h"
 #include "savedata.h"
 #include "snd.h"
@@ -19,6 +21,8 @@ enum { NOTHING, KEYBOARD, SAVEDATA };
 volatile int dialog_open;
 static int s_kind, s_closing, s_over; /* s_over: closed, the answer was not fetched yet */
 static uint32_t s_blank;
+static SceUtilityOskParams s_osk;
+static SceUtilitySavedataParam s_save __attribute__((aligned(64)));
 
 static void base(pspUtilityDialogCommon *b, int size)
 {
@@ -45,8 +49,16 @@ static void engine(int free)
     }
 }
 
-static int opened(int kind, int r)
+static int start(int kind) { return kind == KEYBOARD ? sceUtilityOskInitStart(&s_osk) : sceUtilitySavedataInitStart(&s_save); }
+
+/* A PSP-1000: the dialog needs the memory that the renderer works in (lent.h). It opens when the game's picture is complete, and the game stands still
+ * behind it. If it cannot be opened, the game's own window and list are used from then on. */
+static int s_refused;
+
+static int opened(int kind)
 {
+    const int later = host_small(), r = later ? -s_refused : start(kind);
+
     if (r < 0) {
         engine(0);
         host_log("dialog %d: %08x\n", kind, r);
@@ -72,16 +84,12 @@ static void update(void)
     }
 }
 
-void dialog_draw(void)
+static void step(void (*over)(void (*draw)(void)))
 {
-    int status;
+    int status = s_kind == KEYBOARD ? sceUtilityOskGetStatus() : sceUtilitySavedataGetStatus();
 
-    if (!dialog_open) {
-        return;
-    }
-    status = s_kind == KEYBOARD ? sceUtilityOskGetStatus() : sceUtilitySavedataGetStatus();
     if (status == PSP_UTILITY_DIALOG_VISIBLE) {
-        gfx_over(update);
+        over(update);
     } else if (status == PSP_UTILITY_DIALOG_QUIT && !s_closing) {
         s_closing = 1;
         if (s_kind == KEYBOARD) {
@@ -94,6 +102,59 @@ void dialog_draw(void)
         dialog_open = 0;
         engine(0);
         pad_flush();
+    }
+}
+
+static int s_drawn;
+
+static void nothing(void) {}
+
+static void gfx_alone_draw(void (*draw)(void))
+{
+    s_drawn = 1;
+    gfx_alone_step(draw);
+}
+
+static void alone(void)
+{
+    int r;
+
+    launcher_page(1);
+    lent_rest(1);
+    lent_back(1);
+    gfx_alone_begin();
+    r = start(s_kind);
+    if (r < 0) {
+        host_log("dialog %d: %08x\n", s_kind, r);
+        s_refused = 1;
+        *(s_kind == KEYBOARD ? &s_osk.base.result : &s_save.base.result) = r;
+        s_over = 1;
+        dialog_open = 0;
+        engine(0);
+    }
+    s_blank = sceDisplayGetVcount();
+    while (dialog_open) {
+        s_drawn = 0;
+        step(gfx_alone_draw);
+        if (!s_drawn) {
+            gfx_alone_step(nothing);
+        }
+    }
+    gfx_alone_end();
+    lent_back(0);
+    lent_rest(0);
+    launcher_page(0);
+}
+
+void dialog_draw(void)
+{
+    if (!dialog_open) {
+        return;
+    }
+    if (host_small()) {
+        alone();
+    } else {
+        step(gfx_over);
     }
 }
 
@@ -161,8 +222,7 @@ int dialog_letters(char *out, const uint8_t *text, int room)
 /* ---------------------------------------------------------------- the keyboard */
 
 #define LONGEST 31
-int dialog_names;
-static SceUtilityOskParams s_osk;
+int dialog_names = 1;
 static SceUtilityOskData s_field;
 static uint16_t s_title[128], s_before[LONGEST + 1], s_in[LONGEST + 1], s_out[LONGEST + 2];
 static uint8_t s_allowed[256];
@@ -193,7 +253,7 @@ static int keyboard(const uint16_t *title)
     s_osk.data = &s_field;
     engine(1);
     gfx_lod_drop();
-    return opened(KEYBOARD, sceUtilityOskInitStart(&s_osk));
+    return opened(KEYBOARD);
 }
 
 int dialog_name(const uint8_t *allowed, const uint8_t *text, int most, int empty, const uint8_t *title)
@@ -248,7 +308,6 @@ int dialog_name_done(uint8_t *text)
 
 /* ---------------------------------------------------------------- saves */
 
-static SceUtilitySavedataParam s_save __attribute__((aligned(64)));
 static PspUtilitySavedataListSaveNewData s_new;
 static void *s_loaded;
 
@@ -316,7 +375,7 @@ int dialog_save(DialogSave *d)
     sceKernelDcacheWritebackInvalidateAll();
     engine(1);
     gfx_lod_drop();
-    r = opened(SAVEDATA, sceUtilitySavedataInitStart(&s_save));
+    r = opened(SAVEDATA);
     if (!r) {
         free(s_loaded);
         s_loaded = NULL;

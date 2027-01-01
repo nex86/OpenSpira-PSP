@@ -4,13 +4,11 @@
 #include <pspctrl.h>
 #include <pspdebug.h>
 #include <kubridge.h>
+#include "../src/inventory.h"
+#include "../src/need.h"
 #include "../src/paths.h"
 
 PSP_MODULE_INFO("OpenSpiraBoot", PSP_MODULE_USER, 0, 1);
-
-/* What the program allocates later, measured 15.4 MB: 11.3 for the renderer (gfx_mem.c), 3.4 for iopsound.prx, stacks, the C library's heap.
- * With less it runs, but without sound. */
-#define SPARE_KB 16384
 
 static void put(const char *text) { pspDebugScreenPuts(text); }
 
@@ -39,7 +37,7 @@ static void put_hex(unsigned int n)
     put(text);
 }
 
-/* For OpenSpira Check (check/check.c), which makes the file logs/startup.log before it starts this program: how far the start gets. Without the file nothing
+/* For PSP memory check (check/check.c), which makes the file logs/startup.log before it starts this program: how far the start gets. Without the file nothing
  * is written. */
 static char s_steps[288];
 
@@ -175,12 +173,113 @@ static const char *program_for(const char *args, int size, const char *folder, i
     return PATH_PROGRAM;
 }
 
+/* ---------------------------------------------------------------- who has the memory: only looked for if there is not enough */
+
+static struct { MemoryReport report; Plugin plugin[PLUGINS]; char text[4096]; } *s_lists; /* not in the program: it stays in the memory during the game */
+static int s_plugins;
+
+/* KB that crash.prx gets later from an area of the system. Without the list it is taken for granted: better a try than none */
+static unsigned int inventory(const char *folder, int length)
+{
+    static const char file[] = PATH_MODULE("memory");
+    static char path[256];
+    SceUID block = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "memory check", PSP_SMEM_High, sizeof *s_lists + 64, NULL);
+    int i;
+
+    if (block < 0)
+        return NEED_EXTRA;
+    s_lists = (void *)(((unsigned int)sceKernelGetBlockHeadAddr(block) + 63) & ~63u);
+    for (i = 0; i < length; i++)
+        path[i] = folder[i];
+    for (length = 0; (path[i] = file[length]); i++, length++) {}
+    i = inventory_read(path, &s_lists->report);
+    step("boot: list of the modules", i);
+    s_plugins = inventory_plugins(s_lists->plugin, &s_lists->report, s_lists->text, sizeof s_lists->text);
+    return i || s_lists->report.partition[11].free >= NEED_EXTRA << 10 ? NEED_EXTRA : 0;
+}
+
+static void put_kb(unsigned int kb, int wide)
+{
+    char text[9], *p = text + sizeof text - 1;
+    int i;
+
+    *p = 0;
+    for (i = 0; i < 7 && (wide || kb || !i); i++, kb /= 10)
+        *--p = kb || !i ? '0' + kb % 10 : ' ';
+    put(p);
+    put(" KB");
+}
+
+static void short_of_memory(unsigned int need, unsigned int block, int small)
+{
+    static const char *const kinds[] = { "", "plugins", "parts of the custom firmware", "parts of the PSP's firmware" };
+    unsigned int sum[4] = { 0 }, own = 0;
+    int count[4] = { 0 }, i, k, lines = 0;
+
+    put("\n OpenSpira cannot be started: not enough memory.\n\n Needed: ");
+    put_mb(need);
+    put(", free: ");
+    put_mb(block);
+    put(", missing: ");
+    put_kb(need - block, 0);
+    put("\n\n");
+    for (i = 0; s_lists && i < s_lists->report.count; i++) {
+        k = inventory_kind(s_lists->plugin, s_plugins, s_lists->report.module[i].name);
+        sum[k] += s_lists->report.module[i].size;
+        count[k]++;
+    }
+    if (s_lists && s_lists->report.count) {
+        put(" In the memory with each game now:\n");
+        for (k = OF_PLUGIN; k <= OF_FIRMWARE; k++) {
+            put_kb((sum[k] + 1023) / 1024, 1);
+            put("  ");
+            put(kinds[k]);
+            put(count[k] ? "\n" : ": none\n");
+        }
+        put("\n");
+    }
+    put(" What you can do:\n\n");
+    if (!small)
+        put(" - XMB, Custom Firmware Settings. ARK-5: Use Extra Memory: Auto; if\n   that is not enough, MAX. ARK-4: Forced, or this line in the file\n"
+            "   SEPLUGINS/SETTINGS.TXT: homebrew, highmem, on\n");
+    for (k = 1; k >= 0; k--) /* first those in the memory for programs */
+        for (i = 0; i < s_plugins; i++) {
+            const Plugin *p = &s_lists->plugin[i];
+            int m;
+
+            for (m = 0; m < s_lists->report.count && strncmp(s_lists->report.module[m].name, p->module, 27); m++) {}
+            if (!p->loaded || m == s_lists->report.count || inventory_counts(&s_lists->report, s_lists->report.module[m].text) != k)
+                continue;
+            if (++lines > 12)
+                continue;
+            pspDebugScreenSetTextColor(k ? 0x7070ff : 0xffffff); /* red: takes memory from OpenSpira */
+            put(k ? " - Switch off " : " - Perhaps ");
+            put(p->file);
+            put(k ? " (" : " too (");
+            put_kb((p->size + 1023) / 1024, 0);
+            put(")\n");
+            pspDebugScreenSetTextColor(0xffffff);
+            own += k ? p->size : 0;
+        }
+    if (lines) {
+        put("   In the XMB: Plugins Manager, or in the file\n   ");
+        for (i = 0; !s_lists->plugin[i].loaded; i++) {}
+        put(s_pluginLists[s_lists->plugin[i].list]);
+        put("\n");
+    } else if (small) {
+        put(" - This is a PSP-1000 with 32 MB of memory in all. Plugins of the\n   custom firmware take a part of it: switch them off for games.\n");
+    }
+    if (lines && !own)
+        put("   These are in the system's own memory: only their buffers count.\n");
+}
+
 static int boot_main(SceSize size, void *args)
 {
     static char path[256], other[256];
     const char *program = size ? args : "ms0:/PSP/GAME/OPENSPIRA/EBOOT.PBP";
     const char *file;
-    unsigned int need, block;
+    const int small = kuKernelGetModel() == 0; /* asks the custom firmware; an error is not 0 */
+    unsigned int need, block, spare = small ? NEED_START_SMALL + NEED_SMALL_REST + NEED_SMALL_GAME : NEED_START + NEED_LARGE;
     int i, name = 0, folder, id, r;
 
     for (i = 0; program[i] && i < (int)sizeof path - 32; i++) {
@@ -216,7 +315,12 @@ static int boot_main(SceSize size, void *args)
     block = sceKernelMaxFreeMemSize() / 1024;
     step("boot: KB needed", need);
     step("boot: KB free", block);
-    if (need && block >= need + SPARE_KB) {
+    if (need && block < need + spare) {
+        unsigned int extra = inventory(path, folder);
+
+        spare -= small ? 0 : extra;
+    }
+    if (need && block >= need + spare) {
         id = sceKernelLoadModule(path, 0, NULL);
         step("boot: OpenSpira.prx loaded", id);
         if (id >= 0) {
@@ -237,18 +341,7 @@ static int boot_main(SceSize size, void *args)
         put("\n OpenSpira cannot be started: the file OpenSpira.prx is missing.\n\n It belongs in the same folder as EBOOT.PBP.");
         leave();
     }
-    put("\n OpenSpira cannot be started: not enough memory.\n\n Needed: ");
-    put_mb(need + SPARE_KB);
-    put(", free: ");
-    put_mb(block);
-    put(".\n\n");
-    if (kuKernelGetModel() == 0) { /* asks the custom firmware; an error is not 0 */
-        put(" This is a PSP-1000. It has 32 MB of memory in all, OpenSpira\n needs a PSP-2000, PSP-3000 or PSP Go (64 MB).");
-    } else {
-        put(" This PSP has 64 MB, but the custom firmware gives programs only\n a part of it. The setting is in the XMB, Custom Firmware Settings:\n\n"
-            " ARK-5: Use Extra Memory: Auto; if that is not enough, MAX.\n\n"
-            " ARK-4: Use Extra Memory: Forced, or this line in the file\n        SEPLUGINS/SETTINGS.TXT: homebrew, highmem, on");
-    }
+    short_of_memory(need + spare, block, small);
     leave();
     return 0;
 }

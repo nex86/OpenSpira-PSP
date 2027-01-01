@@ -6,12 +6,14 @@ sealed class AdvancedForm : Form
     readonly NumericUpDown video = Number(Rates.LeastVideo, Rates.MostVideo, 100), sound = Number(Rates.LeastSound, Rates.MostSound, 16);
     readonly ComboBox preset = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, Anchor = AnchorStyles.Left };
     readonly Label result = new() { AutoSize = true, MaximumSize = new Size(430, 0), Margin = new Padding(3, 10, 3, 10) };
-    public Rates Rates => new((int)video.Value, (int)sound.Value);
+    readonly bool pmf;
+    public Rates Rates => new((int)video.Value, (int)sound.Value, pmf);
 
     static NumericUpDown Number(int least, int most, int step) => new() { Minimum = least, Maximum = most, Increment = step, Width = 90, TextAlign = HorizontalAlignment.Right };
 
     public AdvancedForm(Rates now)
     {
+        pmf = now.Pmf;
         Text = "Advanced settings";
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -65,12 +67,13 @@ sealed class AdvancedForm : Form
 
     void Tell()
     {
-        int i = Array.FindIndex(Rates.Presets, p => p.Rates == Rates);
+        int i = Array.FindIndex(Rates.Presets, p => p.Rates == Rates with { Pmf = false });
         telling = true;
         preset.SelectedIndex = i >= 0 ? i : Rates.Presets.Length;
         telling = false;
-        result.Text = $"Peaks up to {Rates.Peak} kbit/s. All movies: about {Plan.Text(Rates.Bytes(HdTiming.Seconds))} for each set (PS2, HD).\n\n"
+        result.Text = $"Peaks up to {Rates.Peak} kbit/s. All movies: about {Plan.Text(Rates.Bytes(HdTiming.Seconds))}.\n\n"
         + "PSP games mostly have about 1000 kbit/s with peaks up to 2000. More looks better, but needs more space and more of the PSP's decoder. "
-        + "Movies that were converted with other rates are converted again.";
+        + "Movies that were converted with other rates are converted again."
+        + (pmf && Rates.At3 != Rates.Sound ? $"\n\nIn PMF files the sound gets {Rates.At3} kbit/s, the nearest rate that at3tool has for them." : "");
     }
 }

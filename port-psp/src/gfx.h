@@ -4,6 +4,9 @@
 #include <stdint.h>
 
 void gfx_init(void);
+void gfx_quiet(void);       /* between two pictures: all that was begun is drawn */
+void gfx_forget(void);      /* between two pictures: nothing of the memory that can be made again (plan.h) is needed any more; the next picture makes it anew */
+void mem_half(int figures); /* from now on the scene's large textures take a quarter of the memory (gfx_mem.c); figures: theirs, too */
 void gfx_chain(int channel, const void *tag, int tte);       /* source chain; tte: the tag's upper half goes to the VIF */
 void gfx_data(int channel, const void *data, int quadwords); /* 1 = VIF1, 2 = GIF */
 extern int gfx_upload_now;                                   /* not 0: the game uses the memory of what it uploads for something else right after */
@@ -14,10 +17,14 @@ void gfx_new_models(const void *from, const void *to);       /* the game has loa
 void gfx_display(uint64_t pmode, uint64_t dispfb, uint64_t display, uint64_t bgcolor); /* shows what was drawn, starts a frame */
 void gfx_keep_screen(void);                                  /* the shown picture stays as the background of a menu */
 void gfx_draw_kept(int alpha, int gray);                     /* 0x80 = 1 */
-void gfx_picture(const uint8_t *colors);  /* 480 x 272 pixels of 32 bits in lines of 512, over the whole screen */
-void gfx_planes(const uint8_t *planes, int width, int height, const uint32_t (*colors)[256], int wide); /* a movie's picture into the game's, 4:3 with black sides; wide: over the whole width */
+void gfx_picture(const uint8_t *colors, int small);  /* 480 x 272 pixels of 32 bits (small: 16) in lines of 512, over the whole screen */
+/* a movie's picture into the game's, 4:3 with black sides. WIDE: over the whole width, as the background of a room. MIXED: the odd lines are of another
+ * moment than the even ones, only the even ones are shown */
+enum { PLANES_WIDE = 1, PLANES_MIXED = 2 };
+void gfx_planes(const uint8_t *planes, int width, int height, const uint32_t (*colors)[256], int how);
 void gfx_fill(int block, uint32_t value, int depth);         /* the picture at this block with a color, or the depth buffer with a depth (24 bits) */
 void gfx_ready(void);                                        /* the main loop's picture is complete, before it waits for its time */
+void mem_sources_gone(int (*gone)(const void *data));        /* a part of it changes at once */
 void mem_frame(void);                                        /* the pictures that were sent may change in main memory from now on */
 extern int gfx_drawn;                                        /* 0 = the step that ends was not drawn, see pace.h */
 void gfx_over_begin(void);                                   /* for ui.c: a part of the game's picture */
@@ -31,6 +38,7 @@ extern int gfx_sight[2];                                     /* vegetation, figu
 extern const short gfx_sights[SIGHTS];                       /* what the numbers mean, in meters: a unit of the map is one, ten units of the figures */
 extern int gfx_lod[LOD_KINDS];                               /* what is far away has fewer details: 0 = never, 1 to 3: from ever nearer on */
 extern int gfx_lod_grid;                                     /* the same for the sphere grid, by its size on the screen */
+extern int gfx_map_short;                                    /* the map's packets in their short form: 0 = no, 1 = small vertices, 2 = with an index, too */
 enum { TUNE_MIDDLE = 10, TUNES = 21 };
 extern int gfx_tune[3];                                      /* brightness, contrast, gamma, 0 to TUNES - 1 */
 int gfx_preview_keep(void);
@@ -40,6 +48,9 @@ void gfx_menu_leave(void);
 void gfx_menu_flip(int kind);
 void gfx_menu_show(int kind);
 void gfx_menu_end(void);
+void gfx_alone_begin(void);                                  /* a dialog of the system on a PSP-1000, without the renderer's memory: the picture that is not shown yet */
+void gfx_alone_step(void (*draw)(void));                     /* becomes its background; one picture of it */
+void gfx_alone_end(void);                                    /* and is the one that is not shown yet again */
 void gfx_over(void (*draw)(void));                           /* the system draws something over the picture that is not shown yet */
 void gfx_store(const uint64_t *registers, void *destination); /* GS memory -> main memory */
 

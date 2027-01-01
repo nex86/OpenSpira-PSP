@@ -2,10 +2,68 @@
 #include "ee_mem.h"
 #include "disc.h"
 #include "host.h"
+#include <pspkernel.h>
 #include <stdio.h>
 #include <string.h>
 
 unsigned char ee_hw[0x12000] __attribute__((aligned(64))); /* more is not kept: the firmware loads OpenSpira.prx anywhere */
+
+#define HEAP 0xA00000u /* where the PS2 has it */
+#define WORK 0x800000u
+#define HEAP_SIZE (17 << 20)
+#define WORK_SIZE (2 << 20)
+#define SMALL_REST (192 << 10) /* a PSP-1000: what stays free for threads of the game and the parts of the program that are loaded when they are used */
+#define SMALL_LEAST (3 << 20)
+
+unsigned char *ee_heap, *ee_heapEnd, *ee_work;
+unsigned int ee_workSize;
+int ee_heapKb; /* debug line "heapsize": how much is enough? */
+
+void ee_memory(void)
+{
+    const int small = host_small(), work = small ? 0 : WORK_SIZE;
+    int size = HEAP_SIZE;
+    SceUID id;
+
+    if (small)
+        size = ((int)sceKernelMaxFreeMemSize() - SMALL_REST) & ~0xFFF;
+    if (ee_heapKb && (!small || ee_heapKb << 10 < size))
+        size = ee_heapKb << 10;
+    id = size < SMALL_LEAST ? -1 : sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "heap", PSP_SMEM_Low, size + work, NULL);
+    if (id < 0)
+        host_fatal("no memory: the game's heap, %d KB", (size + work) >> 10);
+    if (small)
+        host_log("heap: %d KB\n", size >> 10);
+    ee_heap = sceKernelGetBlockHeadAddr(id);
+    ee_heapEnd = ee_work = ee_heap + size;
+    ee_workSize = WORK_SIZE;
+    if (small) { /* in the memory of the sphere grid and the shops: the help and the map of the world are never open with them */
+        ee_work = (unsigned char *)ee_host(0x1E00000);
+        ee_workSize = 1 << 20;
+    }
+}
+
+unsigned int ee_ps2(unsigned int p)
+{
+    unsigned int at = p - (unsigned int)ee_mem;
+
+    if (at < EE_SIZE)
+        return at + (at < EE_GAP - EE_LO ? EE_LO : EE_TOP - (EE_GAP - EE_LO));
+    if (p - (unsigned int)ee_heap < (unsigned int)(ee_heapEnd - ee_heap))
+        return p - (unsigned int)ee_heap + HEAP;
+    return p - (unsigned int)ee_work < ee_workSize ? p - (unsigned int)ee_work + WORK : 0xFFFFFFFF;
+}
+
+unsigned int ee_host(unsigned int a)
+{
+    if (a >= EE_LO && a < EE_GAP)
+        return (unsigned int)ee_mem + a - EE_LO;
+    if (a >= EE_TOP && a < EE_HI)
+        return (unsigned int)ee_mem + (EE_GAP - EE_LO) + a - EE_TOP;
+    if (a >= HEAP && a - HEAP < (unsigned int)(ee_heapEnd - ee_heap))
+        return (unsigned int)ee_heap + a - HEAP;
+    return a >= WORK && a - WORK < ee_workSize ? (unsigned int)ee_work + a - WORK : 0;
+}
 
 /* The German executable has the code moved by 8 bytes from 0x1CEB28 on and by 64 from 0x2F7FC0 on; its data is at the same addresses. */
 static unsigned int moved(unsigned int a)
@@ -51,8 +109,11 @@ int ee_load(void)
         }
         *p = (unsigned int)ee_func_refs[i].host;
     }
-    for (i = 0; i < (unsigned)ee_data_ref_count; i++)
-        *(unsigned int *)(ee_mem + (ee_data_refs[i] - EE_LO)) += (unsigned int)ee_mem - EE_LO;
+    for (i = 0; i < (unsigned)ee_data_ref_count; i++) {
+        unsigned int *p = (unsigned int *)(ee_mem + (ee_data_refs[i] - EE_LO));
+
+        *p = ee_host(*p);
+    }
     host_log("%s: %d function and %d data addresses set, %u unexpected\n", region_info(ee_region)->file, ee_func_ref_count - wrong,
              ee_data_ref_count, wrong);
     return wrong ? -1 : 0;
@@ -68,7 +129,7 @@ void ee_draw_request(unsigned char *request)
     for (i = 0; i < sizeof at; i++) {
         memcpy(&v, request + at[i], 4);
         if (v >= EE_LO && v < EE_HI) {
-            v += (unsigned int)ee_mem - EE_LO;
+            v = ee_host(v);
             memcpy(request + at[i], &v, 4);
         }
     }

@@ -21,14 +21,14 @@ Auswerten am PC: `py -3 tools/psp_debug.py crash crash.log symbols.txt` (auch f�
 Speicher und Takt je Ort) und `… report profile_1.csv symbols.txt`
 (`symbols.txt` liegt im Release unter `debug/` und muss zum selben Bau gehören).
 
-## OpenSpira startet gar nicht: „OpenSpira Check“
+## OpenSpira startet gar nicht: „PSP memory check“
 
-1. Den Ordner `debug/OSCHECK` aus dem Release nach `PSP/GAME/OSCHECK` kopieren und „OpenSpira Check“ im XMB starten. Es prüft Firmware, Speicher, alle
+1. Den Ordner `MEMORYCHECK` aus dem Release nach `PSP/GAME/MEMORYCHECK` kopieren und „PSP memory check“ im XMB starten. Es zeigt zuerst die Liste zu Speicher und PSP; × prüft dann Firmware, Speicher, alle
    Programmdateien (SHA-256) und ob das System jedes Modul lädt, etwa eine halbe Minute lang.
-2. × startet OpenSpira am XMB vorbei. Lehnt das System ab, steht die Fehlernummer auf dem Bildschirm. Sonst schreibt OpenSpira jeden Schritt seines Starts mit.
+2. Noch einmal × startet OpenSpira am XMB vorbei. Lehnt das System ab, steht die Fehlernummer auf dem Bildschirm. Sonst schreibt OpenSpira jeden Schritt seines Starts mit.
    Unter „Memory“ steht, wie viel Speicher Programme haben, welche Plugins davon etwas nehmen, was die Firmware zurückhält und was sich ändern lässt;
    im Bericht dazu jedes geladene Modul und jeder Speicherbereich.
-3. Ging der Start schief: „OpenSpira Check“ **noch einmal** starten. Danach liegt alles in **einer** Datei, `PSP/GAME/OSCHECK/REPORT.TXT`: diese zurückschicken.
+3. Ging der Start schief: „PSP memory check“ **noch einmal** starten und × drücken. Danach liegt alles in **einer** Datei, `PSP/GAME/MEMORYCHECK/summarize.txt`: diese zurückschicken.
    Sie enthält keine Spieldaten, Spielstände oder Zugangsdaten.
 
 ## 0. Alles mitschneiden (vor allem anderen, 5 Minuten)
@@ -58,7 +58,9 @@ steht dort „Saved: logs/frame_….dump“ mit der Größe (etwa 30 MB), und da
 
 ## 1. Start und Absturzbericht (5 Minuten)
 
-1. OpenSpira starten. Erwartet: Einrichtung in fünf Schritten, danach das Squaresoft-Bild. Meldet das Programm zu wenig Speicher: Text notieren.
+1. OpenSpira starten. Erwartet: Speicherliste („Memory check“), Einrichtung in sieben Schritten, danach das Squaresoft-Bild. Meldet das Programm zu wenig Speicher: Text notieren.
+   Die Speicherliste ist auf echten Geräten **noch nie gelaufen**: Stehen dort Plugins, „Custom firmware“ und „Firmware“ mit Größen, und passen die Plugins zu den
+   eingeschalteten? Steht dort „The list of the modules is missing“, bitte die Zahl im Hilfetext notieren. Später noch einmal: Launcher, Seite TOOLS, „Memory check“.
 2. `config/debug.cfg` mit den Zeilen `jump 16` und `crash 100 0` anlegen, starten. Erwartet: Besaid, ein paar Sekunden später „A fault at …“ und
    `logs/crash.log`. Steht darin „1 accesses near address 0“, arbeitet auch der Schutz vor Lesezugriffen auf Adresse 0. Bleibt die PSP stehen oder
    schaltet sie sich aus, lädt `modules/crash.prx` nicht. Danach `debug.cfg` löschen.
@@ -66,10 +68,10 @@ steht dort „Saved: logs/frame_….dump“ mit der Größe (etwa 30 MB), und da
 ## 2. Spielen (15 Minuten)
 
 3. New Game bis nach dem ersten Kampf: Bild, Ton, Stimmen, Eröffnungsfilm, Steuerung mit Nub und Tasten, Kampfmenü.
-4. Speichern an einer Speicherkugel (oder mit R + Start bei „Hotkeys On“), Programm beenden, laden. Bei „PSP saves“ zeigt die
+4. Speichern an einer Speicherkugel (oder mit L + Select, wo die Figur läuft), Programm beenden, laden. Bei „PSP saves“ zeigt die
    Liste der PSP (auch im XMB unter Spiel → Datenverwaltung) ein Bild der Szene, Ort, Zeit, Gil und Gruppe: Farben und Streifen prüfen. Danach dasselbe mit den beiden
    anderen Speicherarten (Launcher: L beim Start halten).
-   Autosave (PSP saves): 5 Minuten herumlaufen, dann mit R + Select laden: „[Autosave]“ steht oben. Ruckelt oder knackt es beim Schreiben? Ebenso nach einem Bosskampf.
+   Autosave (PSP saves): 5 Minuten herumlaufen, dann mit L + Select laden: „[Autosave]“ steht oben. Ruckelt oder knackt es beim Schreiben? Ebenso nach einem Bosskampf.
 5. Luka, Raum 77 (`Luca - Bridge`, zwischen Platz, Theater und Stadion): über die ganze Brücke laufen, auch hin und zurück durch alle Ausgänge. Der Nutzer hat dort
    (27.12.2026) ein ganz blaues Bild gesehen: Landschaft und Figuren weg, nur die Minimap noch da. Im Emulator nicht nachzustellen. Wenn es wieder geschieht: nicht
    weitergehen, Raum, Eingang und Ort von der Seite DEBUG abschreiben und das Protokoll sichern. `camera: ... looks along ...` darin heißt: die Kamera hat ungültige
@@ -85,18 +87,27 @@ steht dort „Saved: logs/frame_….dump“ mit der Größe (etwa 30 MB), und da
    PAL-Tempo: GRAPHICS > Frame rate 25, zwei Minuten in Besaid und ein Kampf: Laufen Bild, Ton und Uhr gleich schnell?
 7. Dasselbe in Besaid mit 222 und 266 MHz und mit „Auto (experimental)“ bei Frameskip.
 8. Raumwechsel und Kampfbeginn: Wie lange dauern sie in Sekunden?
-   Danach, nur wer möchte: Takt 383, 403, 423, 443 MHz, je fünf Minuten. In ARK muss die CPU-Einstellung auf Standard stehen. Die Hilfezeile nennt den Takt, der wirklich
-   läuft. Bleibt die PSP stehen: aus- und einschalten; geschah es in der ersten halben Minute, steht der Takt danach wieder auf 333 MHz.
 
 ## 4. Filme und Ton (10 Minuten)
 
-9. GRAPHICS > Movies: PS2 IPU ISO, PS2 MP4, HD Remaster MP4. Je einmal den Eröffnungsfilm ganz ansehen: flüssig, Ton synchron, danach normal weiter?
+9. GRAPHICS > Movies: PS2 (disc), HD Remaster. Je einmal den Eröffnungsfilm ganz ansehen: flüssig, Ton synchron, danach normal weiter?
    Gleich danach über das Menü beenden: `openspira.log` nennt je Film die Bilder, die verspäteten und die Rechenzeit je Bild (Vergleichswert im Emulator bei 333 MHz
    für Original PS2: 15 bis 23 ms im Schnitt, höchstens 45 ms, bei 40 ms je Bild).
    Blieb das Bild stehen, während der Ton weiterlief (bis 0.1.2)? Die Zeile nennt „not shown because they were late“, „bad“ und „new beginnings“: bitte notieren.
-   Ruckelt ein umgewandelter Film (1500 kbit/s, Spitzen bis 3000), in `ffxprep.exe` unter „Advanced settings...“ 1000 einstellen (der übliche Wert der
-   PSP-Spiele) und vergleichen; nur den Eröffnungsfilm: `ffxprep.exe --iso <ISO> --to <Memory Stick> --ps2 --only 0 --kbit 1000`. Läuft er gut, ebenso 2000.
+   Der Weg der PSP-1000 lässt sich auf jeder PSP prüfen: Zeile `smallmovies` in `config/debug.cfg`, dann derselbe HD-Film.
+   Ruckelt ein HD-Film (1500 kbit/s, Spitzen bis 3000), in `ffxprep.exe` unter „Advanced settings...“ 1000 einstellen (der übliche Wert der
+   PSP-Spiele) und vergleichen; nur den Eröffnungsfilm: `ffxprep.exe --to <Memory Stick> --hd <FFX_Data.VBF> --only 0 --kbit 1000`. Läuft er gut, ebenso 2000.
 10. Ton über Lautsprecher und Kopfhörer: Knacken, Aussetzer, falsche Tonhöhe? Im Mitschnitt steht, ob die Media Engine rechnet.
+
+## 4a. Nur mit einer PSP-1000 (0.1.12 lief am 01.01.2027 bis in den Vorspann)
+
+Spieldaten mit dem Häkchen „PSP-1000 mode“ vorbereiten. Alles hier lief bisher nur im Emulator mit 32 MB.
+- Seit 0.1.13: Titelbilder da? Figuren und Waffen im Vorspann? Schrift lesbar? Läuft er am Lagerfeuer weiter? In `openspira.log` muss stehen: `ulv.q: … $f28 was spoiled: yes before, no now`.
+- Startet das Programm, kommt das Titelbild, kann man ein neues Spiel beginnen? `startup.log` und `openspira.log` aufheben.
+- Liegt danach `swap.bin` (12 MB) im Ordner des Programms? Wie lange dauern Menü auf und zu, Raumwechsel und Kampfbeginn in Sekunden?
+- Standby im Raum, im Menü und im Kampf, je einmal, dann weiterspielen.
+- Namenstastatur, Speichern und Laden mit den Listen der PSP. Ein Originalfilm und ein HD-Film ganz.
+- Große Orte: Stille Ebene, Bikanel, Blitzball in Luca; mindestens ein Boss und eine Beschwörung bis zum Ende.
 
 ## 5. System (10 Minuten)
 
@@ -108,7 +119,7 @@ steht dort „Saved: logs/frame_….dump“ mit der Größe (etwa 30 MB), und da
 
     Launcher > TOOLS, mit einer Kopie der Karte: Import PSP save, Manage saves > Export as PSP save, Copy to another card, Delete. Steht danach alles in den Listen des Spiels?
 
-14. Hotkeys On, dann L + Oben + Dreieck: die Freecam (`modules/freecam.prx`) wird erst jetzt geladen. Mit Nub, Kreuz- und Symboltasten fliegen, wieder ausschalten,
+14. DEBUG > Free Camera On, dann L + Oben + Dreieck: die Freecam (`modules/freecam.prx`) wird erst jetzt geladen. Mit Nub, Kreuz- und Symboltasten fliegen, wieder ausschalten,
     fünfmal wiederholen, einmal im Kampf. Bleibt das Spiel stehen? Mit Show: Details muss der freie Speicher nach dem Ausschalten wieder wie vorher sein.
 15. Menü > CHEATS: im Emulator noch nicht geprüft sind „Steal rare items“, „A capture counts ten“, „Customize for a quarter“ und unbegrenzte Items auf dem Sphärobrett.
     Config: „Fensterfarbe“ (erste Zeile, X = Editor, FF7 wählen): Menüs, Dialog und Kampfliste gefärbt, nach einem Neustart noch da?
